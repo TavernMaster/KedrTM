@@ -1,0 +1,322 @@
+use super::{Controller, Luci, ensure, probe, sha, tls};
+use crate::{
+    catalog_wire::encode,
+    fixtures::{HOST, read_json, write_json},
+    http, process,
+};
+use serde_json::{Value, json};
+use std::{
+    fs, io,
+    path::Path,
+    sync::{Arc, RwLock},
+};
+use tokio_rustls::TlsAcceptor;
+
+fn read(ui: &Luci<'_>, id: &str) -> io::Result<Value> {
+    ui.call("rule_read", json!({"id":id}))
+}
+
+fn save(
+    ui: &Luci<'_>,
+    action: &str,
+    revision: &Value,
+    data: Value,
+    token: &str,
+) -> io::Result<Value> {
+    let job = ui.submit(action, revision, &data, false, token)?;
+    ui.wait_job(&job, 14, |row| row["running"] == false)
+}
+
+pub(super) fn editor(ui: &Luci<'_>, path: &Path) -> io::Result<()> {
+    let initial = ui.call("routing_read", json!({}))?;
+    let saved = save(
+        ui,
+        "rule_create",
+        &initial["revision"],
+        json!({
+            "id":"list_fixture","label":"Fixture list","field":"domain_suffix","text":"old.catalog-fixture.test"
+        }),
+        &"6".repeat(32),
+    )?;
+    let original = read(ui, "list_fixture")?;
+    ensure(
+        saved["phase"] == "saved"
+            && original["kind"] == "local"
+            && original["policy_revision"] == saved["revision"],
+        || format!("New catalog was not saved: {saved}"),
+    )?;
+    let args = json!({"id":"list_fixture","revision":original["revision"],"operation":"add_rule_many",
+        "field":"domain_suffix","value":"new.catalog-fixture.test","rule_index":-1});
+    let preview = ui.call("rule_preview", args.clone())?;
+    ensure(
+        preview["ruleset"]
+            .to_string()
+            .contains("new.catalog-fixture.test")
+            && preview["saved"] == false
+            && read(ui, "list_fixture")?["ruleset"] == original["ruleset"],
+        || "Catalog preview mutated its source".into(),
+    )?;
+    let edited = save(
+        ui,
+        "rule_edit",
+        &saved["revision"],
+        args.clone(),
+        &"7".repeat(32),
+    )?;
+    let current = read(ui, "list_fixture")?;
+    ensure(
+        edited["phase"] == "saved"
+            && current["ruleset"] == preview["ruleset"]
+            && current["revision"] != original["revision"]
+            && ui.raw("rule_preview", args)?.get("error").is_some(),
+        || format!("Catalog edit did not preserve revision checks: {edited}"),
+    )?;
+    ensure(
+        save(
+            ui,
+            "rule_scope",
+            &edited["revision"],
+            json!({"id":"list_fixture","scope":"category"}),
+            &"8".repeat(32),
+        )?["saved"]
+            == true
+            && read(ui, "list_fixture")?["ownership_scope"] == "category",
+        || "Catalog scope did not save".into(),
+    )?;
+
+    let mut revision = ui.call("routing_read", json!({}))?["revision"].clone();
+    for (id, token, scope_token, selector) in [
+        ("meta", "1", "3", "meta.example"),
+        ("catalog_meta", "2", "4", "alt.example"),
+    ] {
+        let saved = save(
+            ui,
+            "rule_create",
+            &revision,
+            json!({"id":id,"label":id,"field":"domain_suffix","text":selector}),
+            &token.repeat(32),
+        )?;
+        ensure(saved["phase"] == "saved", || {
+            format!("Cannot create merge input {id}: {saved}")
+        })?;
+        let scoped = save(
+            ui,
+            "rule_scope",
+            &saved["revision"],
+            json!({"id":id,"scope":"service"}),
+            &format!("{}a", scope_token.repeat(31)),
+        )?;
+        ensure(scoped["phase"] == "saved", || {
+            format!("Cannot set scope for {id}: {scoped}")
+        })?;
+        revision = scoped["revision"].clone();
+    }
+    let merge = ui.call("rule_merge_preview", json!({}))?;
+    ensure(
+        merge["families"]
+            == json!([{"id":"meta","members":["meta","catalog_meta"],"compatible":true,"conflicts":[]}]),
+        || format!("Wrong merge preview: {merge}"),
+    )?;
+    let saved = save(
+        ui,
+        "rule_merge",
+        &merge["revision"],
+        json!({"id":"meta"}),
+        &"b".repeat(32),
+    )?;
+    let merged = read(ui, "meta")?;
+    ensure(
+        saved["phase"] == "saved"
+            && merged["ruleset"]["rules"]
+                .as_array()
+                .is_some_and(|rows| rows.len() == 2),
+        || format!("Wrong merged catalog: {merged}"),
+    )?;
+    let mut change = json!({"id":"meta","revision":merged["revision"],"operation":"replace",
+        "field":"domain_suffix","value":"changed.example","rule_path":"[1,0]"});
+    let preview = ui.call("rule_path_preview", change.clone())?["ruleset"].clone();
+    let joined = preview.to_string();
+    ensure(
+        joined.contains("changed.example") && joined.contains("meta.example"),
+        || format!("Path preview lost a subtree: {preview}"),
+    )?;
+    change["rule_path"] = json!([1, 0]);
+    ensure(
+        save(
+            ui,
+            "rule_edit_path",
+            &merged["policy_revision"],
+            change,
+            &"e".repeat(32),
+        )?["saved"]
+            == true
+            && read(ui, "meta")?["ruleset"] == preview,
+        || "Catalog path edit did not save previewed rules".into(),
+    )?;
+    let current = read(ui, "list_fixture")?;
+    let overlap = ui.raw("rule_preview",json!({"id":"list_fixture","revision":current["revision"],
+        "operation":"add_rule_many","field":"domain_suffix","value":"meta.example","rule_index":-1}))?;
+    ensure(overlap["error"] == "rule_overlap", || {
+        format!("Rule editor accepted overlap: {overlap}")
+    })?;
+
+    let mut policy = read_json(path)?;
+    for (id, scope, rules) in [
+        (
+            "broad",
+            "category",
+            json!([{"domain_suffix":["owned.ownership.test","partial.ownership.test","visible.ownership.test"]}]),
+        ),
+        (
+            "specific",
+            "service",
+            json!([{"domain_suffix":"owned.ownership.test"},{"domain_suffix":"partial.ownership.test","port":443}]),
+        ),
+    ] {
+        let source = path.with_file_name(format!("{id}.json"));
+        write_json(&source, &json!({"version":3,"rules":rules}))?;
+        policy["catalogs"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":id,"path":source,"format":"source","ownership_scope":scope}));
+    }
+    write_json(path, &policy)?;
+    let broad = read(ui, "broad")?;
+    ensure(
+        broad["delegation"]["hidden"] == 1
+            && broad["delegation"]["conditional_fields"] == 1
+            && broad["editor_ruleset"]["rules"][0]["domain_suffix"]
+                == json!(["partial.ownership.test", "visible.ownership.test"]),
+        || format!("Catalog delegation hid conditional records: {broad}"),
+    )?;
+    let mut change = json!({"id":"broad","revision":broad["revision"],"operation":"replace","field":"domain_suffix",
+        "value":"partial.ownership.test\nchanged.ownership.test","rule_path":"[0]"});
+    let preview = ui.call("rule_path_preview", change.clone())?;
+    ensure(
+        preview["ruleset"]["rules"][0]["domain_suffix"]
+            .as_array()
+            .is_some_and(|names| names.contains(&json!("owned.ownership.test")))
+            && preview["editor_ruleset"]["rules"][0]["domain_suffix"]
+                .as_array()
+                .is_some_and(|names| !names.contains(&json!("owned.ownership.test"))),
+        || {
+            format!(
+                "Delegation edit removed the owner record or exposed it in the editor: {preview}"
+            )
+        },
+    )?;
+    change["rule_path"] = json!([0]);
+    ensure(
+        save(
+            ui,
+            "rule_edit_path",
+            &broad["policy_revision"],
+            change,
+            &"a".repeat(32),
+        )?["saved"]
+            == true,
+        || "Delegated catalog edit failed to save".into(),
+    )
+}
+
+pub(super) async fn update(root: &Path, wrapper: &Path, xray: &Path) -> io::Result<()> {
+    let root = root.join("catalog-update");
+    fs::create_dir(&root)?;
+    let resolver = probe::resolver().await?;
+    let ca = root.join("ca.pem");
+    let tls = TlsAcceptor::from(Arc::new(tls::server(&root, &["local.test"])?));
+    let value = Arc::new(RwLock::new("first.example.test"));
+    let rules = Arc::clone(&value);
+    let origin = http::serve((HOST, 0).into(), Some(tls), move |request| {
+        ensure(
+            request.method == "GET" && request.target == "/catalog",
+            || "Unexpected worker origin request".into(),
+        )?;
+        let domain = *rules.read().unwrap();
+        Ok(http::Response::ok(encode(
+            &json!({"version":3,"rules":[{"domain":domain}]}),
+        )))
+    })?;
+    let controller = Controller::new(wrapper.to_owned(), root.clone());
+    let (mut settings, mut policy, _) = controller.configure(xray, resolver.address)?;
+    let worker = root.join("worker.json");
+    settings["catalog_worker"] = json!(worker);
+    write_json(&controller.config, &settings)?;
+    for directory in ["locks", "jobs", "assets"] {
+        fs::create_dir(root.join(directory))?;
+    }
+    write_json(
+        &worker,
+        &json!({"configuration":root,"lock_directory":root.join("locks"),"assets":settings["assets"],
+        "controller":controller.config,"allow_shadow":true,"references":[]}),
+    )?;
+    policy["catalogs"] = json!([{"id":"local","format":"source","fakeip":false,"url":format!("https://{}/catalog",origin.address)}]);
+    let path = controller.policy();
+    write_json(&path, &policy)?;
+    let mut ui = Luci::new(&controller, 10);
+    ui.env.push(("SSL_CERT_FILE", ca.clone().into_os_string()));
+    ensure(
+        ui.call("rule_sync_status", json!({}))?["worker_phase"] == "not_started",
+        || "New worker appears active before its first update".into(),
+    )?;
+    let fetching = ui.call(
+        "rule_fetch",
+        json!({"id":"local","revision":sha(&fs::read(&path)?),"token":"f".repeat(32)}),
+    )?;
+    let job = fetching["job"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("Worker did not publish a fetch job"))?;
+    let fetched = ui.wait_job(job, 14, |row| row["running"] == false)?;
+    ensure(
+        fetched["phase"] == "ready"
+            && read(&ui, "local")?["ruleset"]
+                .to_string()
+                .contains("first.example.test"),
+        || format!("Worker did not fetch the initial catalog: {fetched}"),
+    )?;
+    let generation = controller.prepared()?;
+    let result = (|| {
+        ensure(
+            controller.runtime(&["apply", &generation])?["running"] == true,
+            || "Initial catalog generation is inactive".into(),
+        )?;
+        let receipt = root
+            .join("core/services")
+            .join(&generation)
+            .join("owner.json");
+        let owner = fs::read(&receipt)?;
+        *value.write().unwrap() = "second.example.test";
+        let bytes = process::run(
+            std::process::Command::new(wrapper)
+                .args(["catalog-worker", "tick"])
+                .arg(&worker)
+                .env("SSL_CERT_FILE", &ca),
+            38,
+        )?;
+        let updated: Value = serde_json::from_slice(&bytes)?;
+        let route = ui.call("routing_read", json!({}))?;
+        ensure(
+            updated["phase"] == "updated"
+                && updated["results"][0]["applied"] == true
+                && fs::read(&receipt)? == owner
+                && updated["core_restarted"] == false
+                && route["revision"] == route["core"]["policy_revision"]
+                && route["core"]["desired_policy_matches"] == true
+                && read(&ui, "local")?["ruleset"]
+                    .to_string()
+                    .contains("second.example.test")
+                && ui.call("rule_sync_status", json!({}))?["worker_phase"] == "updated",
+            || {
+                format!(
+                    "Catalog worker did not complete a live update in the same process: {updated}"
+                )
+            },
+        )
+    })();
+    let stopped = controller.runtime(&["stop"]).map(drop);
+    result.and(stopped)?;
+    println!(
+        "LuCI catalog worker installed and updated a source over HTTPS while keeping the dataplane PID."
+    );
+    Ok(())
+}

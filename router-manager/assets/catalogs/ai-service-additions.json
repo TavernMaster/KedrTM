@@ -1,0 +1,544 @@
+{
+  "version": 1,
+  "additions": {
+    "catalog_google_gemini": {
+      "domain_suffix": [
+        "ai.google.dev",
+        "antigravity-pa.googleapis.com",
+        "antigravity.googleapis.com",
+        "clients6.google.com",
+        "firebaseinstallations.googleapis.com",
+        "speechs3proto2-pa.googleapis.com"
+      ]
+    }
+  },
+  "services": {
+    "catalog_ai_agent_client_protocol": {
+      "name": "Agent Client Protocol",
+      "patterns": {
+        "domain_suffix": [
+          "agentclientprotocol.com"
+        ]
+      }
+    },
+    "catalog_ai_anythingllm": {
+      "name": "AnythingLLM",
+      "patterns": {
+        "domain_suffix": [
+          "anythingllm.com"
+        ]
+      }
+    },
+    "catalog_ai_arena": {
+      "name": "Arena",
+      "patterns": {
+        "domain_suffix": [
+          "arena.ai"
+        ]
+      }
+    },
+    "catalog_ai_artificial_analysis": {
+      "name": "Artificial Analysis",
+      "patterns": {
+        "domain_suffix": [
+          "artificialanalysis.ai"
+        ]
+      }
+    },
+    "catalog_ai_cerebras": {
+      "name": "Cerebras",
+      "patterns": {
+        "domain_suffix": [
+          "cerebras.ai"
+        ]
+      }
+    },
+    "catalog_ai_chutes": {
+      "name": "Chutes",
+      "patterns": {
+        "domain_suffix": [
+          "chutes.ai"
+        ]
+      }
+    },
+    "catalog_ai_cici": {
+      "name": "Cici",
+      "patterns": {
+        "domain_suffix": [
+          "cici.com",
+          "ciciai.com",
+          "ciciaicdn.com"
+        ]
+      }
+    },
+    "catalog_ai_clawhub": {
+      "name": "ClawHub",
+      "patterns": {
+        "domain_suffix": [
+          "clawhub.ai"
+        ]
+      }
+    },
+    "catalog_ai_cline": {
+      "name": "Cline",
+      "patterns": {
+        "domain_suffix": [
+          "cline.bot"
+        ]
+      }
+    },
+    "catalog_ai_coderabbit": {
+      "name": "CodeRabbit",
+      "patterns": {
+        "domain_suffix": [
+          "coderabbit.ai",
+          "coderabbit.gallery.vsassets.io"
+        ]
+      }
+    },
+    "catalog_ai_cohere": {
+      "name": "Cohere",
+      "patterns": {
+        "domain_suffix": [
+          "cohere.ai",
+          "cohere.com"
+        ]
+      }
+    },
+    "catalog_ai_comfyui": {
+      "name": "ComfyUI",
+      "patterns": {
+        "domain_suffix": [
+          "comfy.org",
+          "comfyci.org",
+          "comfyregistry.org"
+        ]
+      }
+    },
+    "catalog_ai_commandcode": {
+      "name": "Command Code",
+      "patterns": {
+        "domain_suffix": [
+          "commandcode.ai"
+        ]
+      }
+    },
+    "catalog_ai_context7": {
+      "name": "Context7",
+      "patterns": {
+        "domain_suffix": [
+          "context7.com"
+        ]
+      }
+    },
+    "catalog_ai_coze": {
+      "name": "Coze",
+      "patterns": {
+        "domain_suffix": [
+          "coze.com"
+        ]
+      }
+    },
+    "catalog_ai_crewai": {
+      "name": "CrewAI",
+      "patterns": {
+        "domain_suffix": [
+          "crewai.com"
+        ]
+      }
+    },
+    "catalog_ai_cognition": {
+      "name": "Devin & DeepWiki",
+      "patterns": {
+        "domain_suffix": [
+          "deepwiki.com",
+          "deepwiki.org",
+          "devin.ai"
+        ]
+      }
+    },
+    "catalog_ai_dia": {
+      "name": "Dia Browser",
+      "patterns": {
+        "domain_suffix": [
+          "diabrowser.com",
+          "diabrowser.engineering"
+        ]
+      }
+    },
+    "catalog_ai_dify": {
+      "name": "Dify",
+      "patterns": {
+        "domain_suffix": [
+          "dify.ai"
+        ]
+      }
+    },
+    "catalog_ai_dola": {
+      "name": "Dola",
+      "patterns": {
+        "domain_suffix": [
+          "dola.com"
+        ]
+      }
+    },
+    "catalog_ai_dreamgen": {
+      "name": "DreamGen",
+      "patterns": {
+        "domain_suffix": [
+          "dreamgen.com"
+        ]
+      }
+    },
+    "catalog_ai_duckai": {
+      "name": "Duck.ai",
+      "patterns": {
+        "domain_suffix": [
+          "duck.ai"
+        ]
+      }
+    },
+    "catalog_ai_envato": {
+      "name": "Envato",
+      "patterns": {
+        "domain_suffix": [
+          "envato-static.com",
+          "envato.com",
+          "envatousercontent.com",
+          "themeforest.net"
+        ]
+      }
+    },
+    "catalog_ai_cloudflare_gateway": {
+      "name": "Cloudflare AI Gateway",
+      "patterns": {
+        "domain_suffix": [
+          "gateway.ai.cloudflare.com"
+        ]
+      }
+    },
+    "catalog_ai_jetbrains": {
+      "name": "JetBrains AI",
+      "patterns": {
+        "domain_suffix": [
+          "grazie.ai",
+          "grazie.aws.intellij.net",
+          "jetbrains.ai"
+        ]
+      }
+    },
+    "catalog_ai_h2o": {
+      "name": "H2O.ai",
+      "patterns": {
+        "domain_suffix": [
+          "h2o.ai"
+        ]
+      }
+    },
+    "catalog_ai_jasper": {
+      "name": "Jasper & Clipdrop",
+      "patterns": {
+        "domain_suffix": [
+          "jasper.ai",
+          "clipdrop.co"
+        ]
+      }
+    },
+    "catalog_ai_kimi": {
+      "name": "Kimi / Moonshot",
+      "patterns": {
+        "domain_suffix": [
+          "kimi.ai",
+          "moonshot.ai"
+        ]
+      }
+    },
+    "catalog_ai_kiro": {
+      "name": "Kiro",
+      "patterns": {
+        "domain_suffix": [
+          "kiro.dev"
+        ]
+      }
+    },
+    "catalog_ai_langchain": {
+      "name": "LangChain",
+      "patterns": {
+        "domain_suffix": [
+          "langchain.com"
+        ]
+      }
+    },
+    "catalog_ai_liveperson": {
+      "name": "LivePerson",
+      "patterns": {
+        "domain_suffix": [
+          "liveperson.net",
+          "lpsnmedia.net"
+        ]
+      }
+    },
+    "catalog_ai_lmstudio": {
+      "name": "LM Studio",
+      "patterns": {
+        "domain_suffix": [
+          "lmstudio.ai"
+        ]
+      }
+    },
+    "catalog_ai_lovart": {
+      "name": "Lovart",
+      "patterns": {
+        "domain_suffix": [
+          "lovart.ai"
+        ]
+      }
+    },
+    "catalog_ai_magnific": {
+      "name": "Magnific",
+      "patterns": {
+        "domain_suffix": [
+          "magnific.com"
+        ]
+      }
+    },
+    "catalog_ai_manus": {
+      "name": "Manus",
+      "patterns": {
+        "domain_suffix": [
+          "manus.im",
+          "manuscdn.com"
+        ]
+      }
+    },
+    "catalog_ai_trae": {
+      "name": "TRAE & MarsCode",
+      "patterns": {
+        "domain_suffix": [
+          "trae.ai",
+          "marscode.com"
+        ]
+      }
+    },
+    "catalog_ai_meta": {
+      "name": "Meta AI",
+      "patterns": {
+        "domain_suffix": [
+          "meta.ai",
+          "metaaiusercontent.com",
+          "metaaivm.com"
+        ]
+      }
+    },
+    "catalog_ai_midjourney": {
+      "name": "Midjourney",
+      "patterns": {
+        "domain_suffix": [
+          "midjourney.com"
+        ]
+      }
+    },
+    "catalog_ai_minimax": {
+      "name": "MiniMax",
+      "patterns": {
+        "domain_suffix": [
+          "minimax.io"
+        ]
+      }
+    },
+    "catalog_ai_mistral": {
+      "name": "Mistral AI",
+      "patterns": {
+        "domain_suffix": [
+          "mistral.ai"
+        ]
+      }
+    },
+    "catalog_ai_mozilla": {
+      "name": "Mozilla.ai",
+      "patterns": {
+        "domain_suffix": [
+          "mozilla.ai"
+        ]
+      }
+    },
+    "catalog_ai_muse": {
+      "name": "Muse",
+      "patterns": {
+        "domain_suffix": [
+          "muse.ai"
+        ]
+      }
+    },
+    "catalog_ai_notegpt": {
+      "name": "NoteGPT",
+      "patterns": {
+        "domain_suffix": [
+          "notegpt.io"
+        ]
+      }
+    },
+    "catalog_ai_nous": {
+      "name": "Nous Research",
+      "patterns": {
+        "domain_suffix": [
+          "nousresearch.com"
+        ]
+      }
+    },
+    "catalog_ai_novelai": {
+      "name": "NovelAI",
+      "patterns": {
+        "domain_suffix": [
+          "novelai.net"
+        ]
+      }
+    },
+    "catalog_ai_ollama": {
+      "name": "Ollama",
+      "patterns": {
+        "domain_suffix": [
+          "ollama.com"
+        ]
+      }
+    },
+    "catalog_ai_openart": {
+      "name": "OpenArt",
+      "patterns": {
+        "domain_suffix": [
+          "openart.ai"
+        ]
+      }
+    },
+    "catalog_ai_openclaw": {
+      "name": "OpenClaw",
+      "patterns": {
+        "domain_suffix": [
+          "openclaw.ai"
+        ]
+      }
+    },
+    "catalog_ai_opencode": {
+      "name": "OpenCode",
+      "patterns": {
+        "domain_suffix": [
+          "opencode.ai"
+        ]
+      }
+    },
+    "catalog_ai_openrouter": {
+      "name": "OpenRouter",
+      "patterns": {
+        "domain_suffix": [
+          "openrouter.ai"
+        ]
+      }
+    },
+    "catalog_ai_openspec": {
+      "name": "OpenSpec",
+      "patterns": {
+        "domain_suffix": [
+          "openspec.dev"
+        ]
+      }
+    },
+    "catalog_ai_plannotator": {
+      "name": "Plannotator",
+      "patterns": {
+        "domain_suffix": [
+          "plannotator.ai"
+        ]
+      }
+    },
+    "catalog_ai_qoder": {
+      "name": "Qoder",
+      "patterns": {
+        "domain_suffix": [
+          "qoder.com"
+        ]
+      }
+    },
+    "catalog_ai_sider": {
+      "name": "Sider",
+      "patterns": {
+        "domain_suffix": [
+          "sider.ai"
+        ]
+      }
+    },
+    "catalog_ai_spicywriter": {
+      "name": "SpicyWriter",
+      "patterns": {
+        "domain_suffix": [
+          "spicywriter.com"
+        ]
+      }
+    },
+    "catalog_ai_syntx": {
+      "name": "Syntx",
+      "patterns": {
+        "domain_suffix": [
+          "syntx.ai"
+        ]
+      }
+    },
+    "catalog_ai_talkai": {
+      "name": "TalkAI",
+      "patterns": {
+        "domain_suffix": [
+          "talkai.info"
+        ]
+      }
+    },
+    "catalog_ai_tapnow": {
+      "name": "TapNow",
+      "patterns": {
+        "domain_suffix": [
+          "tapnow.ai"
+        ]
+      }
+    },
+    "catalog_ai_tripo": {
+      "name": "Tripo",
+      "patterns": {
+        "domain_suffix": [
+          "tripo3d.ai"
+        ]
+      }
+    },
+    "catalog_ai_jev": {
+      "name": "Jev",
+      "patterns": {
+        "domain_suffix": [
+          "typesafe.ai"
+        ]
+      }
+    },
+    "catalog_ai_youmind": {
+      "name": "YouMind",
+      "patterns": {
+        "domain_suffix": [
+          "youmind.ai",
+          "youmind.com",
+          "youmind.site"
+        ]
+      }
+    },
+    "catalog_ai_oystermercury": {
+      "name": "oystermercury.top",
+      "patterns": {
+        "domain_suffix": [
+          "oystermercury.top"
+        ]
+      }
+    },
+    "catalog_ai_host_31_76_110_142": {
+      "name": "31.76.110.142",
+      "patterns": {
+        "ip_cidr": [
+          "31.76.110.142/32"
+        ]
+      }
+    }
+  }
+}

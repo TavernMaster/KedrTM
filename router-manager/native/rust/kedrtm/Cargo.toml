@@ -1,0 +1,70 @@
+[package]
+name = "kedrtm-rust"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "kedrtm-apk-smoke"
+path = "../qa/apk_arm64.rs"
+
+[[bin]]
+name = "kedrtm-journal-openwrt"
+path = "../qa/journal_openwrt.rs"
+
+[[bin]]
+name = "kedrtm-openwrt-qa"
+path = "../qa/openwrt.rs"
+
+[[bin]]
+name = "kedrtm-controller-qa"
+path = "../qa/controller.rs"
+
+[[bin]]
+name = "kedrtm-transport-qa"
+path = "../qa/transport.rs"
+
+[[bin]]
+name = "kedrtm-catalog-qa"
+path = "../qa/catalog.rs"
+
+[dependencies]
+aes.workspace = true
+aes-gcm.workspace = true
+base64.workspace = true
+bbolt-rs.workspace = true
+bytes.workspace = true
+flate2.workspace = true
+form_urlencoded.workspace = true
+getrandom.workspace = true
+h2.workspace = true
+hex.workspace = true
+hickory-proto.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["server"] }
+hyper-util.workspace = true
+icu_normalizer.workspace = true
+idna.workspace = true
+ipnet.workspace = true
+kedrtm-panel = { path = "../panel" }
+libc.workspace = true
+md-5.workspace = true
+nix.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+socket2.workspace = true
+tempfile.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+webpki-roots.workspace = true

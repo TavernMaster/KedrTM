@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="31 48 445.6875 423">
+  <title>VLESS</title>
+  <defs>
+    <linearGradient id="v" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00CFFF"/>
+      <stop offset="52%" stop-color="#287DDF"/>
+      <stop offset="100%" stop-color="#8B4DFF"/>
+    </linearGradient>
+  </defs>
+  <path d="M31 48 H159 L163 216 L348 48 H445 Q484 48 475 61 L85 471 L81 97 H45 Q31 97 31 81 Z" fill="url(#v)"/>
+</svg>

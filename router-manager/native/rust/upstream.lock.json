@@ -1,0 +1,13 @@
+{
+  "version": "0.10.1",
+  "repository": "https://github.com/aimalygin/xray-rust.git",
+  "tag": "v0.10.1",
+  "commit": "3cef7c42c2fd296afd27ab0b6435c632842e1a26",
+  "source_url": "https://codeload.github.com/aimalygin/xray-rust/tar.gz/refs/tags/v0.10.1",
+  "source_sha256": "e5dda8c9eec8938640cb86f11ddbf0e43845edf8992d42d87f70084321ea8331",
+  "cargo_lock_sha256": "0cd3a1a5673990f67d50303076bd34c34b94c3846d96406e95145665e7635c86",
+  "license": "MPL-2.0",
+  "builder": "rust@sha256:a339861ae23e9abb272cea45dfafde21760d2ce6577a70f8a926153677902663",
+  "rust_toolchain": "1.96.1",
+  "openwrt_target": "aarch64-unknown-linux-gnu"
+}

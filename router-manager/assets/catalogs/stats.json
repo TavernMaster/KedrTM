@@ -1,0 +1,1562 @@
+{
+  "version": 1,
+  "catalogs": {
+    "russia_inside": {
+      "source_sha256": "b14105d17273ed6084334bf6fa1a781a5e95d66c2fff1f345c4cd8fe1836dc7b",
+      "statistics": {
+        "patterns": 1183,
+        "domains": 1183,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "russia_outside": {
+      "source_sha256": "792f961204ca9bd7d7438888e77ab673dc82ebfce82662267cb8181bf04d2a30",
+      "statistics": {
+        "patterns": 39,
+        "domains": 39,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "ukraine_inside": {
+      "source_sha256": "751273b54bc575c92b3a4599abe4205f2d9c7fd4da3e55dd4050b8f6e03d84d9",
+      "statistics": {
+        "patterns": 1555,
+        "domains": 1555,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "geoblock": {
+      "source_sha256": "2f041e1797e4e8b8ec2b7a816a602b8fe3153bf0b3714d023a62747bf4672b71",
+      "statistics": {
+        "patterns": 465,
+        "domains": 465,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "block": {
+      "source_sha256": "12f30ee95cb5d6d3c0d0ad937b0b6aa2ef04ac1c553c2b048fcad106eec0429f",
+      "statistics": {
+        "patterns": 335,
+        "domains": 335,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "porn": {
+      "source_sha256": "ef1d0df48fca4135eb1508fe63bd402aef73e6a0b1baa3f30ba5be275c9183cf",
+      "statistics": {
+        "patterns": 82205,
+        "domains": 82205,
+        "subnets": 0,
+        "rules": 2
+      }
+    },
+    "news": {
+      "source_sha256": "c89648d6f274147073a706f5bd23cd8c5dd493764cf0dcfb4f6dbeb289308ea1",
+      "statistics": {
+        "patterns": 184,
+        "domains": 184,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "anime": {
+      "source_sha256": "0bc97d59066be1c860d67e5ec7edd806be7d8e6d9a9773d8a8edd3f6ececa087",
+      "statistics": {
+        "patterns": 42,
+        "domains": 42,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "youtube": {
+      "source_sha256": "dd90c07b226531bd4b4b10d53abb0f8812d2e51c01d98491c38f4b44e1449bf6",
+      "statistics": {
+        "patterns": 18,
+        "domains": 18,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "hdrezka": {
+      "source_sha256": "f8f6405d2c8e0ed196da65250c38d451d54ed03898cc6798223883a2aa07314a",
+      "statistics": {
+        "patterns": 17,
+        "domains": 17,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "tiktok": {
+      "source_sha256": "353fdd658bd48c88885a2ff97ec27da30934c28f43172fb003a7c5e58392002d",
+      "statistics": {
+        "patterns": 16,
+        "domains": 16,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "google_play": {
+      "source_sha256": "e823a3ea075cc8adff83f60bfef37f0ad935067d59b5fd26971be5e07ad71a6c",
+      "statistics": {
+        "patterns": 12,
+        "domains": 12,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "hodca": {
+      "source_sha256": "1f04ea4e1cf2223d4ffa042573117a937970e8098bab002ca65ba7a3ee9e797d",
+      "statistics": {
+        "patterns": 250,
+        "domains": 250,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "discord": {
+      "source_sha256": "516b6812514646a8e740ed37c474407583a95d469881ec600a4f421a58d01a06",
+      "statistics": {
+        "patterns": 28,
+        "domains": 20,
+        "subnets": 8,
+        "rules": 3
+      }
+    },
+    "meta": {
+      "source_sha256": "0c85419410a3e51a88ae9c6a1d3925587ccb56846216fdedb7542ec81cdb1fc3",
+      "statistics": {
+        "patterns": 98,
+        "domains": 18,
+        "subnets": 80,
+        "rules": 1
+      }
+    },
+    "twitter": {
+      "source_sha256": "f31736c1c591fd5d4dc80a0cd97a7f4285da863a0125216b48552244bbf4adf8",
+      "statistics": {
+        "patterns": 33,
+        "domains": 23,
+        "subnets": 10,
+        "rules": 1
+      }
+    },
+    "cloudflare": {
+      "source_sha256": "fbf51d38de31d609385363434d2018351911a59ba87b23ecba772105479cb28a",
+      "statistics": {
+        "patterns": 19,
+        "domains": 4,
+        "subnets": 15,
+        "rules": 1
+      }
+    },
+    "cloudfront": {
+      "source_sha256": "ac73fb5664b727d2d896359d1243024db89a28a08bcbd03abd165c29e5213b50",
+      "statistics": {
+        "patterns": 184,
+        "domains": 1,
+        "subnets": 183,
+        "rules": 1
+      }
+    },
+    "digitalocean": {
+      "source_sha256": "0171468473bcba676685f90603f6cd649b2069f62f565467ce631279168cbde1",
+      "statistics": {
+        "patterns": 173,
+        "domains": 1,
+        "subnets": 172,
+        "rules": 1
+      }
+    },
+    "hetzner": {
+      "source_sha256": "e875b517d01f6b1dda90171ccca3fa126f37b19f8e7c8b75a2559c50b21202ff",
+      "statistics": {
+        "patterns": 84,
+        "domains": 1,
+        "subnets": 83,
+        "rules": 1
+      }
+    },
+    "ovh": {
+      "source_sha256": "55cb3babf124e054ed08126561fad012bac0c493593b9d5998d0a7abd041f5fa",
+      "statistics": {
+        "patterns": 678,
+        "domains": 1,
+        "subnets": 677,
+        "rules": 1
+      }
+    },
+    "telegram": {
+      "source_sha256": "87f6bf28fd5586329abfeb4a856a7515df6ab852e2b39a2c26266881e2f38ba6",
+      "statistics": {
+        "patterns": 30,
+        "domains": 20,
+        "subnets": 10,
+        "rules": 1
+      }
+    },
+    "roblox": {
+      "source_sha256": "aaae11347e4ded3882ed1185cbb87cdc2001b9405c209d134fcfd55fd006492d",
+      "statistics": {
+        "patterns": 6,
+        "domains": 4,
+        "subnets": 2,
+        "rules": 1
+      }
+    },
+    "catalog_category_dev": {
+      "source_sha256": "4fb177a7033a343881478b31443e7391aca5325b5e3aca406c3f78232cab86b6",
+      "statistics": {
+        "patterns": 693,
+        "domains": 693,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_games": {
+      "source_sha256": "423ca100eb3ca59366442c9166666ec75f31895be680757115a729f56d34cdae",
+      "statistics": {
+        "patterns": 1063,
+        "domains": 1063,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_game_platforms_download": {
+      "source_sha256": "585de57fa33833134f277e65aff2fe737b28361f6f0215886d5bc52cf5ea2adf",
+      "statistics": {
+        "patterns": 491,
+        "domains": 491,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_media": {
+      "source_sha256": "b051a3154098dcad3a61d6856770aa123180b9a40e5e9cb53557a5fac35530c8",
+      "statistics": {
+        "patterns": 1580,
+        "domains": 1580,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_entertainment": {
+      "source_sha256": "44474aa8f0386d8b723ac7b1b71719d4eab007c4d8b938e6e08abc683710eec5",
+      "statistics": {
+        "patterns": 2166,
+        "domains": 2166,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_communication": {
+      "source_sha256": "7b292804e63b4fb39f46177af225383e10668c94600ca718ce63f12306a2621c",
+      "statistics": {
+        "patterns": 160,
+        "domains": 160,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_social_media_not_cn": {
+      "source_sha256": "50272c2e93a910889a97c5beb102e4683e0a27590426d8364a9b34827698096a",
+      "statistics": {
+        "patterns": 627,
+        "domains": 627,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_scholar_not_cn": {
+      "source_sha256": "5dbc0d67426827c94e589624e396546678d5adc22ec226309125915a92c3a5d6",
+      "statistics": {
+        "patterns": 466,
+        "domains": 466,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_netdisk_not_cn": {
+      "source_sha256": "9d5136d9bb7d6925bf370a65ac2966e8d70f1c0f3dfe69c31158b7d58808f1b3",
+      "statistics": {
+        "patterns": 67,
+        "domains": 67,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_cdn_not_cn": {
+      "source_sha256": "70ba6c564957b0164abe04dfcc1e43cb76fcdeae7e0ebdb909ea64c67f352e76",
+      "statistics": {
+        "patterns": 195,
+        "domains": 195,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_cryptocurrency": {
+      "source_sha256": "a11a3a7642848605ce10b128cd987417d74b0b126ff1b59aeaff9573ca595308",
+      "statistics": {
+        "patterns": 240,
+        "domains": 240,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_finance": {
+      "source_sha256": "59a0022d446b707dd66e1ba2349f0a2529c88fb53a68addf668de2db692f67d6",
+      "statistics": {
+        "patterns": 661,
+        "domains": 661,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_ecommerce": {
+      "source_sha256": "8546a1ceff5a716b5754d24d5e6d7621be66a8d447f0f87a828d78ea0f019cf9",
+      "statistics": {
+        "patterns": 1328,
+        "domains": 1328,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_antivirus": {
+      "source_sha256": "d6e4ff9e9e890be7480fe48275f7bd4b0455ba0de522d2afe979f0e79672ecc9",
+      "statistics": {
+        "patterns": 166,
+        "domains": 166,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_password_management": {
+      "source_sha256": "36589118b0becd67ebd609f6e3241324c8d4c43916fef9c9db903bf648b90383",
+      "statistics": {
+        "patterns": 32,
+        "domains": 32,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_ads_all": {
+      "source_sha256": "f84a2c7e157c647007584bcdd4af5857cb2f1998253dc38e6b561d614ae02647",
+      "statistics": {
+        "patterns": 909,
+        "domains": 909,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_ads_and_telemetry": {
+      "source_sha256": "0f109724d5300ded798164bcf531bfdb5be2d9e89ade6fa2a25ab4502286efb9",
+      "statistics": {
+        "patterns": 890,
+        "domains": 890,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_category_doh": {
+      "source_sha256": "caa28943a82287c48bd1f260af6970ac85d8a9fcaac15d8961f041585f805ad9",
+      "statistics": {
+        "patterns": 127,
+        "domains": 127,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_openai": {
+      "source_sha256": "347e916a62aeac6932bdc84bac952dfcbdb65f71462a8da428fd4987c164e166",
+      "statistics": {
+        "patterns": 25,
+        "domains": 25,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_anthropic": {
+      "source_sha256": "75692a78a8ce5a1b0c0058b70e7c115b2a8539a4b145a964db692f2197c86881",
+      "statistics": {
+        "patterns": 21,
+        "domains": 21,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_google_gemini": {
+      "source_sha256": "1cec2f93b7999f98ee391a96abfe7efbec5aa0af268f9cc0ab0835bc7e8549f8",
+      "statistics": {
+        "patterns": 49,
+        "domains": 49,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_perplexity": {
+      "source_sha256": "b39dc6166314f3789723c8c6cb234f2939c6e82fb3328af41fc9b2aa42eb09cb",
+      "statistics": {
+        "patterns": 5,
+        "domains": 5,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_xai": {
+      "source_sha256": "f1a4382667633961f6888235991b425c3e6b0f1775cf891f7c8113c6c6e22623",
+      "statistics": {
+        "patterns": 5,
+        "domains": 5,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_deepseek": {
+      "source_sha256": "9c42fa7633de8e3ffe66c9bdab528ce0525f76f91a322711fb820d554ef443aa",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_huggingface": {
+      "source_sha256": "5b281328abcc078fa081cd9799a556da569bcf8d1f68436ffdacc90a02589b6e",
+      "statistics": {
+        "patterns": 3,
+        "domains": 3,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_groq": {
+      "source_sha256": "f0929b68ade358317b11ad18e84eb63d3add551af2dcecc4898971eb6290c865",
+      "statistics": {
+        "patterns": 1,
+        "domains": 1,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_poe": {
+      "source_sha256": "cd7419e8e7a47ab2e3ed9ec972f2ef51ae22eaa63a3befd0d75e966a723a0790",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_bing": {
+      "source_sha256": "ca84424f473eb847c09191554dbd4505e9af338616894e675a93464bd98031e7",
+      "statistics": {
+        "patterns": 41,
+        "domains": 41,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_github_copilot": {
+      "source_sha256": "c7e3a3b26260fb882b44987dc11f6b9be89afd05eccac83caac57c0746bea436",
+      "statistics": {
+        "patterns": 7,
+        "domains": 7,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_apple_intelligence": {
+      "source_sha256": "c017146f43c467507c25d137bd93d90e37ab7034a7e0f38344b5199b6b16142b",
+      "statistics": {
+        "patterns": 5,
+        "domains": 5,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_cursor": {
+      "source_sha256": "7474ccd0b42e2be49035fd356065268f52c0b81421abf4a7d0bfbf7e7578d312",
+      "statistics": {
+        "patterns": 5,
+        "domains": 5,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_windsurf": {
+      "source_sha256": "e7669fb7e2266ec518c80cc8f85fb56879bcf3cb26aab1a065c688b2c9626dec",
+      "statistics": {
+        "patterns": 4,
+        "domains": 4,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_elevenlabs": {
+      "source_sha256": "7e7aec7004c048de19f3734e45525e844b5521acf6d44a86b33bd2d875cc87f2",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_twitch": {
+      "source_sha256": "de69ef16d0822eff79b7a1ac2d4b66cbf72646797dfbdb6a7314d796b1d7e805",
+      "statistics": {
+        "patterns": 35,
+        "domains": 35,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_netflix": {
+      "source_sha256": "e0691de1344e2715ffc323412b820b7d877fd493cec929fb18cf1256cf9479b7",
+      "statistics": {
+        "patterns": 28,
+        "domains": 28,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_spotify": {
+      "source_sha256": "586ead22ab0325cc85cb8ac0397734945891c787b23614365e331f64083e0fdd",
+      "statistics": {
+        "patterns": 28,
+        "domains": 28,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_disney": {
+      "source_sha256": "8a3c9a6b8b3c82d593e42bf42d8ca78a8d8ab4e9d9029f354103bf0ebbf8ff12",
+      "statistics": {
+        "patterns": 225,
+        "domains": 225,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_hbo": {
+      "source_sha256": "2c6cb7714a31a70f55b8ae91b0191cb0ce74ea4d418d57e247bd519ba8daa627",
+      "statistics": {
+        "patterns": 65,
+        "domains": 65,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_hulu": {
+      "source_sha256": "f8abaed00660b80e2f94666ea28b24a2b775a1d26d6b0e91f0002efabf6cbc56",
+      "statistics": {
+        "patterns": 48,
+        "domains": 48,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_primevideo": {
+      "source_sha256": "92b480adb3924e7183f6ed68d0daef4952ace6d9258696abd2eeb2b062c8de23",
+      "statistics": {
+        "patterns": 24,
+        "domains": 24,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_apple_tvplus": {
+      "source_sha256": "71a3092f7d2ce06c14ca8868a810de1c5be0dc3d04d1a2bfc5245b41c6e86c69",
+      "statistics": {
+        "patterns": 8,
+        "domains": 8,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_apple_music": {
+      "source_sha256": "426f05a4cecb96b6ef2e1003a92440e859c659abf155b34576a6ae061d38c573",
+      "statistics": {
+        "patterns": 17,
+        "domains": 17,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_apple_podcasts": {
+      "source_sha256": "f906bd56b107a16b18d77c6a7b91799d6c8f526acfd0112d6badba5482a390f2",
+      "statistics": {
+        "patterns": 3,
+        "domains": 3,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_deezer": {
+      "source_sha256": "0b976f6e0a23015524fd658e49d158022f2ce23fd960243ca2f1e9b36a030648",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_tidal": {
+      "source_sha256": "fbaf14addf07cbabcbc5684875108b12ab94e201fcf67ebf8f8efa334d4d1e50",
+      "statistics": {
+        "patterns": 3,
+        "domains": 3,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_soundcloud": {
+      "source_sha256": "c39d2acf5302e8ca5d396bfcf46ffa17faff7cfd5df8a7cbe9c9605ea5b49a33",
+      "statistics": {
+        "patterns": 3,
+        "domains": 3,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_kick": {
+      "source_sha256": "7c31731b5f6057efab1533117817aea10359ea927363b8cd3463e7ed36d2bfaf",
+      "statistics": {
+        "patterns": 1,
+        "domains": 1,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_vimeo": {
+      "source_sha256": "1a06aa5dbe1dc1a732ac6c288a56de6c4b9a4d2c527fd8ea1d39431edcb6e53e",
+      "statistics": {
+        "patterns": 17,
+        "domains": 17,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_dailymotion": {
+      "source_sha256": "9477649b20377a3fd020b1ff2143018e30d422a3e0168bded3d4ea207a704858",
+      "statistics": {
+        "patterns": 3,
+        "domains": 3,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_bilibili": {
+      "source_sha256": "217555916f18df6f399b8e335465369678732a1efaf34e6c737430c54b39e028",
+      "statistics": {
+        "patterns": 53,
+        "domains": 53,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_dazn": {
+      "source_sha256": "370a1a8d31596dd6941e7c0f65f3ad2828bd035eeb4b03dac54a15b7e37983fa",
+      "statistics": {
+        "patterns": 8,
+        "domains": 8,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_instagram": {
+      "source_sha256": "3170880684d30b3a2b4bc79279d9eb0aa35aeef171c4a6dd910f74a645911b48",
+      "statistics": {
+        "patterns": 74,
+        "domains": 74,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_facebook": {
+      "source_sha256": "c5b91d4ed45e7b7d06de351a2f29e1907782fad8e937d5ed0461121e4c0a977b",
+      "statistics": {
+        "patterns": 397,
+        "domains": 397,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_twitter": {
+      "source_sha256": "a2da69babdc2441e8ac487ddf91a5259e4628de74f44bb9bcd6a2113841bac0f",
+      "statistics": {
+        "patterns": 24,
+        "domains": 24,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_reddit": {
+      "source_sha256": "4677ea3324d082ca9a47c2bae79f27f04fdf008e1a5946ec6a4485887559b521",
+      "statistics": {
+        "patterns": 12,
+        "domains": 12,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_tiktok": {
+      "source_sha256": "2670b2760fbf16f777c2496d539615de88900dd21d8397bc10ae7e6e10ead0f4",
+      "statistics": {
+        "patterns": 40,
+        "domains": 40,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_snap": {
+      "source_sha256": "4cef1c86b34c4461f501d60a9516c973b290531c350a0e6a93883f618516752f",
+      "statistics": {
+        "patterns": 9,
+        "domains": 9,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_pinterest": {
+      "source_sha256": "6cc3cb87b423c9ec6f07d760e50fe6b384dbd6eedc83804899eca33229a0fc9f",
+      "statistics": {
+        "patterns": 52,
+        "domains": 52,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_linkedin": {
+      "source_sha256": "77948f44f3585740003af76bd1a08c33023f48e72d49e8d471ade59b46e6a501",
+      "statistics": {
+        "patterns": 12,
+        "domains": 12,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_bluesky": {
+      "source_sha256": "d5d106b434d5ba6498708f6e0fde6a3f908030bbb32d5dc4c07e956edae9994f",
+      "statistics": {
+        "patterns": 3,
+        "domains": 3,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_threads": {
+      "source_sha256": "20cbb49c138124ed2ab4548bf79595f2e92b89706ef6b8e81812147577d7a5b4",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_vk": {
+      "source_sha256": "008df4f3eab3d9a8811a9b367047e23c51fc77e40f156d43b7b43a8dd803ac3c",
+      "statistics": {
+        "patterns": 52,
+        "domains": 52,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_tumblr": {
+      "source_sha256": "03af323417bfd006ee6196e53188bcb287faf32f1a421f581bfb52f18326327c",
+      "statistics": {
+        "patterns": 1,
+        "domains": 1,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_whatsapp": {
+      "source_sha256": "69c3a413c97070f9db7ea836c48998217e2fbfb2535b887e312424da843554a3",
+      "statistics": {
+        "patterns": 11,
+        "domains": 11,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_telegram": {
+      "source_sha256": "30cd392b1d79b0569af077874b36c6892bf13a94dce0d8e4410c3b1976d62ea2",
+      "statistics": {
+        "patterns": 21,
+        "domains": 21,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_signal": {
+      "source_sha256": "af33624fd3aa85bda7c090d7b01eaa74d904473ba355b761d6b74f4c7b4ff2d2",
+      "statistics": {
+        "patterns": 8,
+        "domains": 8,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_viber": {
+      "source_sha256": "c9230f5edf23bd13b555419be7d17bb5eedf8c608ce657f4a1b8a909129ffc23",
+      "statistics": {
+        "patterns": 6,
+        "domains": 6,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_line": {
+      "source_sha256": "9b630abcf81a28f780e4dd7f41ae6845d93eb7291797e05421e7e7cd8223719c",
+      "statistics": {
+        "patterns": 20,
+        "domains": 20,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_kakao": {
+      "source_sha256": "c5e20bc17c7bfc807f88b1fba6f30b50e049899b82dfc9c83d1dac704d84400f",
+      "statistics": {
+        "patterns": 57,
+        "domains": 57,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_messenger": {
+      "source_sha256": "39ccfcfbc8617efe47a6563904e6d5ccdbb6fe1c0252cc08440894232870ef5e",
+      "statistics": {
+        "patterns": 4,
+        "domains": 4,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_zoom": {
+      "source_sha256": "bac79af63859762fb1f9257b269515d5cad52b5639c8b09557ee6bae4d8d8cc9",
+      "statistics": {
+        "patterns": 3,
+        "domains": 3,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_slack": {
+      "source_sha256": "e46249bbc512ca3c5c1f49a83c2fb477e4dafeeffcc3b675710298c33d219782",
+      "statistics": {
+        "patterns": 11,
+        "domains": 11,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_webex": {
+      "source_sha256": "d82dceeb6b648baafa8f68d8104c8c16ab0f7ae85cfd086e210cb4a7d146f2a3",
+      "statistics": {
+        "patterns": 16,
+        "domains": 16,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_github": {
+      "source_sha256": "d63d6c10f29bc6f5003079397d334a11ee5913c58180c461faa243021a741e6b",
+      "statistics": {
+        "patterns": 66,
+        "domains": 66,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_gitlab": {
+      "source_sha256": "2f99efe3f68d03671c168101c8a33aeabfb3e58f761a92e7e8aa804badcd8909",
+      "statistics": {
+        "patterns": 5,
+        "domains": 5,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_docker": {
+      "source_sha256": "ed47d702ba34fd9a75fd981fa6c8e87fafa7cdc616d4eafde7b215bb1b34fdc1",
+      "statistics": {
+        "patterns": 6,
+        "domains": 6,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_npmjs": {
+      "source_sha256": "1d4f9228d3a0af89a5ddcfedad52cc059efc61cffa4fccb70d78df88e1553c3c",
+      "statistics": {
+        "patterns": 3,
+        "domains": 3,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_python": {
+      "source_sha256": "32ca10e97d8c89dd8353806f13f560fa77320f772ccc4bf84dd16a00c9da4c7e",
+      "statistics": {
+        "patterns": 6,
+        "domains": 6,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_nodejs": {
+      "source_sha256": "78f1330abfbcc6e98121af6295feb8af944451dbb02994fab61604c73a3639a5",
+      "statistics": {
+        "patterns": 1,
+        "domains": 1,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_golang": {
+      "source_sha256": "6a483298b5fb0bcbfcf12cccdf68b7d7c90d5efd8449ed1fa091a5a63e601b42",
+      "statistics": {
+        "patterns": 8,
+        "domains": 8,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_rust": {
+      "source_sha256": "32f0fc6685681b68b35243ca14f0a311d3cdaec12ced97677ab012ec86d7af26",
+      "statistics": {
+        "patterns": 4,
+        "domains": 4,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_jetbrains": {
+      "source_sha256": "5b4ed5aa0cfbaf6f07b50e96f1d1da1fd51b70c006573ad4476dee223be6f91d",
+      "statistics": {
+        "patterns": 24,
+        "domains": 24,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_atlassian": {
+      "source_sha256": "0fe072d14fc7f199560c247e0e6638c27290a3807f449a46763032fead95d43b",
+      "statistics": {
+        "patterns": 11,
+        "domains": 11,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_stackexchange": {
+      "source_sha256": "363d4f895961df61d1ae964ceab85e4a16fc91ca348da0b828afdbe5c9914b33",
+      "statistics": {
+        "patterns": 25,
+        "domains": 25,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_sentry": {
+      "source_sha256": "7f35fa51b561da49bb4ff5c1dc4fe06bf937d8b7239f295441e2d3b8e62b820c",
+      "statistics": {
+        "patterns": 4,
+        "domains": 4,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_grafanalabs": {
+      "source_sha256": "2e50e098e4f2c2dffe34db9e981b7f688fecc8d6c43d659d0429138dcc978969",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_mongodb": {
+      "source_sha256": "ca002881366689895874e8c180b667d4387f4b3ccae19c0b25f48a8e206b1265",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_redis": {
+      "source_sha256": "921d8da8181ac49acbe31faf101c6e019edf5edd5f8944846ac2fcdda24e776a",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_hashicorp": {
+      "source_sha256": "ba2c30671c3a0d6ffb9a1378545e9f8199accf6383b71fad8ec0d5b7fc8bde10",
+      "statistics": {
+        "patterns": 8,
+        "domains": 8,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_cloudflare": {
+      "source_sha256": "6ffa3c6c9e223b4c70dc1a3b9bd4cb665989ee98c06c32187436a2f74466af4c",
+      "statistics": {
+        "patterns": 76,
+        "domains": 76,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_amazon": {
+      "source_sha256": "03300f8d65bbce51a7c188ae6359fc1331be9fc0eb4aac849dbe97e5262bc272",
+      "statistics": {
+        "patterns": 250,
+        "domains": 250,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_digitalocean": {
+      "source_sha256": "3accbaeb2b1b2cc1ab9cd09dad347bdbf1b5086975e2e2b575f75b1312e5ec45",
+      "statistics": {
+        "patterns": 6,
+        "domains": 6,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_hetzner": {
+      "source_sha256": "5ce548f1a3658979cdef88f81c535533d2952331f201dfe54879ac6175b4094a",
+      "statistics": {
+        "patterns": 15,
+        "domains": 15,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_oracle": {
+      "source_sha256": "6239b4f3d724ab9d49441f4ff88740b24d93c134c602c4588bf211ccc63177e1",
+      "statistics": {
+        "patterns": 19,
+        "domains": 19,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_vultr": {
+      "source_sha256": "f2fdfbfd43eb0fc2f80148368fa4a25782132a5d2e7c3b8cd131997fea6b0a8f",
+      "statistics": {
+        "patterns": 1,
+        "domains": 1,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_vercel": {
+      "source_sha256": "468b4451cb09580475cbcb64e02ed3557cd1c5b0b08270d1e96b7860fc826cab",
+      "statistics": {
+        "patterns": 27,
+        "domains": 27,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_netlify": {
+      "source_sha256": "ea3eb30d22fe2aae27d3821b9d238940faf5febc3b17747df24376efe25aa18a",
+      "statistics": {
+        "patterns": 10,
+        "domains": 10,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_heroku": {
+      "source_sha256": "00f7c4c0c62a5254b4b8437e9e3edba4a92bc3a2e4323cfadf74d6f096e36ed4",
+      "statistics": {
+        "patterns": 12,
+        "domains": 12,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_firebase": {
+      "source_sha256": "dbed3db8784cd90e23f19543e668fa9bda6102d53a09386425511df4f4892b15",
+      "statistics": {
+        "patterns": 23,
+        "domains": 23,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_fastly": {
+      "source_sha256": "a151214d4a127316e18c468d47fa8147f3e887b080a9490f967350df1ff4f0f0",
+      "statistics": {
+        "patterns": 7,
+        "domains": 7,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_akamai": {
+      "source_sha256": "d27b534c5bff44d2e85712637d602ce261cf3f89f867b6f2a753f6d5ef280843",
+      "statistics": {
+        "patterns": 81,
+        "domains": 81,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_steam": {
+      "source_sha256": "8a19fa63f5c4cb3d3d716fd04ab8dfa1dffcefadd95b52c68c7f64d2d61feefc",
+      "statistics": {
+        "patterns": 61,
+        "domains": 61,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_epicgames": {
+      "source_sha256": "181fd3555f6a832d81a4d08e7ca7cc46c8e78548e9b9bd0871d6f4f13bc7a794",
+      "statistics": {
+        "patterns": 33,
+        "domains": 33,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_ea": {
+      "source_sha256": "4f778f52d197041555969b1c3b623734f69fb6294f8eda26120beae178d35032",
+      "statistics": {
+        "patterns": 165,
+        "domains": 165,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_origin": {
+      "source_sha256": "df1e42fd1768bd8436a5599adf4008be523434c64183fbda1771ebe2aae8ae58",
+      "statistics": {
+        "patterns": 9,
+        "domains": 9,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_ubisoft": {
+      "source_sha256": "47f45b0210137f9935f9835c7c5813664d37657c5b20951ec3349cbf6b4e8741",
+      "statistics": {
+        "patterns": 31,
+        "domains": 31,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_blizzard": {
+      "source_sha256": "d2e11f369dca6c6a76fcfa35a3179c28ff9b088d7bde5809b792b229e543e715",
+      "statistics": {
+        "patterns": 25,
+        "domains": 25,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_gog": {
+      "source_sha256": "5f7418e7a234d1e55375e3e39f5ffcec123900fd4e406ed795f60d1df606a62c",
+      "statistics": {
+        "patterns": 8,
+        "domains": 8,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_riot": {
+      "source_sha256": "7b438812230af5de0abbe9b4695c0bf07f8230c0ef07c3547b06d88e3526ba07",
+      "statistics": {
+        "patterns": 54,
+        "domains": 54,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_xbox": {
+      "source_sha256": "a7984a444946313a9fb8e39dc7dd5dceaa8adf1423d7e36e1ec73a21170d54ec",
+      "statistics": {
+        "patterns": 42,
+        "domains": 42,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_playstation": {
+      "source_sha256": "92cdd7fa8144ed6dce29f0ecc8c2b7499dbbda5a6388cf7a98626ff1eb342c6a",
+      "statistics": {
+        "patterns": 5,
+        "domains": 5,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_nintendo": {
+      "source_sha256": "49fad514a8a57ad0dd90bc1e901ece15def630464732410027ffe65a29b6098a",
+      "statistics": {
+        "patterns": 124,
+        "domains": 124,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_rockstar": {
+      "source_sha256": "c45e804a88e3adc92b08678e7d95144f915f479a853226fed212ef489e967992",
+      "statistics": {
+        "patterns": 7,
+        "domains": 7,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_roblox": {
+      "source_sha256": "660b21ccc14637c5c8851d094f5267d3cc91ff96ce063b159a85e9d558c3a78c",
+      "statistics": {
+        "patterns": 51,
+        "domains": 51,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_supercell": {
+      "source_sha256": "18c7da16e81339cbc33862ea0c5d467089697cbf13fcfa726ae605c9a4b8eb13",
+      "statistics": {
+        "patterns": 23,
+        "domains": 23,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_wargaming": {
+      "source_sha256": "61260e252fe9ba9a916f91c5b33262532d14f38cea7532cc4e62c5e5eb380757",
+      "statistics": {
+        "patterns": 12,
+        "domains": 12,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_faceit": {
+      "source_sha256": "e76b0991c84b6ccc8a6e677469f59284b3edde2155d88f90bfa11a11f373d7a5",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_notion": {
+      "source_sha256": "5888ab752aa9b2b52ef0e77bbd6888013f2c80903feb411a69ff3a09dd837b6a",
+      "statistics": {
+        "patterns": 7,
+        "domains": 7,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_figma": {
+      "source_sha256": "2400418aed375e16c70dfa43789c270a86f0a79bba878fa31eba8ed63c65e9ac",
+      "statistics": {
+        "patterns": 1,
+        "domains": 1,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_canva": {
+      "source_sha256": "d0ff9ba927027b090aa61d5bddcf9768ac27d69819d5b5bb7a96ef1e0f768625",
+      "statistics": {
+        "patterns": 6,
+        "domains": 6,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_adobe": {
+      "source_sha256": "436cd4e058e1dafb5951beaf1585c2bb39155bb49da223cd7b3d46310e2db9f0",
+      "statistics": {
+        "patterns": 260,
+        "domains": 260,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_autodesk": {
+      "source_sha256": "6ce3478b3f4ea6140164f20f9abd9535ed3dbc21f0dfa9965f84b903d7bfafec",
+      "statistics": {
+        "patterns": 558,
+        "domains": 558,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_dropbox": {
+      "source_sha256": "cadda568887c7970942506014fcee5285ec4241fc99435b34bb96258faf32a9f",
+      "statistics": {
+        "patterns": 25,
+        "domains": 25,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_onedrive": {
+      "source_sha256": "ecf26c6c2f999cc409fd2053128e361b48c1d7cdce130056f3cd2a6a74b0251c",
+      "statistics": {
+        "patterns": 19,
+        "domains": 19,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_trello": {
+      "source_sha256": "5e582c4d5e775787b3040605ddb82415484c9044eac10cbdea38811eb1e24fb0",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_evernote": {
+      "source_sha256": "634d606678c4c073284c194a0e1c5f07e7f93fd35ab7ee88d125c81e915894ca",
+      "statistics": {
+        "patterns": 1,
+        "domains": 1,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_protonmail": {
+      "source_sha256": "8f537291c7f6f06839b75689a626e8bb62c76f9a64ea815687aae00fd65b26e5",
+      "statistics": {
+        "patterns": 9,
+        "domains": 9,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_google": {
+      "source_sha256": "c4984283c71cab362637e030f46f37cdb4340e4ced1545e1ab6c4bcbb2c6fdb1",
+      "statistics": {
+        "patterns": 1054,
+        "domains": 1054,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_microsoft": {
+      "source_sha256": "9c4f3ef5cd7a5193788c2a6b0750605af32f41bd2ce6a240107413a50e776961",
+      "statistics": {
+        "patterns": 757,
+        "domains": 757,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_apple": {
+      "source_sha256": "467e60e58659492bd48afe849fcbd685910e28e16765d73f17aeb0752660035f",
+      "statistics": {
+        "patterns": 1791,
+        "domains": 1791,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_samsung": {
+      "source_sha256": "13f894c23c078c938fd9d99e2c577020c10ae31f2987e8da46ccf7dc5a54aa3f",
+      "statistics": {
+        "patterns": 27,
+        "domains": 27,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_huawei": {
+      "source_sha256": "f764feea71918f7d1a1601ec5f8512c0b24439264e5e5ecc31c443bc69392ef1",
+      "statistics": {
+        "patterns": 345,
+        "domains": 345,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_meta": {
+      "source_sha256": "8da082f35747e97f627cc1ff7a72b08190cb629820e0dfbd92cf70d09279d314",
+      "statistics": {
+        "patterns": 556,
+        "domains": 556,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_bbc": {
+      "source_sha256": "2c08b81e201aac9f3f15f72fbe67b9ebbdfbc7fcf4ff09cc70b64949aba17326",
+      "statistics": {
+        "patterns": 28,
+        "domains": 28,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_dw": {
+      "source_sha256": "df6d6e0baed18a5ea1acd9b072fd06d69b079be0568d0a4bb9376feaa8cb0a80",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_cnn": {
+      "source_sha256": "dc3b2ad2f8f4f3f0ed7c2f17c61138ebc93254fa96185553b96a87de6dc86121",
+      "statistics": {
+        "patterns": 9,
+        "domains": 9,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_nytimes": {
+      "source_sha256": "2b34e821d7aa651cb4260a2631d223906047e9f8c1f9d3679b5d6ee37ab75906",
+      "statistics": {
+        "patterns": 9,
+        "domains": 9,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_bloomberg": {
+      "source_sha256": "98c734c4e19b07e960f9abaca03f99c9190673d82bc9574eba198e551b8ea95b",
+      "statistics": {
+        "patterns": 61,
+        "domains": 61,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_reuters": {
+      "source_sha256": "cd151e1e4396ce36e6d257bb1bf8f6c182083ef5938c580c51e9b837bd330907",
+      "statistics": {
+        "patterns": 4,
+        "domains": 4,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_theguardian": {
+      "source_sha256": "096c1b664652f3eb5a7b3851057e6da3a1ba2ca859ec132be9285bd94897364f",
+      "statistics": {
+        "patterns": 9,
+        "domains": 9,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_meduza": {
+      "source_sha256": "7ad9183b725a230fcfe05cf8fa79b04e2095dfc499296c76c1bb20bc4d4fbc88",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_coursera": {
+      "source_sha256": "3387bbcd994c258d795045b74107f18f665ef167c22412cc126d14a6ed7e7fbb",
+      "statistics": {
+        "patterns": 4,
+        "domains": 4,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_udemy": {
+      "source_sha256": "b346c861aa382102d2c6322927669b055bae01b088f8fb3b0c0f3d8f4ea283e5",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_duolingo": {
+      "source_sha256": "77a0c8e63d73244e2a1ee44fbe954d7e89e2c6895c88a68599363396796c79fe",
+      "statistics": {
+        "patterns": 5,
+        "domains": 5,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_khanacademy": {
+      "source_sha256": "141b4d8ad6ab5f3996a40f2707a462586a0441708ec9b202179f530eaae9b710",
+      "statistics": {
+        "patterns": 2,
+        "domains": 2,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_wikimedia": {
+      "source_sha256": "01ac69a077ef9c01bc083d57042fd186efd48791a25cbf1aa939bd2b13d42a2c",
+      "statistics": {
+        "patterns": 18,
+        "domains": 18,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_archive": {
+      "source_sha256": "6d4574bff82ea7938f067de28d440023bc617bc59d866878ad1c6e13284302db",
+      "statistics": {
+        "patterns": 18,
+        "domains": 18,
+        "subnets": 0,
+        "rules": 1
+      }
+    },
+    "catalog_elite_dangerous": {
+      "source_sha256": "262548ba1363b0ddf64b186835132597d44180b927fc7c598e8eaebb428dd00f",
+      "statistics": {
+        "patterns": 8,
+        "domains": 5,
+        "subnets": 3,
+        "rules": 3
+      }
+    },
+    "catalog_valorant_voice": {
+      "source_sha256": "615eaf0c59316aa040aa326f53f56ee802291c6a7525bf8dc2cd27cd93792c8e",
+      "statistics": {
+        "patterns": 7,
+        "domains": 3,
+        "subnets": 4,
+        "rules": 4
+      }
+    },
+    "catalog_vpn_websites": {
+      "source_sha256": "acbc7565c4127b9fb741b2e34fb020428cb143383e9977b0b41a186f82b79b47",
+      "statistics": {
+        "patterns": 23,
+        "domains": 23,
+        "subnets": 0,
+        "rules": 1
+      }
+    }
+  }
+}

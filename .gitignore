@@ -1,0 +1,10 @@
+# Local configuration and archives.
+/coverage/
+
+# Build and test output.
+.build/
+.cache/
+target/
+*.apk
+*.img
+*.log

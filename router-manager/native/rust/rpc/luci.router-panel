@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/libexec/kedrtm/kedrtm-rust journal-rpc /etc/kedrtm/controller.json "$@"

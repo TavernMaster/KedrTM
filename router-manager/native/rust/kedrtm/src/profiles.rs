@@ -1,0 +1,321 @@
+use crate::policy;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::io;
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+
+pub(crate) mod awg;
+
+const CREDENTIAL_LIMIT: u64 = 70_000;
+type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Deserialize)]
+pub struct SavedProfile {
+    kind: String,
+    proxy: Map<String, Value>,
+}
+
+impl SavedProfile {
+    pub fn validate_value(kind: &str, proxy: Map<String, Value>) -> io::Result<()> {
+        let profile = Self {
+            kind: kind.to_owned(),
+            proxy,
+        };
+        profile.validate().map_err(invalid)
+    }
+
+    pub fn fields(&self) -> &Map<String, Value> {
+        &self.proxy
+    }
+
+    pub fn open(vault: &Path, reference: &str, kind: &str) -> io::Result<Self> {
+        let path = credential_path(vault, reference)?;
+        let raw = policy::read_regular(&path, CREDENTIAL_LIMIT)?;
+        let profile: Self =
+            serde_json::from_slice(&raw).map_err(|_| invalid("Invalid saved proxy profile"))?;
+        if profile.kind != kind {
+            return Err(invalid("Private profile type mismatch"));
+        }
+        profile.validate().map_err(invalid)?;
+        Ok(profile)
+    }
+
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    pub fn text(&self, key: &str) -> &str {
+        self.proxy
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    }
+
+    pub fn value(&self, key: &str) -> Option<&Value> {
+        self.proxy.get(key)
+    }
+
+    pub fn port(&self) -> u16 {
+        self.value("server_port")
+            .and_then(Value::as_u64)
+            .and_then(|value| value.try_into().ok())
+            .unwrap()
+    }
+
+    pub fn uses_tls(&self) -> bool {
+        matches!(self.kind(), "anytls" | "shadowtls")
+            || (self.kind() == "vless" && !self.text("transport_security").is_empty())
+            || self
+                .value("tls")
+                .and_then(Value::as_bool)
+                .unwrap_or(self.kind() == "trojan")
+    }
+
+    fn validate(&self) -> Result<()> {
+        let fields = match self.kind() {
+            "vless" => {
+                "uuid flow transport_security reality_public_key reality_short_id fingerprint xhttp_mode"
+            }
+            "vmess" => "uuid security alter_id",
+            "trojan" | "anytls" => "password",
+            "shadowsocks" => "method password",
+            "http" | "socks" => "username password",
+            "ssh" => "username password private_key private_key_passphrase host_key",
+            "shadowtls" => "method password shadow_version shadow_password",
+            _ => return Err("Invalid proxy profile"),
+        };
+        let streaming = matches!(self.kind(), "vless" | "vmess" | "trojan");
+        let has_tls = !matches!(self.kind(), "ssh" | "socks" | "shadowsocks");
+        let allowed = self.proxy.keys().all(|key| match key.as_str() {
+            "server" | "server_port" => true,
+            "transport" | "path" | "host" | "service_name" => streaming,
+            "tls" | "sni" => has_tls,
+            _ => fields.split_ascii_whitespace().any(|field| field == key),
+        });
+        if !valid_host(self.text("server")) || !allowed {
+            return Err("Invalid proxy fields or server address");
+        }
+        if !self
+            .value("server_port")
+            .and_then(Value::as_u64)
+            .is_some_and(|port| (1..=65535).contains(&port))
+        {
+            return Err("Invalid proxy port");
+        }
+        for (key, value) in &self.proxy {
+            if matches!(
+                key.as_str(),
+                "server_port" | "tls" | "alter_id" | "shadow_version"
+            ) {
+                continue;
+            }
+            let limit = if key == "private_key" { 16_384 } else { 4096 };
+            if !value.as_str().is_some_and(|text| {
+                text.len() <= limit
+                    && !text.chars().any(|c| {
+                        c.is_control() && !(key == "private_key" && matches!(c, '\n' | '\r'))
+                    })
+            }) {
+                return Err("Invalid proxy field");
+            }
+        }
+        if self.value("tls").is_some_and(|tls| !tls.is_boolean()) {
+            return Err("Invalid proxy TLS setting");
+        }
+        let sni = self.text("sni");
+        if !sni.is_empty() && (!self.uses_tls() || !valid_host(sni)) {
+            return Err("Invalid proxy TLS server name");
+        }
+        if streaming {
+            self.validate_transport()?;
+        }
+        self.validate_authentication()
+    }
+
+    fn validate_transport(&self) -> Result<()> {
+        let transport = self.text("transport");
+        if !(matches!(
+            transport,
+            "" | "tcp" | "ws" | "grpc" | "http" | "httpupgrade"
+        ) || self.kind() == "vless" && transport == "xhttp")
+        {
+            return Err("Unsupported proxy transport");
+        }
+        let path = self.text("path");
+        let host = self.text("host");
+        let http = matches!(transport, "ws" | "http" | "httpupgrade" | "xhttp");
+        if !path.is_empty() && (!http || !path.starts_with('/') || path.contains([' ', '#'])) {
+            return Err("Invalid transport path");
+        }
+        if !host.is_empty() && (!http || !valid_host(host)) {
+            return Err("Invalid transport host");
+        }
+        if !self.text("service_name").is_empty() && transport != "grpc" {
+            return Err("Service name requires gRPC");
+        }
+        if self.kind() == "vless" {
+            self.validate_vless()?;
+            let flow = self.text("flow");
+            if !flow.is_empty()
+                && (flow != "xtls-rprx-vision"
+                    || !self.uses_tls()
+                    || !matches!(transport, "" | "tcp"))
+            {
+                return Err("XTLS Vision requires RAW (TCP) with TLS or REALITY");
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_vless(&self) -> Result<()> {
+        let security = self.text("transport_security");
+        let transport = self.text("transport");
+        let mode = self.text("xhttp_mode");
+        if !matches!(security, "" | "tls" | "reality") {
+            return Err("Invalid VLESS transport security");
+        }
+        if !mode.is_empty()
+            && (transport != "xhttp"
+                || !matches!(mode, "auto" | "stream-one" | "stream-up" | "packet-up"))
+        {
+            return Err("Invalid XHTTP mode");
+        }
+        if transport == "xhttp" && security.is_empty() {
+            return Err("XHTTP requires TLS or REALITY");
+        }
+        let fingerprint = self.text("fingerprint");
+        let key = self.text("reality_public_key");
+        let short_id = self.text("reality_short_id");
+        if security != "reality" {
+            return if !fingerprint.is_empty() || !key.is_empty() || !short_id.is_empty() {
+                Err("REALITY settings require REALITY transport security")
+            } else {
+                Ok(())
+            };
+        }
+        if !matches!(transport, "" | "tcp" | "xhttp" | "grpc") || self.text("sni").is_empty() {
+            return Err("REALITY requires RAW, XHTTP or gRPC and a server name (SNI)");
+        }
+        if !URL_SAFE_NO_PAD.decode(key).is_ok_and(|key| key.len() == 32)
+            || !hex::decode(short_id).is_ok_and(|id| id.len() <= 8)
+        {
+            return Err("Invalid REALITY public key or short ID");
+        }
+        if !matches!(fingerprint, "" | "chrome" | "firefox" | "safari") {
+            return Err("Select a supported REALITY TLS fingerprint");
+        }
+        Ok(())
+    }
+
+    fn validate_authentication(&self) -> Result<()> {
+        let password = self.text("password");
+        match self.kind() {
+            "vless" | "vmess" => {
+                let uuid = self.text("uuid");
+                if uuid.len() != 36
+                    || !uuid.bytes().enumerate().all(|(index, byte)| {
+                        if matches!(index, 8 | 13 | 18 | 23) {
+                            byte == b'-'
+                        } else {
+                            byte.is_ascii_hexdigit()
+                        }
+                    })
+                {
+                    return Err("Enter a valid proxy UUID");
+                }
+                if self.kind() == "vmess"
+                    && (!matches!(
+                        self.text("security"),
+                        "" | "auto" | "aes-128-gcm" | "chacha20-poly1305" | "none" | "zero"
+                    ) || self
+                        .value("alter_id")
+                        .is_some_and(|value| value.as_u64().is_none_or(|id| id > 65535)))
+                {
+                    return Err("Invalid VMess encryption settings");
+                }
+            }
+            "shadowsocks" | "shadowtls" => {
+                if password.is_empty()
+                    || !matches!(
+                        self.text("method"),
+                        "aes-128-gcm"
+                            | "aes-192-gcm"
+                            | "aes-256-gcm"
+                            | "chacha20-ietf-poly1305"
+                            | "xchacha20-ietf-poly1305"
+                            | "2022-blake3-aes-128-gcm"
+                            | "2022-blake3-aes-256-gcm"
+                            | "2022-blake3-chacha20-poly1305"
+                    )
+                {
+                    return Err("Select a Shadowsocks cipher and enter its password");
+                }
+                if self.kind() == "shadowtls" {
+                    let version = self.value("shadow_version").map_or(Some(3), Value::as_u64);
+                    if version.is_none_or(|version| {
+                        !(1..=3).contains(&version)
+                            || version > 1 && self.text("shadow_password").is_empty()
+                    }) {
+                        return Err("Enter valid ShadowTLS settings");
+                    }
+                }
+            }
+            "trojan" | "anytls" if password.is_empty() => return Err("Enter the proxy password"),
+            "http" | "socks" if self.text("username").is_empty() && !password.is_empty() => {
+                return Err("Enter a username for proxy authentication");
+            }
+            "ssh" => {
+                let key = self.text("private_key");
+                if self.text("username").is_empty()
+                    || self.text("host_key").is_empty()
+                    || (password.is_empty() && key.is_empty())
+                    || (key.is_empty() && !self.text("private_key_passphrase").is_empty())
+                {
+                    return Err("SSH requires a username, authentication and a server host key");
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn credential_path(vault: &Path, reference: &str) -> io::Result<PathBuf> {
+    if !reference
+        .strip_prefix("c_")
+        .is_some_and(crate::catalog::storage::version)
+    {
+        return Err(invalid("Method requires a saved private profile"));
+    }
+    Ok(vault.join(format!("{reference}.json")))
+}
+
+pub(crate) fn credential(vault: &Path, method: &Value) -> io::Result<Value> {
+    let path = credential_path(vault, method["credential_ref"].as_str().unwrap_or_default())?;
+    let content = policy::read_regular(&path, CREDENTIAL_LIMIT)?;
+    let profile: Value = serde_json::from_slice(&content)?;
+    if !profile["kind"].is_string() || profile["kind"] != method["kind"] {
+        return Err(invalid("Private profile type mismatch"));
+    }
+    Ok(profile)
+}
+
+fn valid_host(name: &str) -> bool {
+    name.parse::<IpAddr>().is_ok()
+        || (name.len() <= 253
+            && name.trim_end_matches('.').split('.').all(|label| {
+                (1..=63).contains(&label.len())
+                    && label.as_bytes()[0].is_ascii_alphanumeric()
+                    && label.as_bytes()[label.len() - 1].is_ascii_alphanumeric()
+                    && label
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            }))
+}
+
+pub fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}

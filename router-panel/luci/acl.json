@@ -1,0 +1,6 @@
+{
+  "luci-app-router-panel": {
+    "description": "Read connection and DNS monitoring data",
+    "read": {"ubus": {"luci.router-panel": ["query"]}}
+  }
+}

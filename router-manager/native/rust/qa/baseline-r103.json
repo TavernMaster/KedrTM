@@ -1,0 +1,47 @@
+{
+  "policy": {
+    "version": 1,
+    "network": {
+      "wan": "wan0",
+      "lan_devices": ["lan0"],
+      "lan_ipv4": ["192.168.47.0/24"],
+      "block_quic": true,
+      "dns": {
+        "reject_https": true,
+        "block_application_dns": true,
+        "independent_cache": true
+      }
+    },
+    "methods": [
+      {"id": "first", "kind": "warp", "interface": "warp0"},
+      {"id": "second", "kind": "amnezia", "interface": "awg0"},
+      {"id": "third", "kind": "zapret", "queue_num": 210}
+    ],
+    "catalogs": [
+      {"id": "local", "path": "/tmp/kedrtm-rust-baseline/local.json", "format": "source", "fakeip": false},
+      {"id": "service", "path": "/tmp/kedrtm-rust-baseline/service.srs", "format": "binary", "fakeip": true}
+    ],
+    "assignments": [
+      {"catalog": "local", "method": "direct"},
+      {"catalog": "service", "network": "tcp", "method": "first", "failover": ["first", "second", "third"], "kill_switch": true},
+      {"catalog": "service", "network": "udp", "method": "second", "failover": ["second", "first"], "kill_switch": false}
+    ]
+  },
+  "sources": {
+    "local": {"version": 2, "rules": [{"domain": ["status.example.test"]}]},
+    "service": {
+      "version": 2,
+      "rules": [
+        {"domain_suffix": ["example.test"]},
+        {"type": "logical", "mode": "and", "rules": [{"ip_cidr": ["192.0.2.9/32"]}, {"network": ["tcp"], "port_range": ["8443:8445"]}]}
+      ]
+    }
+  },
+  "expected": {
+    "tcp": {"candidates": ["first", "second", "third"], "terminal": "block", "client_health": true},
+    "udp": {"candidates": ["second", "first"], "terminal": "direct", "client_health": false},
+    "capture": {"dnat_reply_bypasses_intercept": true, "icmp_uses_separate_path": true},
+    "dns": {"real_ip_for_local": true, "fake_ip_for_service": true, "fake_ip_retained_after_restart": true, "reverse_mapping": true},
+    "passive_tcp": {"failures_to_confirm": 3, "backup_connections_without_payload": 2, "duplicate_client_payloads": 0, "established_tcp_preserved": true, "udp_preserved": true}
+  }
+}

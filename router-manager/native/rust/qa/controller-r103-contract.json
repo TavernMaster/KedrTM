@@ -1,0 +1,4602 @@
+{
+  "catalog_commands": [
+    {
+      "command": "catalog-signature",
+      "expected": {
+        "result": {
+          "bytes": 122,
+          "sha256": "109a9476ca9b0e843ee6e58b3953b90b851a77450596d34583dab048be5251f5"
+        }
+      },
+      "requests": [
+        {
+          "ascii": false,
+          "omit": "omit",
+          "spaces": false,
+          "value": {
+            "huge": 1000000000000000000000000000000,
+            "numbers": [
+              1e-05,
+              0.0001,
+              1e+16,
+              1.4e+95,
+              -0.0,
+              1.1
+            ],
+            "omit": [
+              1,
+              2
+            ],
+            "word": "Пример\n<& 🙂"
+          }
+        }
+      ]
+    },
+    {
+      "command": "catalog-signature",
+      "expected": {
+        "result": {
+          "bytes": 132,
+          "sha256": "4183dfa0c2f08f10d91ebf2598363a31ac9cc29cfe32469c7f989f8faf429063"
+        }
+      },
+      "requests": [
+        {
+          "ascii": false,
+          "omit": "omit",
+          "spaces": true,
+          "value": {
+            "huge": 1000000000000000000000000000000,
+            "numbers": [
+              1e-05,
+              0.0001,
+              1e+16,
+              1.4e+95,
+              -0.0,
+              1.1
+            ],
+            "omit": [
+              1,
+              2
+            ],
+            "word": "Пример\n<& 🙂"
+          }
+        }
+      ]
+    },
+    {
+      "command": "catalog-signature",
+      "expected": {
+        "result": {
+          "bytes": 162,
+          "sha256": "5d83659499c899da76747dca47acf8d21e3257fe69b55b09c71fa6c1a981dacd"
+        }
+      },
+      "requests": [
+        {
+          "ascii": true,
+          "omit": "omit",
+          "spaces": false,
+          "value": {
+            "huge": 1000000000000000000000000000000,
+            "numbers": [
+              1e-05,
+              0.0001,
+              1e+16,
+              1.4e+95,
+              -0.0,
+              1.1
+            ],
+            "omit": [
+              1,
+              2
+            ],
+            "word": "Пример\n<& 🙂"
+          }
+        }
+      ]
+    },
+    {
+      "command": "catalog-signature",
+      "expected": {
+        "result": {
+          "bytes": 172,
+          "sha256": "389bbe5c21202e35745baf58409df9441fc639d509e1b323b546c57f0be482fc"
+        }
+      },
+      "requests": [
+        {
+          "ascii": true,
+          "omit": "omit",
+          "spaces": true,
+          "value": {
+            "huge": 1000000000000000000000000000000,
+            "numbers": [
+              1e-05,
+              0.0001,
+              1e+16,
+              1.4e+95,
+              -0.0,
+              1.1
+            ],
+            "omit": [
+              1,
+              2
+            ],
+            "word": "Пример\n<& 🙂"
+          }
+        }
+      ]
+    },
+    {
+      "command": "edit-catalog",
+      "expected": {
+        "result": {
+          "rules": [
+            {
+              "domain_suffix": [
+                "Old.Test",
+                "keep.test",
+                "new.test"
+              ],
+              "port": [
+                443
+              ]
+            },
+            {
+              "domain": [
+                "neighbor.test"
+              ]
+            }
+          ],
+          "version": 3
+        }
+      },
+      "requests": [
+        {
+          "field": "domain_suffix",
+          "operation": "add",
+          "rule_index": 0,
+          "ruleset": {
+            "rules": [
+              {
+                "domain_suffix": [
+                  "Old.Test",
+                  "keep.test"
+                ],
+                "port": [
+                  443
+                ]
+              },
+              {
+                "domain": [
+                  "neighbor.test"
+                ]
+              }
+            ],
+            "version": 3
+          },
+          "value": "NEW.Test."
+        }
+      ]
+    },
+    {
+      "command": "edit-catalog",
+      "expected": {
+        "result": {
+          "rules": [
+            {
+              "domain_suffix": [
+                "keep.test"
+              ],
+              "port": [
+                443
+              ]
+            },
+            {
+              "domain": [
+                "neighbor.test"
+              ]
+            }
+          ],
+          "version": 3
+        }
+      },
+      "requests": [
+        {
+          "field": "domain_suffix",
+          "operation": "remove",
+          "rule_index": 0,
+          "ruleset": {
+            "rules": [
+              {
+                "domain_suffix": [
+                  "Old.Test",
+                  "keep.test"
+                ],
+                "port": [
+                  443
+                ]
+              },
+              {
+                "domain": [
+                  "neighbor.test"
+                ]
+              }
+            ],
+            "version": 3
+          },
+          "value": "old.test"
+        }
+      ]
+    },
+    {
+      "command": "edit-catalog",
+      "expected": {
+        "result": {
+          "rules": [
+            {
+              "domain": [
+                "neighbor.test"
+              ]
+            }
+          ],
+          "version": 3
+        }
+      },
+      "requests": [
+        {
+          "field": "domain_suffix",
+          "operation": "replace",
+          "rule_index": 0,
+          "ruleset": {
+            "rules": [
+              {
+                "domain_suffix": [
+                  "Old.Test",
+                  "keep.test"
+                ],
+                "port": [
+                  443
+                ]
+              },
+              {
+                "domain": [
+                  "neighbor.test"
+                ]
+              }
+            ],
+            "version": 3
+          },
+          "value": ""
+        }
+      ]
+    },
+    {
+      "command": "edit-catalog",
+      "expected": {
+        "result": {
+          "rules": [
+            {
+              "domain_suffix": [
+                "add.test",
+                ".second.test"
+              ],
+              "port": [
+                443
+              ]
+            },
+            {
+              "domain": [
+                "neighbor.test"
+              ]
+            }
+          ],
+          "version": 3
+        }
+      },
+      "requests": [
+        {
+          "field": "domain_suffix",
+          "operation": "replace",
+          "rule_index": 0,
+          "ruleset": {
+            "rules": [
+              {
+                "domain_suffix": [
+                  "Old.Test",
+                  "keep.test"
+                ],
+                "port": [
+                  443
+                ]
+              },
+              {
+                "domain": [
+                  "neighbor.test"
+                ]
+              }
+            ],
+            "version": 3
+          },
+          "value": "ADD.Test\n.second.test"
+        }
+      ]
+    },
+    {
+      "command": "edit-catalog",
+      "expected": {
+        "result": {
+          "rules": [
+            {
+              "domain_suffix": [
+                "Old.Test",
+                "keep.test"
+              ],
+              "port": [
+                443
+              ]
+            },
+            {
+              "domain": [
+                "neighbor.test"
+              ]
+            },
+            {
+              "ip_cidr": [
+                "192.0.2.0/24",
+                "2001:db8::1/128"
+              ]
+            }
+          ],
+          "version": 3
+        }
+      },
+      "requests": [
+        {
+          "field": "ip_cidr",
+          "operation": "add_rule_many",
+          "ruleset": {
+            "rules": [
+              {
+                "domain_suffix": [
+                  "Old.Test",
+                  "keep.test"
+                ],
+                "port": [
+                  443
+                ]
+              },
+              {
+                "domain": [
+                  "neighbor.test"
+                ]
+              }
+            ],
+            "version": 3
+          },
+          "value": "192.0.2.15/24\n2001:db8::1"
+        }
+      ]
+    },
+    {
+      "command": "edit-catalog",
+      "expected": {
+        "result": {
+          "rules": [
+            {
+              "domain_suffix": [
+                "Old.Test",
+                "keep.test"
+              ],
+              "port": [
+                443
+              ]
+            }
+          ],
+          "version": 3
+        }
+      },
+      "requests": [
+        {
+          "operation": "remove_rule",
+          "rule_index": 1,
+          "ruleset": {
+            "rules": [
+              {
+                "domain_suffix": [
+                  "Old.Test",
+                  "keep.test"
+                ],
+                "port": [
+                  443
+                ]
+              },
+              {
+                "domain": [
+                  "neighbor.test"
+                ]
+              }
+            ],
+            "version": 3
+          }
+        }
+      ]
+    },
+    {
+      "command": "edit-catalog",
+      "expected": {
+        "error": "Invalid rule removal"
+      },
+      "requests": [
+        {
+          "operation": "remove_rule",
+          "rule_index": true,
+          "ruleset": {
+            "rules": [
+              {
+                "domain_suffix": [
+                  "Old.Test",
+                  "keep.test"
+                ],
+                "port": [
+                  443
+                ]
+              },
+              {
+                "domain": [
+                  "neighbor.test"
+                ]
+              }
+            ],
+            "version": 3
+          }
+        }
+      ]
+    },
+    {
+      "command": "edit-catalog",
+      "expected": {
+        "error": "Entry already exists"
+      },
+      "requests": [
+        {
+          "field": "domain_suffix",
+          "operation": "add",
+          "rule_index": 0,
+          "ruleset": {
+            "rules": [
+              {
+                "domain_suffix": [
+                  "Old.Test",
+                  "keep.test"
+                ],
+                "port": [
+                  443
+                ]
+              },
+              {
+                "domain": [
+                  "neighbor.test"
+                ]
+              }
+            ],
+            "version": 3
+          },
+          "value": "old.test"
+        }
+      ]
+    },
+    {
+      "command": "append-catalog-overlay",
+      "expected": {
+        "result": {
+          "operations": [
+            {
+              "add": [
+                "user.test"
+              ],
+              "anchor": "d0f74139fc71a17c14fa4dcd6ec481f5f2c6e1094abfd36d8267badadac20472",
+              "field": "domain_suffix",
+              "operation": "edit_tree_values",
+              "order": [
+                "keep.test",
+                "user.test"
+              ],
+              "original_canonical": false,
+              "original_hash": "c37af027a8260df8fb88f2a8b6b9c5f16062085b57b22d9e1a186d28b789112b",
+              "path_hint": [
+                0,
+                0
+              ],
+              "remove": [
+                "old.test"
+              ],
+              "sample": [
+                "old.test",
+                "keep.test"
+              ],
+              "scope": [
+                "cae8316af5b14d2a31adbba30ec6c8621b1a2524a0a50908c5df5056c342ad2c"
+              ],
+              "source_digest": "ec4957865ff3b4f24b32c7e87ba166860046a2e6769d64ccdafa63f3247fa1f8"
+            }
+          ],
+          "version": 3
+        }
+      },
+      "requests": [
+        {
+          "field": "domain_suffix",
+          "operation": "replace",
+          "rule_path": [
+            0,
+            0
+          ],
+          "ruleset": {
+            "rules": [
+              {
+                "mode": "or",
+                "rules": [
+                  {
+                    "domain_suffix": [
+                      "Old.Test",
+                      "keep.test"
+                    ],
+                    "port": [
+                      443
+                    ]
+                  },
+                  {
+                    "domain": [
+                      "neighbor.test"
+                    ]
+                  }
+                ],
+                "type": "logical"
+              }
+            ],
+            "version": 3
+          },
+          "value": "keep.test\nuser.test"
+        }
+      ]
+    },
+    {
+      "command": "apply-catalog-overlay",
+      "expected": {
+        "result": {
+          "rules": [
+            {
+              "mode": "or",
+              "rules": [
+                {
+                  "domain": [
+                    "neighbor.test"
+                  ]
+                },
+                {
+                  "domain_suffix": [
+                    "keep.test",
+                    "user.test",
+                    "fresh.test"
+                  ],
+                  "port": [
+                    443
+                  ]
+                }
+              ],
+              "type": "logical"
+            }
+          ],
+          "version": 3
+        }
+      },
+      "requests": [
+        {
+          "overlay": {
+            "operations": [
+              {
+                "add": [
+                  "user.test"
+                ],
+                "anchor": "d0f74139fc71a17c14fa4dcd6ec481f5f2c6e1094abfd36d8267badadac20472",
+                "field": "domain_suffix",
+                "operation": "edit_tree_values",
+                "order": [
+                  "keep.test",
+                  "user.test"
+                ],
+                "original_canonical": false,
+                "original_hash": "c37af027a8260df8fb88f2a8b6b9c5f16062085b57b22d9e1a186d28b789112b",
+                "path_hint": [
+                  0,
+                  0
+                ],
+                "remove": [
+                  "old.test"
+                ],
+                "sample": [
+                  "old.test",
+                  "keep.test"
+                ],
+                "scope": [
+                  "cae8316af5b14d2a31adbba30ec6c8621b1a2524a0a50908c5df5056c342ad2c"
+                ],
+                "source_digest": "ec4957865ff3b4f24b32c7e87ba166860046a2e6769d64ccdafa63f3247fa1f8"
+              }
+            ],
+            "version": 3
+          },
+          "ruleset": {
+            "rules": [
+              {
+                "mode": "or",
+                "rules": [
+                  {
+                    "domain": [
+                      "neighbor.test"
+                    ]
+                  },
+                  {
+                    "domain_suffix": [
+                      "Old.Test",
+                      "keep.test",
+                      "fresh.test"
+                    ],
+                    "port": [
+                      443
+                    ]
+                  }
+                ],
+                "type": "logical"
+              }
+            ],
+            "version": 3
+          }
+        }
+      ]
+    },
+    {
+      "command": "apply-catalog-overlay",
+      "expected": {
+        "result": {
+          "rules": [
+            {
+              "mode": "or",
+              "rules": [
+                {
+                  "domain_suffix": [
+                    "keep.test",
+                    "user.test"
+                  ],
+                  "port": [
+                    443
+                  ]
+                },
+                {
+                  "domain": [
+                    "neighbor.test"
+                  ]
+                }
+              ],
+              "type": "logical"
+            }
+          ],
+          "version": 3
+        }
+      },
+      "requests": [
+        {
+          "overlay": {
+            "operations": [
+              {
+                "add": [
+                  "user.test"
+                ],
+                "anchor": "d0f74139fc71a17c14fa4dcd6ec481f5f2c6e1094abfd36d8267badadac20472",
+                "field": "domain_suffix",
+                "operation": "edit_tree_values",
+                "order": [
+                  "keep.test",
+                  "user.test"
+                ],
+                "original_canonical": false,
+                "original_hash": "c37af027a8260df8fb88f2a8b6b9c5f16062085b57b22d9e1a186d28b789112b",
+                "path_hint": [
+                  0,
+                  0
+                ],
+                "remove": [
+                  "old.test"
+                ],
+                "sample": [
+                  "old.test",
+                  "keep.test"
+                ],
+                "scope": [
+                  "cae8316af5b14d2a31adbba30ec6c8621b1a2524a0a50908c5df5056c342ad2c"
+                ],
+                "source_digest": "ec4957865ff3b4f24b32c7e87ba166860046a2e6769d64ccdafa63f3247fa1f8"
+              }
+            ],
+            "version": 3
+          },
+          "ruleset": {
+            "rules": [
+              {
+                "mode": "or",
+                "rules": [
+                  {
+                    "domain_suffix": [
+                      "Old.Test",
+                      "keep.test"
+                    ],
+                    "port": [
+                      443
+                    ]
+                  },
+                  {
+                    "domain": [
+                      "neighbor.test"
+                    ]
+                  }
+                ],
+                "type": "logical"
+              }
+            ],
+            "version": 3
+          }
+        }
+      ]
+    },
+    {
+      "command": "append-catalog-overlay",
+      "expected": {
+        "result": {
+          "operations": [
+            {
+              "add": [
+                "new.test"
+              ],
+              "anchor": "d0f74139fc71a17c14fa4dcd6ec481f5f2c6e1094abfd36d8267badadac20472",
+              "field": "domain_suffix",
+              "operation": "edit_values",
+              "remove": [
+                "old.test"
+              ]
+            }
+          ],
+          "version": 2
+        }
+      },
+      "requests": [
+        {
+          "field": "domain_suffix",
+          "operation": "replace",
+          "rule_index": 0,
+          "ruleset": {
+            "rules": [
+              {
+                "domain_suffix": [
+                  "Old.Test",
+                  "keep.test"
+                ],
+                "port": [
+                  443
+                ]
+              },
+              {
+                "domain": [
+                  "neighbor.test"
+                ]
+              }
+            ],
+            "version": 3
+          },
+          "value": "new.test\nkeep.test"
+        }
+      ]
+    },
+    {
+      "command": "apply-catalog-overlay",
+      "expected": {
+        "result": {
+          "rules": [
+            {
+              "domain_suffix": [
+                "fresh.test",
+                "new.test"
+              ],
+              "port": [
+                443
+              ]
+            }
+          ],
+          "version": 3
+        }
+      },
+      "requests": [
+        {
+          "overlay": {
+            "operations": [
+              {
+                "add": [
+                  "new.test"
+                ],
+                "anchor": "d0f74139fc71a17c14fa4dcd6ec481f5f2c6e1094abfd36d8267badadac20472",
+                "field": "domain_suffix",
+                "operation": "edit_values",
+                "remove": [
+                  "old.test"
+                ]
+              }
+            ],
+            "version": 2
+          },
+          "ruleset": {
+            "rules": [
+              {
+                "domain_suffix": [
+                  "old.test",
+                  "fresh.test"
+                ],
+                "port": [
+                  443
+                ]
+              }
+            ],
+            "version": 3
+          }
+        }
+      ]
+    },
+    {
+      "command": "apply-catalog-overlay",
+      "expected": {
+        "result": {
+          "rules": [
+            {
+              "mode": "and",
+              "rules": [
+                {
+                  "domain_suffix": [
+                    "Old.Test",
+                    "keep.test"
+                  ],
+                  "port": [
+                    443
+                  ]
+                },
+                {
+                  "domain": [
+                    "neighbor.test"
+                  ],
+                  "invert": true,
+                  "ip_cidr": [
+                    "192.0.2.0/24"
+                  ]
+                }
+              ],
+              "type": "logical"
+            }
+          ],
+          "version": 3
+        }
+      },
+      "requests": [
+        {
+          "overlay": {
+            "operations": [
+              {
+                "fields": {
+                  "domain": [
+                    "neighbor.test"
+                  ],
+                  "ip_cidr": [
+                    "192.0.2.0/24"
+                  ]
+                },
+                "operation": "exclude_addresses"
+              }
+            ],
+            "version": 3
+          },
+          "ruleset": {
+            "rules": [
+              {
+                "domain_suffix": [
+                  "Old.Test",
+                  "keep.test"
+                ],
+                "port": [
+                  443
+                ]
+              },
+              {
+                "domain": [
+                  "neighbor.test"
+                ]
+              }
+            ],
+            "version": 3
+          }
+        }
+      ]
+    },
+    {
+      "command": "compose-catalog-origins",
+      "expected": {
+        "result": {
+          "origins": [
+            {
+              "group_index": 0,
+              "id": "Left",
+              "source": null,
+              "source_sha256": "0edc2469e56f5d9dc82d4d766ce70c5ad02773174f96f2cc9f109462efd59faa",
+              "source_version": 3
+            },
+            {
+              "group_index": null,
+              "id": "Right",
+              "source": null,
+              "source_sha256": "bb3eb265726d12b546d43f842c619c4ba66987d95885cfdf036bb2019d2c6401",
+              "source_version": 2
+            }
+          ],
+          "ruleset": {
+            "rules": [
+              {
+                "mode": "or",
+                "rules": [
+                  {
+                    "domain_suffix": [
+                      "Old.Test",
+                      "keep.test"
+                    ],
+                    "port": [
+                      443
+                    ]
+                  },
+                  {
+                    "domain": [
+                      "neighbor.test"
+                    ]
+                  }
+                ],
+                "type": "logical"
+              }
+            ],
+            "version": 3
+          }
+        }
+      },
+      "requests": [
+        {
+          "parts": [
+            {
+              "id": "Left",
+              "ruleset": {
+                "rules": [
+                  {
+                    "domain_suffix": [
+                      "Old.Test",
+                      "keep.test"
+                    ],
+                    "port": [
+                      443
+                    ]
+                  },
+                  {
+                    "domain": [
+                      "neighbor.test"
+                    ]
+                  }
+                ],
+                "version": 3
+              }
+            },
+            {
+              "id": "Right",
+              "ruleset": {
+                "rules": [],
+                "version": 2
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "command": "assemble-catalog-origins",
+      "expected": {
+        "result": {
+          "origins": [
+            {
+              "group_index": 0,
+              "id": "Left",
+              "source": null,
+              "source_sha256": "83f5a05715bc9061b92ea6686173e5161f32fee573fb9cb3ff753e27d5fb9df5",
+              "source_version": 3
+            },
+            {
+              "group_index": 1,
+              "id": "Right",
+              "source": {
+                "format": "binary",
+                "id": "remote",
+                "update_interval": "1.5h",
+                "url": "https://example.test/source.srs"
+              },
+              "source_sha256": "d5742ba9c56a6a3c853f2f0a56540ab9e7cce51472d8535ad3e33f963c0405b1",
+              "source_version": 3
+            }
+          ],
+          "ruleset": {
+            "rules": [
+              {
+                "mode": "or",
+                "rules": [
+                  {
+                    "domain_suffix": [
+                      "keep.test",
+                      "new.test"
+                    ],
+                    "port": [
+                      443
+                    ]
+                  },
+                  {
+                    "domain": [
+                      "neighbor.test"
+                    ]
+                  }
+                ],
+                "type": "logical"
+              },
+              {
+                "mode": "or",
+                "rules": [
+                  {
+                    "mode": "or",
+                    "rules": [
+                      {
+                        "domain_suffix": [
+                          "keep.test",
+                          "user.test"
+                        ],
+                        "port": [
+                          443
+                        ]
+                      },
+                      {
+                        "domain": [
+                          "neighbor.test"
+                        ]
+                      }
+                    ],
+                    "type": "logical"
+                  }
+                ],
+                "type": "logical"
+              }
+            ],
+            "version": 3
+          }
+        }
+      },
+      "requests": [
+        {
+          "kind": "origin_union",
+          "origins": [
+            {
+              "base_ruleset": {
+                "rules": [
+                  {
+                    "domain_suffix": [
+                      "Old.Test",
+                      "keep.test"
+                    ],
+                    "port": [
+                      443
+                    ]
+                  },
+                  {
+                    "domain": [
+                      "neighbor.test"
+                    ]
+                  }
+                ],
+                "version": 3
+              },
+              "id": "Left",
+              "overlay": {
+                "operations": [
+                  {
+                    "add": [
+                      "new.test"
+                    ],
+                    "anchor": "d0f74139fc71a17c14fa4dcd6ec481f5f2c6e1094abfd36d8267badadac20472",
+                    "field": "domain_suffix",
+                    "operation": "edit_values",
+                    "remove": [
+                      "old.test"
+                    ]
+                  }
+                ],
+                "version": 2
+              },
+              "upstream": null
+            },
+            {
+              "base_ruleset": {
+                "rules": [
+                  {
+                    "mode": "or",
+                    "rules": [
+                      {
+                        "domain_suffix": [
+                          "Old.Test",
+                          "keep.test"
+                        ],
+                        "port": [
+                          443
+                        ]
+                      },
+                      {
+                        "domain": [
+                          "neighbor.test"
+                        ]
+                      }
+                    ],
+                    "type": "logical"
+                  }
+                ],
+                "version": 3
+              },
+              "id": "Right",
+              "overlay": {
+                "operations": [
+                  {
+                    "add": [
+                      "user.test"
+                    ],
+                    "anchor": "d0f74139fc71a17c14fa4dcd6ec481f5f2c6e1094abfd36d8267badadac20472",
+                    "field": "domain_suffix",
+                    "operation": "edit_tree_values",
+                    "order": [
+                      "keep.test",
+                      "user.test"
+                    ],
+                    "original_canonical": false,
+                    "original_hash": "c37af027a8260df8fb88f2a8b6b9c5f16062085b57b22d9e1a186d28b789112b",
+                    "path_hint": [
+                      0,
+                      0
+                    ],
+                    "remove": [
+                      "old.test"
+                    ],
+                    "sample": [
+                      "old.test",
+                      "keep.test"
+                    ],
+                    "scope": [
+                      "cae8316af5b14d2a31adbba30ec6c8621b1a2524a0a50908c5df5056c342ad2c"
+                    ],
+                    "source_digest": "ec4957865ff3b4f24b32c7e87ba166860046a2e6769d64ccdafa63f3247fa1f8"
+                  }
+                ],
+                "version": 3
+              },
+              "upstream": {
+                "format": "binary",
+                "id": "remote",
+                "update_interval": "1.5h",
+                "url": "https://example.test/source.srs"
+              }
+            }
+          ],
+          "version": 1
+        }
+      ]
+    },
+    {
+      "command": "catalog-overlap",
+      "expected": [
+        {
+          "result": {
+            "changed": true
+          }
+        },
+        {
+          "result": {
+            "conflicts": [
+              {
+                "catalog": "list_reference",
+                "field": "domain",
+                "label": "Справочник",
+                "value": "new.example.test"
+              },
+              {
+                "catalog": "list_reference",
+                "field": "domain_regex",
+                "label": "Справочник",
+                "value": "^uncertain"
+              },
+              {
+                "catalog": "list_reference",
+                "field": "ip_cidr",
+                "label": "Справочник",
+                "value": "2001:db8:1::/48"
+              },
+              {
+                "catalog": "list_reference",
+                "field": "ip_cidr",
+                "label": "Справочник",
+                "value": "203.0.113.128/25"
+              }
+            ]
+          }
+        }
+      ],
+      "framed": false,
+      "requests": [
+        {
+          "after": [
+            {
+              "domain": "existing.branch.test"
+            },
+            {
+              "mode": "and",
+              "rules": [
+                {
+                  "domain": [
+                    "New.Example.Test.",
+                    "existing.branch.test"
+                  ]
+                },
+                {
+                  "network": "tcp",
+                  "port_range": "8400:8500",
+                  "source_ip_cidr": "192.0.2.0/24"
+                }
+              ],
+              "type": "logical"
+            },
+            {
+              "domain": [
+                ".example.test",
+                "blocked.branch.test"
+              ],
+              "network": "udp",
+              "port": 8443
+            },
+            {
+              "ip_cidr": [
+                "203.0.113.0/24",
+                "2001:db8:1::/48"
+              ]
+            },
+            {
+              "domain_regex": "^uncertain"
+            }
+          ],
+          "before": [
+            {
+              "domain": "existing.branch.test"
+            }
+          ],
+          "lan": [
+            "192.0.2.0/24"
+          ]
+        },
+        {
+          "id": "list_reference",
+          "label": "Справочник",
+          "rules": [
+            {
+              "domain_suffix": [
+                ".example.test",
+                "branch.test"
+              ],
+              "network": "tcp",
+              "port": [
+                8443,
+                8888
+              ],
+              "protocol": "tls"
+            },
+            {
+              "ip_cidr": [
+                "203.0.113.128/25",
+                "2001:db8::/40"
+              ]
+            },
+            {
+              "domain_regex": "^uncertain"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "command": "catalog-overlap",
+      "expected": [
+        {
+          "result": {
+            "changed": false
+          }
+        },
+        {
+          "result": {
+            "conflicts": []
+          }
+        }
+      ],
+      "framed": false,
+      "requests": [
+        {
+          "after": [
+            {
+              "domain": "existing.branch.test"
+            },
+            {
+              "mode": "and",
+              "rules": [
+                {
+                  "domain": [
+                    "New.Example.Test.",
+                    "existing.branch.test"
+                  ]
+                },
+                {
+                  "network": "tcp",
+                  "port_range": "8400:8500",
+                  "source_ip_cidr": "192.0.2.0/24"
+                }
+              ],
+              "type": "logical"
+            },
+            {
+              "domain": [
+                ".example.test",
+                "blocked.branch.test"
+              ],
+              "network": "udp",
+              "port": 8443
+            },
+            {
+              "ip_cidr": [
+                "203.0.113.0/24",
+                "2001:db8:1::/48"
+              ]
+            },
+            {
+              "domain_regex": "^uncertain"
+            }
+          ],
+          "before": [
+            {
+              "domain": "existing.branch.test"
+            },
+            {
+              "mode": "and",
+              "rules": [
+                {
+                  "domain": [
+                    "New.Example.Test.",
+                    "existing.branch.test"
+                  ]
+                },
+                {
+                  "network": "tcp",
+                  "port_range": "8400:8500",
+                  "source_ip_cidr": "192.0.2.0/24"
+                }
+              ],
+              "type": "logical"
+            },
+            {
+              "domain": [
+                ".example.test",
+                "blocked.branch.test"
+              ],
+              "network": "udp",
+              "port": 8443
+            },
+            {
+              "ip_cidr": [
+                "203.0.113.0/24",
+                "2001:db8:1::/48"
+              ]
+            },
+            {
+              "domain_regex": "^uncertain"
+            }
+          ],
+          "lan": [
+            "192.0.2.0/24"
+          ]
+        },
+        {
+          "id": "list_reference",
+          "label": "Справочник",
+          "rules": [
+            {
+              "domain_suffix": [
+                ".example.test",
+                "branch.test"
+              ],
+              "network": "tcp",
+              "port": [
+                8443,
+                8888
+              ],
+              "protocol": "tls"
+            },
+            {
+              "ip_cidr": [
+                "203.0.113.128/25",
+                "2001:db8::/40"
+              ]
+            },
+            {
+              "domain_regex": "^uncertain"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "command": "catalog-overlap",
+      "expected": {
+        "error": "Invalid catalog overlap predicate"
+      },
+      "framed": false,
+      "requests": [
+        {
+          "after": [
+            {
+              "ip_cidr": "bad"
+            }
+          ],
+          "before": [],
+          "lan": [
+            "192.0.2.0/24"
+          ]
+        },
+        {
+          "id": "list_reference",
+          "label": "Справочник",
+          "rules": [
+            {
+              "domain_suffix": [
+                ".example.test",
+                "branch.test"
+              ],
+              "network": "tcp",
+              "port": [
+                8443,
+                8888
+              ],
+              "protocol": "tls"
+            },
+            {
+              "ip_cidr": [
+                "203.0.113.128/25",
+                "2001:db8::/40"
+              ]
+            },
+            {
+              "domain_regex": "^uncertain"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "command": "catalog-overlap-resolution",
+      "expected": {
+        "result": {
+          "exclusions": {
+            "youtube": {
+              "domain": [
+                "cdn.speedtest.net"
+              ]
+            }
+          }
+        }
+      },
+      "framed": false,
+      "requests": [
+        {
+          "catalogs": [
+            {
+              "id": "russia_inside"
+            },
+            {
+              "id": "youtube"
+            },
+            {
+              "id": "list_custom",
+              "label": "Свои 🎵"
+            }
+          ],
+          "conflicts": [
+            {
+              "catalog": "russia_inside",
+              "field": "domain",
+              "value": "cdn.speedtest.net"
+            }
+          ],
+          "id": "youtube"
+        }
+      ]
+    },
+    {
+      "command": "catalog-overlap-resolution",
+      "expected": {
+        "result": {
+          "questions": [
+            {
+              "catalogs": [
+                {
+                  "id": "list_custom",
+                  "label": "Свои 🎵"
+                },
+                {
+                  "id": "youtube",
+                  "label": "youtube"
+                }
+              ],
+              "field": "domain_suffix",
+              "value": ".example.test"
+            }
+          ],
+          "stamp": "bb76087c25c5822f8f4f082fda9e58bb0620a071c7c38d94e6ac89eb8a7009d5"
+        }
+      },
+      "framed": false,
+      "requests": [
+        {
+          "catalogs": [
+            {
+              "id": "russia_inside"
+            },
+            {
+              "id": "youtube"
+            },
+            {
+              "id": "list_custom",
+              "label": "Свои 🎵"
+            }
+          ],
+          "conflicts": [
+            {
+              "catalog": "russia_inside",
+              "field": "domain",
+              "value": "cdn.speedtest.net"
+            },
+            {
+              "catalog": "list_custom",
+              "field": "domain_suffix",
+              "value": ".example.test"
+            }
+          ],
+          "id": "youtube"
+        }
+      ]
+    },
+    {
+      "command": "catalog-overlap-resolution",
+      "expected": {
+        "result": {
+          "exclusions": {
+            "youtube": {
+              "domain": [
+                "cdn.speedtest.net"
+              ],
+              "domain_suffix": [
+                ".example.test"
+              ]
+            }
+          }
+        }
+      },
+      "framed": false,
+      "requests": [
+        {
+          "catalogs": [
+            {
+              "id": "russia_inside"
+            },
+            {
+              "id": "youtube"
+            },
+            {
+              "id": "list_custom",
+              "label": "Свои 🎵"
+            }
+          ],
+          "conflicts": [
+            {
+              "catalog": "russia_inside",
+              "field": "domain",
+              "value": "cdn.speedtest.net"
+            },
+            {
+              "catalog": "list_custom",
+              "field": "domain_suffix",
+              "value": ".example.test"
+            }
+          ],
+          "decision": {
+            "choices": [
+              "list_custom"
+            ],
+            "stamp": "bb76087c25c5822f8f4f082fda9e58bb0620a071c7c38d94e6ac89eb8a7009d5"
+          },
+          "id": "youtube"
+        }
+      ]
+    },
+    {
+      "command": "catalog-overlap-resolution",
+      "expected": {
+        "error": "Catalog conflict choice changed"
+      },
+      "framed": false,
+      "requests": [
+        {
+          "catalogs": [
+            {
+              "id": "russia_inside"
+            },
+            {
+              "id": "youtube"
+            },
+            {
+              "id": "list_custom",
+              "label": "Свои 🎵"
+            }
+          ],
+          "conflicts": [
+            {
+              "catalog": "russia_inside",
+              "field": "domain",
+              "value": "cdn.speedtest.net"
+            },
+            {
+              "catalog": "list_custom",
+              "field": "domain_suffix",
+              "value": ".example.test"
+            }
+          ],
+          "decision": {
+            "choices": [
+              "russia_inside"
+            ],
+            "stamp": "bb76087c25c5822f8f4f082fda9e58bb0620a071c7c38d94e6ac89eb8a7009d5"
+          },
+          "id": "youtube"
+        }
+      ]
+    },
+    {
+      "command": "catalog-overlap-subtract",
+      "expected": {
+        "base_ruleset": {
+          "rules": [
+            {
+              "domain_suffix": "branch.test",
+              "network": [
+                "tcp",
+                "udp"
+              ]
+            },
+            {
+              "ip_cidr": "203.0.113.0/24"
+            }
+          ],
+          "version": 3
+        },
+        "overlay": {
+          "operations": [
+            {
+              "fields": {
+                "domain": [
+                  "a.branch.test"
+                ],
+                "ip_cidr": [
+                  "203.0.113.128/25"
+                ]
+              },
+              "operation": "exclude_addresses"
+            }
+          ],
+          "version": 3
+        },
+        "ruleset": {
+          "rules": [
+            {
+              "mode": "and",
+              "rules": [
+                {
+                  "mode": "or",
+                  "rules": [
+                    {
+                      "domain_suffix": "branch.test",
+                      "network": [
+                        "tcp",
+                        "udp"
+                      ]
+                    },
+                    {
+                      "ip_cidr": [
+                        "203.0.113.0/24"
+                      ]
+                    }
+                  ],
+                  "type": "logical"
+                },
+                {
+                  "domain": [
+                    "a.branch.test"
+                  ],
+                  "invert": true,
+                  "ip_cidr": [
+                    "203.0.113.128/25"
+                  ]
+                }
+              ],
+              "type": "logical"
+            }
+          ],
+          "version": 3
+        },
+        "upstream": {
+          "kind": "local"
+        }
+      },
+      "framed": true,
+      "requests": [
+        {
+          "excluded": {
+            "domain": [
+              "a.branch.test"
+            ],
+            "ip_cidr": [
+              "203.0.113.128/25"
+            ]
+          },
+          "source": {
+            "base_ruleset": {
+              "rules": [
+                {
+                  "domain_suffix": "branch.test",
+                  "network": [
+                    "tcp",
+                    "udp"
+                  ]
+                },
+                {
+                  "ip_cidr": "203.0.113.0/24"
+                }
+              ],
+              "version": 3
+            },
+            "overlay": {
+              "operations": [],
+              "version": 2
+            },
+            "upstream": {
+              "kind": "local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "command": "catalog-overlap-subtract",
+      "expected": {
+        "base_ruleset": {
+          "rules": [
+            {
+              "domain_suffix": "branch.test",
+              "network": [
+                "tcp",
+                "udp"
+              ]
+            },
+            {
+              "ip_cidr": "203.0.113.0/24"
+            }
+          ],
+          "version": 3
+        },
+        "overlay": {
+          "operations": [
+            {
+              "fields": {
+                "domain": [
+                  "a.branch.test",
+                  "b.branch.test"
+                ],
+                "ip_cidr": [
+                  "203.0.113.128/25"
+                ]
+              },
+              "operation": "exclude_addresses"
+            }
+          ],
+          "version": 3
+        },
+        "ruleset": {
+          "rules": [
+            {
+              "mode": "and",
+              "rules": [
+                {
+                  "mode": "or",
+                  "rules": [
+                    {
+                      "domain_suffix": "branch.test",
+                      "network": [
+                        "tcp",
+                        "udp"
+                      ]
+                    },
+                    {
+                      "ip_cidr": [
+                        "203.0.113.0/24"
+                      ]
+                    }
+                  ],
+                  "type": "logical"
+                },
+                {
+                  "domain": [
+                    "a.branch.test",
+                    "b.branch.test"
+                  ],
+                  "invert": true,
+                  "ip_cidr": [
+                    "203.0.113.128/25"
+                  ]
+                }
+              ],
+              "type": "logical"
+            }
+          ],
+          "version": 3
+        },
+        "upstream": {
+          "kind": "local"
+        }
+      },
+      "framed": true,
+      "requests": [
+        {
+          "excluded": {
+            "domain": [
+              "a.branch.test",
+              "b.branch.test"
+            ]
+          },
+          "source": {
+            "base_ruleset": {
+              "rules": [
+                {
+                  "domain_suffix": "branch.test",
+                  "network": [
+                    "tcp",
+                    "udp"
+                  ]
+                },
+                {
+                  "ip_cidr": "203.0.113.0/24"
+                }
+              ],
+              "version": 3
+            },
+            "overlay": {
+              "operations": [
+                {
+                  "fields": {
+                    "domain": [
+                      "a.branch.test"
+                    ],
+                    "ip_cidr": [
+                      "203.0.113.128/25"
+                    ]
+                  },
+                  "operation": "exclude_addresses"
+                }
+              ],
+              "version": 3
+            },
+            "ruleset": {
+              "rules": [
+                {
+                  "mode": "and",
+                  "rules": [
+                    {
+                      "mode": "or",
+                      "rules": [
+                        {
+                          "domain_suffix": "branch.test",
+                          "network": [
+                            "tcp",
+                            "udp"
+                          ]
+                        },
+                        {
+                          "ip_cidr": [
+                            "203.0.113.0/24"
+                          ]
+                        }
+                      ],
+                      "type": "logical"
+                    },
+                    {
+                      "domain": [
+                        "a.branch.test"
+                      ],
+                      "invert": true,
+                      "ip_cidr": [
+                        "203.0.113.128/25"
+                      ]
+                    }
+                  ],
+                  "type": "logical"
+                }
+              ],
+              "version": 3
+            },
+            "upstream": {
+              "kind": "local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "command": "catalog-conflicts",
+      "expected": {
+        "result": {
+          "checked_atoms": 4,
+          "checked_catalogs": 2,
+          "complete": false,
+          "confirmed_pairs": 1,
+          "conflicts": [
+            {
+              "catalogs": [
+                {
+                  "id": "cat_ordinary",
+                  "label": "Общий",
+                  "methods": [
+                    "warp"
+                  ]
+                },
+                {
+                  "id": "cat_service",
+                  "label": "cat_service",
+                  "methods": [
+                    "socks"
+                  ]
+                }
+              ],
+              "examples": [
+                {
+                  "address": "a.branch.test",
+                  "decision": {
+                    "catalog": "cat_service",
+                    "method": "direct",
+                    "order": 2,
+                    "reason": "device_exception"
+                  },
+                  "kind": "domain",
+                  "network": "tcp",
+                  "port": 443,
+                  "protocol": "tls",
+                  "source_ip": "192.0.2.2"
+                },
+                {
+                  "address": "203.0.113.129",
+                  "decision": {
+                    "catalog": "cat_service",
+                    "method": "direct",
+                    "order": 2,
+                    "reason": "device_exception"
+                  },
+                  "kind": "ip",
+                  "network": "tcp",
+                  "port": 443,
+                  "protocol": "opaque",
+                  "source_ip": "192.0.2.2"
+                },
+                {
+                  "address": "203.0.113.129",
+                  "decision": {
+                    "catalog": null,
+                    "method": null,
+                    "order": null,
+                    "reason": "incomplete_priority"
+                  },
+                  "kind": "ip",
+                  "network": "udp",
+                  "port": 443,
+                  "protocol": "stun",
+                  "source_ip": "192.0.2.2"
+                }
+              ]
+            }
+          ],
+          "issues": [
+            {
+              "catalog": "cat_unknown",
+              "reason": "source_unavailable_or_too_complex"
+            }
+          ],
+          "method_labels": {
+            "direct": "DIRECT",
+            "socks": "SOCKS",
+            "warp": "WARP"
+          },
+          "selected_catalogs": 3,
+          "semantics": "own_specific_first",
+          "truncated": false,
+          "version": 1
+        }
+      },
+      "framed": false,
+      "requests": [
+        {
+          "assignments": [
+            {
+              "catalog": "cat_ordinary",
+              "method": "warp"
+            },
+            {
+              "catalog": "cat_service",
+              "exclude_devices": [
+                "192.0.2.2"
+              ],
+              "force_tcp": true,
+              "method": "socks"
+            },
+            {
+              "catalog": "cat_unknown",
+              "method": "direct",
+              "network": "udp"
+            }
+          ],
+          "catalogs": [
+            {
+              "id": "cat_ordinary",
+              "label": "Общий",
+              "ownership_scope": "aggregate"
+            },
+            {
+              "id": "cat_service"
+            },
+            {
+              "id": "cat_unknown"
+            }
+          ],
+          "lan": [
+            "192.0.2.0/24"
+          ],
+          "methods": [
+            {
+              "id": "warp",
+              "label": "WARP"
+            },
+            {
+              "id": "socks",
+              "label": "SOCKS"
+            }
+          ],
+          "own": true
+        },
+        {
+          "id": "cat_ordinary",
+          "rules": [
+            {
+              "domain_suffix": "branch.test",
+              "port": 443
+            },
+            {
+              "ip_cidr": "203.0.113.0/24"
+            }
+          ]
+        },
+        {
+          "id": "cat_service",
+          "rules": [
+            {
+              "domain": "a.branch.test",
+              "network": "tcp",
+              "protocol": "tls"
+            },
+            {
+              "ip_cidr": "203.0.113.128/25"
+            }
+          ]
+        },
+        {
+          "id": "cat_unknown",
+          "rules": null
+        }
+      ]
+    },
+    {
+      "command": "catalog-conflicts",
+      "expected": {
+        "result": {
+          "checked_atoms": 4,
+          "checked_catalogs": 2,
+          "complete": false,
+          "confirmed_pairs": 1,
+          "conflicts": [
+            {
+              "catalogs": [
+                {
+                  "id": "cat_ordinary",
+                  "label": "Общий",
+                  "methods": [
+                    "warp"
+                  ]
+                },
+                {
+                  "id": "cat_service",
+                  "label": "cat_service",
+                  "methods": [
+                    "socks"
+                  ]
+                }
+              ],
+              "examples": [
+                {
+                  "address": "a.branch.test",
+                  "decision": {
+                    "catalog": "cat_ordinary",
+                    "method": "warp",
+                    "order": 1,
+                    "reason": "first_rule"
+                  },
+                  "kind": "domain",
+                  "network": "tcp",
+                  "port": 443,
+                  "protocol": "tls",
+                  "source_ip": "192.0.2.2"
+                },
+                {
+                  "address": "203.0.113.129",
+                  "decision": {
+                    "catalog": "cat_ordinary",
+                    "method": "warp",
+                    "order": 1,
+                    "reason": "first_rule"
+                  },
+                  "kind": "ip",
+                  "network": "tcp",
+                  "port": 443,
+                  "protocol": "opaque",
+                  "source_ip": "192.0.2.2"
+                },
+                {
+                  "address": "203.0.113.129",
+                  "decision": {
+                    "catalog": "cat_ordinary",
+                    "method": "warp",
+                    "order": 1,
+                    "reason": "first_rule"
+                  },
+                  "kind": "ip",
+                  "network": "udp",
+                  "port": 443,
+                  "protocol": "stun",
+                  "source_ip": "192.0.2.2"
+                }
+              ]
+            }
+          ],
+          "issues": [
+            {
+              "catalog": "cat_unknown",
+              "reason": "source_unavailable_or_too_complex"
+            }
+          ],
+          "method_labels": {
+            "direct": "DIRECT",
+            "socks": "SOCKS",
+            "warp": "WARP"
+          },
+          "selected_catalogs": 3,
+          "semantics": "legacy_priority",
+          "truncated": false,
+          "version": 1
+        }
+      },
+      "framed": false,
+      "requests": [
+        {
+          "assignments": [
+            {
+              "catalog": "cat_ordinary",
+              "method": "warp"
+            },
+            {
+              "catalog": "cat_service",
+              "exclude_devices": [
+                "192.0.2.2"
+              ],
+              "force_tcp": true,
+              "method": "socks"
+            },
+            {
+              "catalog": "cat_unknown",
+              "method": "direct",
+              "network": "udp"
+            }
+          ],
+          "catalogs": [
+            {
+              "id": "cat_ordinary",
+              "label": "Общий",
+              "ownership_scope": "aggregate"
+            },
+            {
+              "id": "cat_service"
+            },
+            {
+              "id": "cat_unknown"
+            }
+          ],
+          "lan": [
+            "192.0.2.0/24"
+          ],
+          "methods": [
+            {
+              "id": "warp",
+              "label": "WARP"
+            },
+            {
+              "id": "socks",
+              "label": "SOCKS"
+            }
+          ],
+          "own": false
+        },
+        {
+          "id": "cat_ordinary",
+          "rules": [
+            {
+              "domain_suffix": "branch.test",
+              "port": 443
+            },
+            {
+              "ip_cidr": "203.0.113.0/24"
+            }
+          ]
+        },
+        {
+          "id": "cat_service",
+          "rules": [
+            {
+              "domain": "a.branch.test",
+              "network": "tcp",
+              "protocol": "tls"
+            },
+            {
+              "ip_cidr": "203.0.113.128/25"
+            }
+          ]
+        },
+        {
+          "id": "cat_unknown",
+          "rules": null
+        }
+      ]
+    }
+  ],
+  "catalog_statistics": {
+    "anime": {
+      "result": {
+        "domains": 42,
+        "patterns": 42,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "20a7db687fad51eddb6847fd99f23047337262e7ba21f6d34ad69244528034f8"
+    },
+    "block": {
+      "result": {
+        "domains": 335,
+        "patterns": 335,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "1e6b44a64fa6501edbadbe8d6c3df2356f23a2174517a6f070587909defec227"
+    },
+    "catalog_adobe": {
+      "result": {
+        "domains": 260,
+        "patterns": 260,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "1c610cc970062c373a0454d2ed381f2a48f18b3c8cfa39dec5083dd54f8dfe5d"
+    },
+    "catalog_akamai": {
+      "result": {
+        "domains": 81,
+        "patterns": 81,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "8e6a7c4813d1f1e6ea09bacf1d51c21e9d453d73eae782a8da5d33f6f25316b4"
+    },
+    "catalog_amazon": {
+      "result": {
+        "domains": 250,
+        "patterns": 250,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "7631765259af018185a36ba00cd6782dae325d8b2760244c38625f69a0f8bf8c"
+    },
+    "catalog_anthropic": {
+      "result": {
+        "domains": 21,
+        "patterns": 21,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "33b61b4c6e1fab97412a584f2d9907e1b7d53f0b891af55021088895b3bd91a1"
+    },
+    "catalog_apple": {
+      "result": {
+        "domains": 1791,
+        "patterns": 1791,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "2e659e5ae34b12e3e9e248da84128299c231f293688c6893a4c28ee3a61ea9a3"
+    },
+    "catalog_apple_intelligence": {
+      "result": {
+        "domains": 5,
+        "patterns": 5,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "eebc47c85439405b41a214cfc07807682396c69c9ef2f01af7b4cc2256a047cf"
+    },
+    "catalog_apple_music": {
+      "result": {
+        "domains": 17,
+        "patterns": 17,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "d8a5830b5828c9d7d0163182c3cf1e557fe3d016e9a9b6371501312912aa004d"
+    },
+    "catalog_apple_podcasts": {
+      "result": {
+        "domains": 3,
+        "patterns": 3,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "ba866b8e4ff1c51d398abc2548cf19c62a19cd9d2abe3c2d340b10bc52b3f5a5"
+    },
+    "catalog_apple_tvplus": {
+      "result": {
+        "domains": 8,
+        "patterns": 8,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "f0b19e9a88b11d9c18e063fbeb5fa514906efe7b1d6480f9caa94c8ef0d4c2e1"
+    },
+    "catalog_archive": {
+      "result": {
+        "domains": 18,
+        "patterns": 18,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "2026375631d7c52883693a145eaf6e171477d07e697ed3d809af02057c040250"
+    },
+    "catalog_atlassian": {
+      "result": {
+        "domains": 11,
+        "patterns": 11,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "e49ef2806f6f50963000b300d9aa39e9a4a06fbbd9a3cecbead83bb410f8f18f"
+    },
+    "catalog_autodesk": {
+      "result": {
+        "domains": 558,
+        "patterns": 558,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "774af97f744bae57af1085429dd5ad7e146b9821f2d9165765bc325d0d8a23f5"
+    },
+    "catalog_bbc": {
+      "result": {
+        "domains": 28,
+        "patterns": 28,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "127ebe16c5811a0c1840f33ece927da6581c5f796c8f7c88e42c769798b3bac7"
+    },
+    "catalog_bilibili": {
+      "result": {
+        "domains": 53,
+        "patterns": 53,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "bfcb44fa990a62c4eb955b0cc72b96cac53d99bd328d7aad629993f51b3db76f"
+    },
+    "catalog_bing": {
+      "result": {
+        "domains": 41,
+        "patterns": 41,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "7f0d944d39cdf52eb4919ef1967ebbf56be883b964b45f46d88f29ce363c7e97"
+    },
+    "catalog_blizzard": {
+      "result": {
+        "domains": 25,
+        "patterns": 25,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "ac31fece1d15f751e7f24b7012fae8346bc5e3f5e385f3e639f16f05f0421260"
+    },
+    "catalog_bloomberg": {
+      "result": {
+        "domains": 61,
+        "patterns": 61,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "694f7a2519616197a657cf49b2ec23b9fb1300f455ddcbaa2f8c8f3ea4a1d4a0"
+    },
+    "catalog_bluesky": {
+      "result": {
+        "domains": 3,
+        "patterns": 3,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "0e6e4795a381494e065f4ad1551121745b40f80e1743fc21f45371e405365f4f"
+    },
+    "catalog_canva": {
+      "result": {
+        "domains": 6,
+        "patterns": 6,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "37168edbafb0092b4ad1b2902feefb9dd0de82893df1baa7afea212ff32a18c4"
+    },
+    "catalog_category_ads_all": {
+      "result": {
+        "domains": 909,
+        "patterns": 909,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "28e47ce8c2e99a313d9a0c4657c389b6b065c986909a52d1c5840bf8e89daffa"
+    },
+    "catalog_category_ads_and_telemetry": {
+      "result": {
+        "domains": 890,
+        "patterns": 890,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "5525f34ddc22c5ac1786ee0de73fc3cc7f1b0dbed3ee62f5eafb3bffd7be9ac1"
+    },
+    "catalog_category_antivirus": {
+      "result": {
+        "domains": 166,
+        "patterns": 166,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "ecc69695ad374248df6f7d13d718a555ff262a10d6fc9fa47ede3003c5f9ca88"
+    },
+    "catalog_category_cdn_not_cn": {
+      "result": {
+        "domains": 195,
+        "patterns": 195,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "6104c7572a04e41ab81aaba0703e91dc2637a1d2ce8b05af3a311c71618aa914"
+    },
+    "catalog_category_communication": {
+      "result": {
+        "domains": 160,
+        "patterns": 160,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "24e81e642c869caa8add4e3a76e5c1c1de4160f7d620014a3a2e2d066a4ea08a"
+    },
+    "catalog_category_cryptocurrency": {
+      "result": {
+        "domains": 240,
+        "patterns": 240,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "14fa65ece9498290cbd98d7e0e8dcaf11ec9fd5c1cd9dcb9ab40a86588d45d99"
+    },
+    "catalog_category_dev": {
+      "result": {
+        "domains": 693,
+        "patterns": 693,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "787bf1ba9880d7b1342cb6a42141fd99a60a07d11a4b4882204e5a034b841f4a"
+    },
+    "catalog_category_doh": {
+      "result": {
+        "domains": 127,
+        "patterns": 127,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "e016822413fce7b4b806d19296c249964b781cce7577dbf01ea40ccb282279b4"
+    },
+    "catalog_category_ecommerce": {
+      "result": {
+        "domains": 1328,
+        "patterns": 1328,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "b72b4ab6ec246eecdea2fbd0eaa280d60cd8110380296153acbac28f614aa08d"
+    },
+    "catalog_category_entertainment": {
+      "result": {
+        "domains": 2166,
+        "patterns": 2166,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "290db08d32f2a0e3a78736c211bf47f83a84cc64f2ad3685215a2127db1e6e84"
+    },
+    "catalog_category_finance": {
+      "result": {
+        "domains": 661,
+        "patterns": 661,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "6952c55edd41c7b713956e1246120e44fe046635cb1ac21ecc48d7249750a36f"
+    },
+    "catalog_category_game_platforms_download": {
+      "result": {
+        "domains": 491,
+        "patterns": 491,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "a3f122fe5d4535ad0789074a1440913f795df6facef4e8ca77f283f345922406"
+    },
+    "catalog_category_games": {
+      "result": {
+        "domains": 1063,
+        "patterns": 1063,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "307fc2f1178c17e5a3ea390e90b712101e2432afc367c9a32ffd7b8a43c7d12f"
+    },
+    "catalog_category_media": {
+      "result": {
+        "domains": 1580,
+        "patterns": 1580,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "bffd1063a655a74a0400afadc519d8838604d15ed023ef11d4f8a51194423ea7"
+    },
+    "catalog_category_netdisk_not_cn": {
+      "result": {
+        "domains": 67,
+        "patterns": 67,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "e09a0e63d71fa4171165f34b9206fa946d0e9a295cddbb9789292f0145a2aeb4"
+    },
+    "catalog_category_password_management": {
+      "result": {
+        "domains": 32,
+        "patterns": 32,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "f3bd96a630266118bd8678567193c5f21a32ff167730d9179fd4f7da2dc599ea"
+    },
+    "catalog_category_scholar_not_cn": {
+      "result": {
+        "domains": 466,
+        "patterns": 466,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "84d1e6d146d27169a4840efabba60209a7de686cd03015408e56d324c49e0caa"
+    },
+    "catalog_category_social_media_not_cn": {
+      "result": {
+        "domains": 627,
+        "patterns": 627,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "f7b11e8663b8dc994cd92e91b2db82b59e43fc716069b23bf7606b54a7a4871b"
+    },
+    "catalog_cloudflare": {
+      "result": {
+        "domains": 76,
+        "patterns": 76,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "064c4032af1efddedf7c90e131bbfa256ae1bd42aa147443de223eb7a45ddf0f"
+    },
+    "catalog_cnn": {
+      "result": {
+        "domains": 9,
+        "patterns": 9,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "a47ab0b2282dca5a002c521ff579f8f5cf190a5855b1b599fe0d6529fb7c5a09"
+    },
+    "catalog_coursera": {
+      "result": {
+        "domains": 4,
+        "patterns": 4,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "6b6fc124039576c1490fdf2f869163312754aa690517cb999b053ba11120ef32"
+    },
+    "catalog_cursor": {
+      "result": {
+        "domains": 5,
+        "patterns": 5,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "b66c631e440c1a552313deb2f9b5501f92782fbd0e94c4d31d1e928a245ca042"
+    },
+    "catalog_dailymotion": {
+      "result": {
+        "domains": 3,
+        "patterns": 3,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "1593a1b61a2513d4612378c273ae1948eb85ddc264c435f7eff59767c239238d"
+    },
+    "catalog_dazn": {
+      "result": {
+        "domains": 8,
+        "patterns": 8,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "37ea0ab35c189a01fc5b93a430668bb5153ee9b353c7d63298bb507a8ea69c13"
+    },
+    "catalog_deepseek": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "ba4ff100ffc72e68a5ffd9fb05cf9c6cb072e8dab80deb6d837ba93a8ff5a45e"
+    },
+    "catalog_deezer": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "2a3d38106acd82a3b67dc1589769713255e18231a20299d932e0a5097fc82b08"
+    },
+    "catalog_digitalocean": {
+      "result": {
+        "domains": 6,
+        "patterns": 6,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "907c3d1323a41bbbfd78b6760e0eb62a86119740c62a32209a377f68ff47ac0f"
+    },
+    "catalog_disney": {
+      "result": {
+        "domains": 225,
+        "patterns": 225,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "dc58fd0d1850d372848b2529c18a2702bc96bd294ddbb299c3f7147656aebd15"
+    },
+    "catalog_docker": {
+      "result": {
+        "domains": 6,
+        "patterns": 6,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "bd7d9e181f49fe469f5003cbcf8d68871e2af7a1ca019317480bbcbd5070c901"
+    },
+    "catalog_dropbox": {
+      "result": {
+        "domains": 25,
+        "patterns": 25,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "5f3e9e32e0b6449f7da1adc020e79df28e351b3d03b1dbe068a6039f831666ce"
+    },
+    "catalog_duolingo": {
+      "result": {
+        "domains": 5,
+        "patterns": 5,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "6fa80caca8c27d233ce215ae0f7718cc0098e00293fc6f5f5df2cc740ae42b98"
+    },
+    "catalog_dw": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "574575cf7f7f35a1a0426f4e93ed60f624a1157c35cae92f7f7ca989b237462f"
+    },
+    "catalog_ea": {
+      "result": {
+        "domains": 165,
+        "patterns": 165,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "8bee1d3ab7c66bd7e97a1d86083fb9e44345aac2ac8d98658c5639c5abe32483"
+    },
+    "catalog_elevenlabs": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "29e54c4619e9adc02c82f4752264db5d5ccbf44822daf06e62c93bc9cabbc41c"
+    },
+    "catalog_epicgames": {
+      "result": {
+        "domains": 33,
+        "patterns": 33,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "f967fca66ac6ea7db5649e163c1ef9f73ef0ab3222d86c5947ac281958327a9a"
+    },
+    "catalog_evernote": {
+      "result": {
+        "domains": 1,
+        "patterns": 1,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "7aa2c48e787b639ec46f14b5dc832bc3889a4ce8e11a208c7a91bb8105a06827"
+    },
+    "catalog_facebook": {
+      "result": {
+        "domains": 397,
+        "patterns": 397,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "4e31c75ec34ee6f5f218019ee242c4d0000d6ff3c7a167179f2374be818286c4"
+    },
+    "catalog_faceit": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "47999c3c651f5e7030f7ccdf73e8bc5a13314b61c1e5adbf8a6a532d49238f2b"
+    },
+    "catalog_fastly": {
+      "result": {
+        "domains": 7,
+        "patterns": 7,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "7add2602c53fc98685e98e3d7f3637c3964554a1c9a17af534b028303b8298c9"
+    },
+    "catalog_figma": {
+      "result": {
+        "domains": 1,
+        "patterns": 1,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "a7eab1c8201fe66782174d0267f301d55131c9c52a71c3b04e2ffb14ddc1f5a0"
+    },
+    "catalog_firebase": {
+      "result": {
+        "domains": 23,
+        "patterns": 23,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "20b17a804ee36f211991d63f832234113806ab3ab79346f197e9a8f392587769"
+    },
+    "catalog_github": {
+      "result": {
+        "domains": 66,
+        "patterns": 66,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "b7422e91ce50d49d0196afbf5124f37b7be0d52c26ef058099311741bf49fe4d"
+    },
+    "catalog_github_copilot": {
+      "result": {
+        "domains": 7,
+        "patterns": 7,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "79ac547c5db01e90dd15b25b9529c5870e647877e66edcc3eded5d6dc95eec74"
+    },
+    "catalog_gitlab": {
+      "result": {
+        "domains": 5,
+        "patterns": 5,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "d517254690dfde219eebe97f51a960a737825f0a1605b105baf2422ba6ddbca4"
+    },
+    "catalog_gog": {
+      "result": {
+        "domains": 8,
+        "patterns": 8,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "a936bd9be46b37a7eea1eea54ca770b5b126e180958c4aed6426222c5389702a"
+    },
+    "catalog_golang": {
+      "result": {
+        "domains": 8,
+        "patterns": 8,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "8e1badcd311e6dbdb344abfe563113cf19d058af67a3fb704ae6736968520136"
+    },
+    "catalog_google": {
+      "result": {
+        "domains": 1054,
+        "patterns": 1054,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "209f59f6f1452d32911dd3ba60b7646f12c932df70c873bf51e760d29a34e6f0"
+    },
+    "catalog_google_gemini": {
+      "result": {
+        "domains": 49,
+        "patterns": 49,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "ac4c78790f223b53c85c4898ac92304c750a557f717eebfd3a75821168473677"
+    },
+    "catalog_grafanalabs": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "246928bc828ff16ca142ba7b31e83395fb5c847f2b7d701613280a6cec92fa03"
+    },
+    "catalog_groq": {
+      "result": {
+        "domains": 1,
+        "patterns": 1,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "2e91807808e20750783037110aef10a9e355b41fa49e587b56c74cdea50b8c08"
+    },
+    "catalog_hashicorp": {
+      "result": {
+        "domains": 8,
+        "patterns": 8,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "7e255bb149a5278c6286e595dcfe24cf826f5cd48282831df0c609a151c52600"
+    },
+    "catalog_hbo": {
+      "result": {
+        "domains": 65,
+        "patterns": 65,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "359d58c617e39003d5d4d22a80e6a568871a661c5ee47cfcf4c79a2a38bd8fc9"
+    },
+    "catalog_heroku": {
+      "result": {
+        "domains": 12,
+        "patterns": 12,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "107a575f0105595e01feb6b503c3e9a4032df1ac011cd539b03af4ffd985f216"
+    },
+    "catalog_hetzner": {
+      "result": {
+        "domains": 15,
+        "patterns": 15,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "311e7e610ccb7522833f384b0ac4ed24541f784ab039995d474bf4c608d372d1"
+    },
+    "catalog_huawei": {
+      "result": {
+        "domains": 345,
+        "patterns": 345,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "119a283e77dbae8c0bd4132673ea4aef4a96e49cb9777772891243f1580f2a47"
+    },
+    "catalog_huggingface": {
+      "result": {
+        "domains": 3,
+        "patterns": 3,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "28ffcdf40ca16db69517bdf08c732dd1d5ead1453dc7282e5964a801c81b9d23"
+    },
+    "catalog_hulu": {
+      "result": {
+        "domains": 48,
+        "patterns": 48,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "2219f17e9a0992628b737e22ca5767a780013b3f6597dc5c43c5fac54703c9f5"
+    },
+    "catalog_instagram": {
+      "result": {
+        "domains": 74,
+        "patterns": 74,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "dd64e093f45ce79c5fc8125d98f214e03828fb8c9a7cdf2b460f0af5cbf888d6"
+    },
+    "catalog_jetbrains": {
+      "result": {
+        "domains": 24,
+        "patterns": 24,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "3da9f5c27f8d85e467951e77ab710bfc9d517a3ff4f214820ba6e62780766f7e"
+    },
+    "catalog_kakao": {
+      "result": {
+        "domains": 57,
+        "patterns": 57,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "9f3705642f5c819e2065d6110af87c6dd968de2c568fba9c8897e144157b4824"
+    },
+    "catalog_khanacademy": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "44c200526cbaa2f7cd51c4e2df656fb354611914aa8316cdaee073a8c5f27858"
+    },
+    "catalog_kick": {
+      "result": {
+        "domains": 1,
+        "patterns": 1,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "bcb828247c279bb182a5991b37bd1df3bbe8e5faec45b8115dc285b2d1ac470f"
+    },
+    "catalog_line": {
+      "result": {
+        "domains": 20,
+        "patterns": 20,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "abbd1d6b7ab6910d5828e973168790ecc2e096420e291eb37fe9b5612773db07"
+    },
+    "catalog_linkedin": {
+      "result": {
+        "domains": 12,
+        "patterns": 12,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "fc19ffd5a0a01e812a49c957bc6a0d32a7b082f785bdcac1ef58ae727e90a8a8"
+    },
+    "catalog_meduza": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "d469047a5009308be694a9fef5594a50e73e2823e4054f5bbf7e7b19b80ed2db"
+    },
+    "catalog_messenger": {
+      "result": {
+        "domains": 4,
+        "patterns": 4,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "deffcd7d7a9a38db55f824b4cf9867e4ced54212dc064cac83c8c95f7605b4a5"
+    },
+    "catalog_meta": {
+      "result": {
+        "domains": 556,
+        "patterns": 556,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "cc2c238a73189e04179baf60d9954824fb962e567404e47a3de531c0f137b62c"
+    },
+    "catalog_microsoft": {
+      "result": {
+        "domains": 757,
+        "patterns": 757,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "5f820ba0e886600f8117d0be04473e0cf4cfb8766e84d7dedc847e3ea19a097e"
+    },
+    "catalog_mongodb": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "a07a5d6aa38a814561bf100f623127125de4d0486a4997101d409c4ef89f123c"
+    },
+    "catalog_netflix": {
+      "result": {
+        "domains": 28,
+        "patterns": 28,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "797828119274e9c8b335d6f30a537423e2805295b4ce7386dec30a2acef055c8"
+    },
+    "catalog_netlify": {
+      "result": {
+        "domains": 10,
+        "patterns": 10,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "5fde4cbf0454190e3b1acf3d4c047b7f0787b5ac9d64833cebd555e84c26c63a"
+    },
+    "catalog_nintendo": {
+      "result": {
+        "domains": 124,
+        "patterns": 124,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "4aa7659db7d395eefe183a3ab3b8219254a4547780d1d78c7b865f759ad2a200"
+    },
+    "catalog_nodejs": {
+      "result": {
+        "domains": 1,
+        "patterns": 1,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "90a348f8bd9f2b8fb1ab3dd83fae053b2927c56aacc9d8e3c116e5f6cb8081ff"
+    },
+    "catalog_notion": {
+      "result": {
+        "domains": 7,
+        "patterns": 7,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "1af8e118a1b8f7990e6b77aefe2de84443781afa0eacdf737904e2ac3a8ef86b"
+    },
+    "catalog_npmjs": {
+      "result": {
+        "domains": 3,
+        "patterns": 3,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "be4b56234e8247f091d628321c2668b30127bda9f8452f24e47697b07da4c4f0"
+    },
+    "catalog_nytimes": {
+      "result": {
+        "domains": 9,
+        "patterns": 9,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "e9e65a319313058e83a622ece847662c84b27c5864cc7958041e4e51521bf9b9"
+    },
+    "catalog_onedrive": {
+      "result": {
+        "domains": 19,
+        "patterns": 19,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "878e3e4a2bea373d95da5e121181c7be513acb702a6c8a978b1a2c1068b3e1fb"
+    },
+    "catalog_openai": {
+      "result": {
+        "domains": 25,
+        "patterns": 25,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "29edde9d9f623acf9530adf97fb8327d4dea4a50dec5faf33c7e78fedc2a311c"
+    },
+    "catalog_oracle": {
+      "result": {
+        "domains": 19,
+        "patterns": 19,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "a0e846cdf5114aec73d119c8c5ef22e0bfa9bc7c5aa8ab862192751be48f72b2"
+    },
+    "catalog_origin": {
+      "result": {
+        "domains": 9,
+        "patterns": 9,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "31823cb3bacfbb03ee88e4dcd0a0896a25bf8c23128aa69befcd023be251060e"
+    },
+    "catalog_perplexity": {
+      "result": {
+        "domains": 5,
+        "patterns": 5,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "9ed1693299b1b438280127471a0d7503c0adabd59ed4fe30cf9aa95b7ec6d7bf"
+    },
+    "catalog_pinterest": {
+      "result": {
+        "domains": 52,
+        "patterns": 52,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "a45db49dd4075407f82e08ba6a04aa2ed6c6cd06b68ec5be1ece0a23b3afb6e2"
+    },
+    "catalog_playstation": {
+      "result": {
+        "domains": 5,
+        "patterns": 5,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "76456dee546ee2ad937d207f8b76c7c0f1205ddf708acb090112680839708fa9"
+    },
+    "catalog_poe": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "c8a28e2eb7eb1bc71f24d71e0e366477b849a566d306439ab7cafb9d42dce294"
+    },
+    "catalog_primevideo": {
+      "result": {
+        "domains": 24,
+        "patterns": 24,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "3226473bdb902a31b2e0f1e456448770cc91d0488e00d17ac871ec294128b5c8"
+    },
+    "catalog_protonmail": {
+      "result": {
+        "domains": 9,
+        "patterns": 9,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "06c55cae37009c01b099adef194e862f59eb497e81aacc89fb9aa49f4a06d851"
+    },
+    "catalog_python": {
+      "result": {
+        "domains": 6,
+        "patterns": 6,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "6f2f329f888af4d2091f20a818629a63546015fedb75ac274da5cddf95391205"
+    },
+    "catalog_reddit": {
+      "result": {
+        "domains": 12,
+        "patterns": 12,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "8357690912352c574e84157300092c893eb507e3ca4f53d20033cb779e845d0d"
+    },
+    "catalog_redis": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "8e9518bf26aca750c93a45cf5b7872f81f3b33daef575d807443f5011e385e99"
+    },
+    "catalog_reuters": {
+      "result": {
+        "domains": 4,
+        "patterns": 4,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "5e1f5715378907abddbf585204555115381189703adeed487ed9df07fc2ce9d4"
+    },
+    "catalog_riot": {
+      "result": {
+        "domains": 54,
+        "patterns": 54,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "fa7e23be84ce0fd844d9a52efab5f9b11706607bae62717a48364edd7888bcec"
+    },
+    "catalog_roblox": {
+      "result": {
+        "domains": 51,
+        "patterns": 51,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "313a66e1f75ed679f191656f9c5adb8ba60024aa2e44101a414b3933d7b65f30"
+    },
+    "catalog_rockstar": {
+      "result": {
+        "domains": 7,
+        "patterns": 7,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "67591f752643b045025f55bb2380532bd80fea25e3fd012c631c94cdd97c162d"
+    },
+    "catalog_rust": {
+      "result": {
+        "domains": 4,
+        "patterns": 4,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "cc434faa9bdedd6bc7f73e67b5d05315569f43ed4dd960b9b42abd848fd28c59"
+    },
+    "catalog_samsung": {
+      "result": {
+        "domains": 27,
+        "patterns": 27,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "dca4c42a05f6e22bec1f5aae40a2f1b7f7ff0f98784b99b4c2e02fb999311032"
+    },
+    "catalog_sentry": {
+      "result": {
+        "domains": 4,
+        "patterns": 4,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "528406d64f7761cdeb9a537920c4592b98500a74eff8b1a57414b64b15ced7a0"
+    },
+    "catalog_signal": {
+      "result": {
+        "domains": 8,
+        "patterns": 8,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "71508e62a1265f39305909ecaea9ca2c025e7636bd4a16d6d9f172b930f69fb7"
+    },
+    "catalog_slack": {
+      "result": {
+        "domains": 11,
+        "patterns": 11,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "961c1cbac31f7d59d02e0736f3fc6e3cd6f62d67d98e688a27911e0dba888c59"
+    },
+    "catalog_snap": {
+      "result": {
+        "domains": 9,
+        "patterns": 9,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "c255bb9800f81fad9297cce6a7101314e55b1c20a90be70509b4349c84a105d7"
+    },
+    "catalog_soundcloud": {
+      "result": {
+        "domains": 3,
+        "patterns": 3,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "2d1a07b609da56af1e6b56e425a6097544a765002935d1e2925195ba3625ecd8"
+    },
+    "catalog_spotify": {
+      "result": {
+        "domains": 28,
+        "patterns": 28,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "ac94814f5ac2ef927035948c4d963498e386db6fb35edb542277c9aab27426dc"
+    },
+    "catalog_stackexchange": {
+      "result": {
+        "domains": 25,
+        "patterns": 25,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "e9e43034fca3367566e1998a5755ad6430b054e38eda2e91933b3f65d23aae0d"
+    },
+    "catalog_steam": {
+      "result": {
+        "domains": 61,
+        "patterns": 61,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "886feff1e9b115f786320d1c5f1ef525f69b8696e11ec4889414d7420fa524e3"
+    },
+    "catalog_supercell": {
+      "result": {
+        "domains": 23,
+        "patterns": 23,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "4ac2f5d1095ab0f55af8c4d3cea398af57dabb2a650f31505c6dbc3e61f93180"
+    },
+    "catalog_telegram": {
+      "result": {
+        "domains": 21,
+        "patterns": 21,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "c10e081d95b3b12d2d1a696cdf6efe440f8cb2923c5813202b9b766a1db3184d"
+    },
+    "catalog_theguardian": {
+      "result": {
+        "domains": 9,
+        "patterns": 9,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "08845c2ded35e26535099152ec7f99d7a9fa10e6d57c3bcbdee9cb086bd9ab3b"
+    },
+    "catalog_threads": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "d2464fc725c4f068d79f978df20faa87c0c390d428e6620d7972f7d12d9defbd"
+    },
+    "catalog_tidal": {
+      "result": {
+        "domains": 3,
+        "patterns": 3,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "efa8a659c8e3455d6738b7ac46a1dfc8f679292b945a9d58eca90c8683bb4e5a"
+    },
+    "catalog_tiktok": {
+      "result": {
+        "domains": 40,
+        "patterns": 40,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "efab4a8938182179faa9badad431e36518451596a2e9a7663a7da943eb14f8b6"
+    },
+    "catalog_trello": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "476c5701884b70cef3d0a895b870c0542962cb7a7679d299a209345daf4f8da3"
+    },
+    "catalog_tumblr": {
+      "result": {
+        "domains": 1,
+        "patterns": 1,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "7d055c1af85491c233769bc79efec549b6d1d7ff0e2a5d2b288e1ffa3b797f07"
+    },
+    "catalog_twitch": {
+      "result": {
+        "domains": 35,
+        "patterns": 35,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "273c1fc0f38b03ee58e24b416f095563c629d3bfc7d1769204276ee9a3c2404a"
+    },
+    "catalog_twitter": {
+      "result": {
+        "domains": 24,
+        "patterns": 24,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "9ef2199c7aa3443287d0d745fd97463d7a860aa3d2f6519106cfbbe2d542c69f"
+    },
+    "catalog_ubisoft": {
+      "result": {
+        "domains": 31,
+        "patterns": 31,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "1d9b278127a2d4c22d677a4ac9b7a9746a05b8fa2f96d839995cb504a3abde53"
+    },
+    "catalog_udemy": {
+      "result": {
+        "domains": 2,
+        "patterns": 2,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "b6b323ef789b9197bccc80507151c6e81c9948afa1b8f6eaf4ca43bff5b938fe"
+    },
+    "catalog_vercel": {
+      "result": {
+        "domains": 27,
+        "patterns": 27,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "fd990751a0325c76b4b7efd8eab8d76f455b1738fb7a6602a5a2671719711a59"
+    },
+    "catalog_viber": {
+      "result": {
+        "domains": 6,
+        "patterns": 6,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "684c11cc8a0f68820d6fb368fa82517efe44a6b788f3c1a9fa111f4913440b6f"
+    },
+    "catalog_vimeo": {
+      "result": {
+        "domains": 17,
+        "patterns": 17,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "d14f65f605106cfd962aca114bc63a48c13df20c080589c5b1d63841ff46e2d6"
+    },
+    "catalog_vk": {
+      "result": {
+        "domains": 52,
+        "patterns": 52,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "b61352016acb87bb34648ffd50fa61027d8a4b9eaa97505a00a60d8460634d12"
+    },
+    "catalog_vultr": {
+      "result": {
+        "domains": 1,
+        "patterns": 1,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "e157d552d1d5cbf95bdd5a01409be370e2fecc03d0c362eab02f887be40baf27"
+    },
+    "catalog_wargaming": {
+      "result": {
+        "domains": 12,
+        "patterns": 12,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "0e397d8e80680bbd377176e6fd252484d322dcd5933c731fde11815946274d5c"
+    },
+    "catalog_webex": {
+      "result": {
+        "domains": 16,
+        "patterns": 16,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "a3fa59131dfb32aaabb51c6abe10c798fc777d4b14f0545758268d2361a760ed"
+    },
+    "catalog_whatsapp": {
+      "result": {
+        "domains": 11,
+        "patterns": 11,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "13e7b2d0784d262b5b38ec0b94747fa199014ac8523fd550805d05fc4f2ef06c"
+    },
+    "catalog_wikimedia": {
+      "result": {
+        "domains": 18,
+        "patterns": 18,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "a3e4e26a3522413758b4831a0a8219dc00dc329b922989983e942fb57be579cb"
+    },
+    "catalog_windsurf": {
+      "result": {
+        "domains": 4,
+        "patterns": 4,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "5c3647d468cfc572325a0a1b872ea7ded752539d7b16157fd998735f3c13c8e2"
+    },
+    "catalog_xai": {
+      "result": {
+        "domains": 5,
+        "patterns": 5,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "c9965ff9694cf872ef8e185534c160aa3284f040f7019b4d7705f06c7c151119"
+    },
+    "catalog_xbox": {
+      "result": {
+        "domains": 42,
+        "patterns": 42,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "3c4355e76b0a2a2475dcf76021a8a51a26eacea27f25cb3a9fdceb97f7f23c99"
+    },
+    "catalog_zoom": {
+      "result": {
+        "domains": 3,
+        "patterns": 3,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "7fb79ede5be28d5f790ed2076e80bf9c26aaa2dd3576d5af92be8652fd9425ed"
+    },
+    "cloudflare": {
+      "result": {
+        "domains": 4,
+        "patterns": 19,
+        "rules": 1,
+        "subnets": 15
+      },
+      "source_sha256": "75dcd8838dc095e81e5e3c815d0c173105f95e5a815ee48b38fb15c04d702aaf"
+    },
+    "cloudfront": {
+      "result": {
+        "domains": 1,
+        "patterns": 184,
+        "rules": 1,
+        "subnets": 183
+      },
+      "source_sha256": "6f413736d8a6f3df2d57092266a573cf94c9d45c9f4ade407c86f07af857a5e0"
+    },
+    "digitalocean": {
+      "result": {
+        "domains": 1,
+        "patterns": 173,
+        "rules": 1,
+        "subnets": 172
+      },
+      "source_sha256": "834669b7cb7b6162809e3e9e8966993aa2575351b6aaa7bbcb6ed68dd1891b4c"
+    },
+    "discord": {
+      "result": {
+        "domains": 20,
+        "patterns": 28,
+        "rules": 3,
+        "subnets": 8
+      },
+      "source_sha256": "8c2fd80f7ea860407185ce86478377dd37ed9eb5e3e912bbe16f56ca6ae631ac"
+    },
+    "geoblock": {
+      "result": {
+        "domains": 465,
+        "patterns": 465,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "f1fa783ad5c898d9fc96a870ebeaf3c2ebc52f0681d2a2b1d61ff54cf4001151"
+    },
+    "google_play": {
+      "result": {
+        "domains": 12,
+        "patterns": 12,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "259ac6af4055487e032144f68c5c1222f5107c4a47bdb6d6fe4bf34961f45090"
+    },
+    "hdrezka": {
+      "result": {
+        "domains": 17,
+        "patterns": 17,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "97e7377f035ad0481a43d8f46d5b6f354b25846efd3197e41bb02099144761b0"
+    },
+    "hetzner": {
+      "result": {
+        "domains": 1,
+        "patterns": 84,
+        "rules": 1,
+        "subnets": 83
+      },
+      "source_sha256": "1a5d02b9aa98b2c0cff502cba46e771e03408fcf353f275a80a87832bf32fe9e"
+    },
+    "hodca": {
+      "result": {
+        "domains": 250,
+        "patterns": 250,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "c959f79297191f409414e3ac825b06b17ce26726991ca1a706f4356b768e493d"
+    },
+    "meta": {
+      "result": {
+        "domains": 18,
+        "patterns": 98,
+        "rules": 1,
+        "subnets": 80
+      },
+      "source_sha256": "a289136bf8bfa5d4efd1697748417cb1370788321db9278e2d35e3110de86b18"
+    },
+    "news": {
+      "result": {
+        "domains": 184,
+        "patterns": 184,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "7403c7152bcea6d2b6122ee025f66167010e87607764aa00fe8674bff68070d5"
+    },
+    "ovh": {
+      "result": {
+        "domains": 1,
+        "patterns": 678,
+        "rules": 1,
+        "subnets": 677
+      },
+      "source_sha256": "dd24eec34917fc618309bc171a3e5187aed37e1d26f9396e95535880194d278e"
+    },
+    "roblox": {
+      "result": {
+        "domains": 4,
+        "patterns": 6,
+        "rules": 1,
+        "subnets": 2
+      },
+      "source_sha256": "bc08dc56d5bdfc85cf79e88f2e5c9c3ab3643fddba1fcf43b3513105b89355d2"
+    },
+    "russia_inside": {
+      "result": {
+        "domains": 1183,
+        "patterns": 1183,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "3e4ae9cb76b18aa35e53bde6c5d46159e79e12d4211dbaac1a20629bb304fda9"
+    },
+    "russia_outside": {
+      "result": {
+        "domains": 39,
+        "patterns": 39,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "9af141b10635e0fe80c0ba7db1470a039caf54d8822239f65b14ab5b590e2b0b"
+    },
+    "telegram": {
+      "result": {
+        "domains": 20,
+        "patterns": 30,
+        "rules": 1,
+        "subnets": 10
+      },
+      "source_sha256": "b67a2944b9c2db5a9906501c3ef53299011a62c65d4fe8d28f963f5742e7b715"
+    },
+    "tiktok": {
+      "result": {
+        "domains": 16,
+        "patterns": 16,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "87d8eaf3e71ba76b939bc9fb00242ea71c327dd381b325184083574363035867"
+    },
+    "twitter": {
+      "result": {
+        "domains": 23,
+        "patterns": 33,
+        "rules": 1,
+        "subnets": 10
+      },
+      "source_sha256": "fae3bc21749748f557a5f95bb754fc5466e237fdda0408cf6df987374ae876df"
+    },
+    "ukraine_inside": {
+      "result": {
+        "domains": 1555,
+        "patterns": 1555,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "62885f950a6d23c4a7509fa25d1d83871050dc15c1fe26ae7612e461a3b6b7c3"
+    },
+    "youtube": {
+      "result": {
+        "domains": 18,
+        "patterns": 18,
+        "rules": 1,
+        "subnets": 0
+      },
+      "source_sha256": "6ec0e0d19ecd94b888a4ed7d63f91645686f1c564ac424e421504d74fb9f6f5c"
+    }
+  },
+  "controller_sha256": "80fc96d42bec1d3e3dfacf4480a6058abe1842c6789c596716b263381f171159",
+  "policy_edits": [
+    {
+      "expected": {
+        "policy": {
+          "assignments": [
+            {
+              "catalog": "local",
+              "exclude_devices": [
+                "192.168.47.9"
+              ],
+              "force_tcp": true,
+              "method": "first",
+              "network": "tcp"
+            },
+            {
+              "catalog": "local",
+              "method": "direct",
+              "network": "udp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "first",
+                "second",
+                "third"
+              ],
+              "kill_switch": true,
+              "method": "first",
+              "network": "tcp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "second",
+                "first"
+              ],
+              "kill_switch": false,
+              "method": "second",
+              "network": "udp"
+            }
+          ],
+          "catalogs": [
+            {
+              "fakeip": false,
+              "format": "source",
+              "id": "local",
+              "path": "/tmp/kedrtm-rust-baseline/local.json"
+            },
+            {
+              "fakeip": true,
+              "format": "binary",
+              "id": "service",
+              "path": "/tmp/kedrtm-rust-baseline/service.srs"
+            }
+          ],
+          "methods": [
+            {
+              "id": "first",
+              "interface": "warp0",
+              "kind": "warp"
+            },
+            {
+              "id": "second",
+              "interface": "awg0",
+              "kind": "amnezia"
+            },
+            {
+              "id": "third",
+              "kind": "zapret",
+              "queue_num": 210
+            }
+          ],
+          "network": {
+            "block_quic": true,
+            "dns": {
+              "block_application_dns": true,
+              "independent_cache": true,
+              "reject_https": true
+            },
+            "lan_devices": [
+              "lan0"
+            ],
+            "lan_ipv4": [
+              "192.168.47.0/24"
+            ],
+            "wan": "wan0"
+          },
+          "version": 1
+        }
+      },
+      "operation": {
+        "catalog": "local",
+        "exclude_devices": [
+          "192.168.47.9"
+        ],
+        "force_tcp": true,
+        "method": "first",
+        "network": "tcp",
+        "operation": "assign"
+      }
+    },
+    {
+      "expected": {
+        "policy": {
+          "assignments": [
+            {
+              "catalog": "local",
+              "method": "direct",
+              "network": "udp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "first",
+                "second",
+                "third"
+              ],
+              "kill_switch": true,
+              "method": "first",
+              "network": "tcp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "second",
+                "first"
+              ],
+              "kill_switch": false,
+              "method": "second",
+              "network": "udp"
+            }
+          ],
+          "catalogs": [
+            {
+              "fakeip": false,
+              "format": "source",
+              "id": "local",
+              "path": "/tmp/kedrtm-rust-baseline/local.json"
+            },
+            {
+              "fakeip": true,
+              "format": "binary",
+              "id": "service",
+              "path": "/tmp/kedrtm-rust-baseline/service.srs"
+            }
+          ],
+          "methods": [
+            {
+              "id": "first",
+              "interface": "warp0",
+              "kind": "warp"
+            },
+            {
+              "id": "second",
+              "interface": "awg0",
+              "kind": "amnezia"
+            },
+            {
+              "id": "third",
+              "kind": "zapret",
+              "queue_num": 210
+            }
+          ],
+          "network": {
+            "block_quic": true,
+            "dns": {
+              "block_application_dns": true,
+              "independent_cache": true,
+              "reject_https": true
+            },
+            "lan_devices": [
+              "lan0"
+            ],
+            "lan_ipv4": [
+              "192.168.47.0/24"
+            ],
+            "wan": "wan0"
+          },
+          "version": 1
+        }
+      },
+      "operation": {
+        "catalog": "local",
+        "method": null,
+        "network": "tcp",
+        "operation": "assign"
+      }
+    },
+    {
+      "expected": {
+        "policy": {
+          "assignments": [
+            {
+              "catalog": "local",
+              "method": "direct",
+              "network": "udp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "second",
+                "third",
+                "first"
+              ],
+              "kill_switch": true,
+              "method": "second",
+              "network": "tcp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "second",
+                "first"
+              ],
+              "kill_switch": false,
+              "method": "second",
+              "network": "udp"
+            }
+          ],
+          "catalogs": [
+            {
+              "fakeip": false,
+              "format": "source",
+              "id": "local",
+              "path": "/tmp/kedrtm-rust-baseline/local.json"
+            },
+            {
+              "fakeip": true,
+              "format": "binary",
+              "id": "service",
+              "path": "/tmp/kedrtm-rust-baseline/service.srs"
+            }
+          ],
+          "methods": [
+            {
+              "id": "first",
+              "interface": "warp0",
+              "kind": "warp"
+            },
+            {
+              "id": "second",
+              "interface": "awg0",
+              "kind": "amnezia"
+            },
+            {
+              "id": "third",
+              "kind": "zapret",
+              "queue_num": 210
+            }
+          ],
+          "network": {
+            "block_quic": true,
+            "dns": {
+              "block_application_dns": true,
+              "independent_cache": true,
+              "reject_https": true
+            },
+            "lan_devices": [
+              "lan0"
+            ],
+            "lan_ipv4": [
+              "192.168.47.0/24"
+            ],
+            "wan": "wan0"
+          },
+          "version": 1
+        }
+      },
+      "operation": {
+        "catalog": "service",
+        "failover": [
+          "second",
+          "third",
+          "first"
+        ],
+        "kill_switch": true,
+        "method": "second",
+        "network": "tcp",
+        "operation": "assign"
+      }
+    },
+    {
+      "expected": {
+        "policy": {
+          "assignments": [
+            {
+              "catalog": "local",
+              "method": "direct",
+              "network": "udp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "second",
+                "third",
+                "first"
+              ],
+              "kill_switch": true,
+              "method": "second",
+              "network": "tcp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "second",
+                "first"
+              ],
+              "kill_switch": false,
+              "method": "second",
+              "network": "udp"
+            }
+          ],
+          "catalogs": [
+            {
+              "fakeip": false,
+              "format": "source",
+              "id": "local",
+              "path": "/tmp/kedrtm-rust-baseline/local.json"
+            },
+            {
+              "fakeip": true,
+              "format": "binary",
+              "id": "service",
+              "path": "/tmp/kedrtm-rust-baseline/service.srs"
+            }
+          ],
+          "methods": [
+            {
+              "id": "first",
+              "interface": "warp0",
+              "kind": "warp"
+            },
+            {
+              "id": "second",
+              "interface": "awg0",
+              "kind": "amnezia"
+            },
+            {
+              "id": "third",
+              "kind": "zapret",
+              "queue_num": 210
+            }
+          ],
+          "network": {
+            "dns": {
+              "bootstrap": {
+                "server": "192.0.2.1",
+                "server_port": 53,
+                "type": "tcp"
+              },
+              "fakeip_ttl": 77,
+              "upstream": {
+                "path": "/dns-query",
+                "server": "xn--bcher-kva.example",
+                "server_port": 443,
+                "tls": {
+                  "server_name": "xn--bcher-kva.example"
+                },
+                "type": "https"
+              }
+            },
+            "lan_devices": [
+              "lan0"
+            ],
+            "lan_ipv4": [
+              "192.168.47.0/24"
+            ],
+            "wan": "wan0"
+          },
+          "version": 1
+        }
+      },
+      "operation": {
+        "block_quic": false,
+        "operation": "dns",
+        "settings": {
+          "bootstrap": {
+            "server": "192.0.2.1",
+            "type": "tcp"
+          },
+          "fakeip_ttl": 77,
+          "upstream": {
+            "server": "Bücher.Example.",
+            "tls": {
+              "server_name": "Bücher.Example."
+            },
+            "type": "https"
+          }
+        }
+      }
+    },
+    {
+      "expected": {
+        "policy": {
+          "assignments": [
+            {
+              "catalog": "local",
+              "method": "direct",
+              "network": "udp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "second",
+                "third",
+                "first"
+              ],
+              "kill_switch": true,
+              "method": "second",
+              "network": "tcp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "second",
+                "first"
+              ],
+              "kill_switch": false,
+              "method": "second",
+              "network": "udp"
+            }
+          ],
+          "catalogs": [
+            {
+              "fakeip": false,
+              "format": "source",
+              "id": "local",
+              "path": "/tmp/kedrtm-rust-baseline/local.json"
+            },
+            {
+              "fakeip": true,
+              "format": "binary",
+              "id": "service",
+              "path": "/tmp/kedrtm-rust-baseline/service.srs"
+            }
+          ],
+          "methods": [
+            {
+              "id": "first",
+              "interface": "warp0",
+              "kind": "warp"
+            },
+            {
+              "id": "second",
+              "interface": "awg0",
+              "kind": "amnezia"
+            },
+            {
+              "id": "third",
+              "kind": "zapret",
+              "queue_num": 210
+            },
+            {
+              "credential_ref": "c_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "id": "new_socks",
+              "kind": "socks",
+              "managed": true
+            }
+          ],
+          "network": {
+            "dns": {
+              "bootstrap": {
+                "server": "192.0.2.1",
+                "server_port": 53,
+                "type": "tcp"
+              },
+              "fakeip_ttl": 77,
+              "upstream": {
+                "path": "/dns-query",
+                "server": "xn--bcher-kva.example",
+                "server_port": 443,
+                "tls": {
+                  "server_name": "xn--bcher-kva.example"
+                },
+                "type": "https"
+              }
+            },
+            "lan_devices": [
+              "lan0"
+            ],
+            "lan_ipv4": [
+              "192.168.47.0/24"
+            ],
+            "wan": "wan0"
+          },
+          "version": 1
+        }
+      },
+      "operation": {
+        "method": {
+          "credential_ref": "c_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "id": "new_socks",
+          "kind": "socks",
+          "managed": true
+        },
+        "operation": "upsert_method"
+      }
+    },
+    {
+      "expected": {
+        "policy": {
+          "assignments": [
+            {
+              "catalog": "local",
+              "method": "direct",
+              "network": "udp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "second",
+                "third",
+                "first"
+              ],
+              "kill_switch": true,
+              "method": "second",
+              "network": "tcp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "second",
+                "first"
+              ],
+              "kill_switch": false,
+              "method": "second",
+              "network": "udp"
+            }
+          ],
+          "catalogs": [
+            {
+              "fakeip": false,
+              "format": "source",
+              "id": "local",
+              "path": "/tmp/kedrtm-rust-baseline/local.json"
+            },
+            {
+              "fakeip": true,
+              "format": "binary",
+              "id": "service",
+              "path": "/tmp/kedrtm-rust-baseline/service.srs"
+            }
+          ],
+          "methods": [
+            {
+              "id": "first",
+              "interface": "warp0",
+              "kind": "warp"
+            },
+            {
+              "id": "second",
+              "interface": "awg0",
+              "kind": "amnezia"
+            },
+            {
+              "id": "third",
+              "kind": "zapret",
+              "queue_num": 210
+            },
+            {
+              "credential_ref": "c_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "enabled": false,
+              "id": "new_socks",
+              "kind": "socks",
+              "managed": true
+            }
+          ],
+          "network": {
+            "dns": {
+              "bootstrap": {
+                "server": "192.0.2.1",
+                "server_port": 53,
+                "type": "tcp"
+              },
+              "fakeip_ttl": 77,
+              "upstream": {
+                "path": "/dns-query",
+                "server": "xn--bcher-kva.example",
+                "server_port": 443,
+                "tls": {
+                  "server_name": "xn--bcher-kva.example"
+                },
+                "type": "https"
+              }
+            },
+            "lan_devices": [
+              "lan0"
+            ],
+            "lan_ipv4": [
+              "192.168.47.0/24"
+            ],
+            "wan": "wan0"
+          },
+          "version": 1
+        }
+      },
+      "operation": {
+        "enabled": false,
+        "id": "new_socks",
+        "operation": "enable_method"
+      }
+    },
+    {
+      "expected": {
+        "assignments": [
+          {
+            "catalog": "local",
+            "method": "direct",
+            "network": "udp"
+          },
+          {
+            "catalog": "service",
+            "failover": [
+              "second",
+              "third",
+              "first"
+            ],
+            "kill_switch": true,
+            "method": "second",
+            "network": "tcp"
+          },
+          {
+            "catalog": "service",
+            "failover": [
+              "second",
+              "first"
+            ],
+            "kill_switch": false,
+            "method": "second",
+            "network": "udp"
+          }
+        ],
+        "catalogs": [
+          {
+            "fakeip": false,
+            "format": "source",
+            "id": "local"
+          },
+          {
+            "fakeip": true,
+            "format": "binary",
+            "id": "service"
+          }
+        ],
+        "methods": [
+          {
+            "credential_configured": false,
+            "id": "first",
+            "interface": "warp0",
+            "kind": "warp"
+          },
+          {
+            "credential_configured": false,
+            "id": "second",
+            "interface": "awg0",
+            "kind": "amnezia"
+          },
+          {
+            "credential_configured": false,
+            "id": "third",
+            "kind": "zapret",
+            "queue_num": 210
+          },
+          {
+            "credential_configured": true,
+            "enabled": false,
+            "id": "new_socks",
+            "kind": "socks",
+            "managed": true
+          }
+        ]
+      },
+      "operation": {
+        "operation": "public"
+      }
+    },
+    {
+      "expected": {
+        "policy": {
+          "assignments": [
+            {
+              "catalog": "local",
+              "method": "direct",
+              "network": "udp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "second",
+                "third",
+                "first"
+              ],
+              "kill_switch": true,
+              "method": "second",
+              "network": "tcp"
+            },
+            {
+              "catalog": "service",
+              "failover": [
+                "second",
+                "first"
+              ],
+              "kill_switch": false,
+              "method": "second",
+              "network": "udp"
+            }
+          ],
+          "catalogs": [
+            {
+              "fakeip": false,
+              "format": "source",
+              "id": "local",
+              "path": "/tmp/kedrtm-rust-baseline/local.json"
+            },
+            {
+              "fakeip": true,
+              "format": "binary",
+              "id": "service",
+              "path": "/tmp/kedrtm-rust-baseline/service.srs"
+            }
+          ],
+          "methods": [
+            {
+              "id": "first",
+              "interface": "warp0",
+              "kind": "warp"
+            },
+            {
+              "id": "second",
+              "interface": "awg0",
+              "kind": "amnezia"
+            },
+            {
+              "id": "third",
+              "kind": "zapret",
+              "queue_num": 210
+            }
+          ],
+          "network": {
+            "dns": {
+              "bootstrap": {
+                "server": "192.0.2.1",
+                "server_port": 53,
+                "type": "tcp"
+              },
+              "fakeip_ttl": 77,
+              "upstream": {
+                "path": "/dns-query",
+                "server": "xn--bcher-kva.example",
+                "server_port": 443,
+                "tls": {
+                  "server_name": "xn--bcher-kva.example"
+                },
+                "type": "https"
+              }
+            },
+            "lan_devices": [
+              "lan0"
+            ],
+            "lan_ipv4": [
+              "192.168.47.0/24"
+            ],
+            "wan": "wan0"
+          },
+          "version": 1
+        }
+      },
+      "operation": {
+        "id": "new_socks",
+        "operation": "remove_method"
+      }
+    }
+  ]
+}

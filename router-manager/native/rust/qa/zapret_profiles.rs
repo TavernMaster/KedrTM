@@ -1,0 +1,137 @@
+pub(super) const HOSTS: [&str; 4] = [
+    "rr3---sn-aj5goc-5j.googlevideo.com",
+    "r1---sn-u15hn5-58.googlevideo.com",
+    "rr4---sn-aj5go5-53.googlevideo.com",
+    "rr5---sn-aj5go5-53.googlevideo.com",
+];
+
+pub(super) const APPLY: &[(&str, &[&str])] = &[
+    (
+        "baseline",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum"],
+    ),
+    (
+        "repeat4",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum:repeats=4"],
+    ),
+    (
+        "repeat8",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum:repeats=8"],
+    ),
+    (
+        "repeat16",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum:repeats=16"],
+    ),
+    (
+        "badsum_ts",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum:tcp_ts=-600000"],
+    ),
+    (
+        "badsum_md5",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum:tcp_md5"],
+    ),
+    (
+        "host_vk",
+        &["hostfakesplit:host=vk.com:midhost=midsld:badsum"],
+    ),
+    (
+        "host_ya",
+        &["hostfakesplit:host=ya.ru:midhost=midsld:badsum"],
+    ),
+    (
+        "host_mail",
+        &["hostfakesplit:host=mail.ru:midhost=midsld:badsum"],
+    ),
+    (
+        "host_google_www",
+        &["hostfakesplit:host=www.google.com:midhost=midsld:badsum"],
+    ),
+    ("no_midhost", &["hostfakesplit:host=google.com:badsum"]),
+    (
+        "disorder_after",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum:disorder_after=-1"],
+    ),
+    ("plain_split", &["multisplit:pos=1,midsld"]),
+    ("plain_disorder", &["multidisorder:pos=1,midsld"]),
+    (
+        "fakedsplit_badsum",
+        &["fakedsplit:pos=midsld:pattern=tls_google:badsum"],
+    ),
+    (
+        "fakeddisorder_badsum",
+        &["fakeddisorder:pos=midsld:pattern=tls_google:badsum"],
+    ),
+    (
+        "hostsplit_ipid",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum:ip_id=zero"],
+    ),
+    (
+        "hostsplit_frag",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum:ipfrag"],
+    ),
+    (
+        "hostsplit_badseq",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum:tcp_seq=-10000"],
+    ),
+    (
+        "before_only",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum:nofake2"],
+    ),
+    (
+        "after_only",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum:nofake1"],
+    ),
+    ("send_frag32", &["send:ipfrag"]),
+    ("send_frag24", &["send:ipfrag:ipfrag_pos_tcp=24"]),
+    (
+        "hostsplit_frag40",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum:ipfrag:ipfrag_pos_tcp=40"],
+    ),
+    (
+        "real_repeat2",
+        &["hostfakesplit_repeat:host=google.com:midhost=midsld:badsum:real_repeats=2"],
+    ),
+    (
+        "real_repeat3",
+        &["hostfakesplit_repeat:host=google.com:midhost=midsld:badsum:real_repeats=3"],
+    ),
+];
+
+pub(super) const PROBE: &[(&str, &[&str])] = &[
+    (
+        "baseline",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum"],
+    ),
+    (
+        "hostsplit_md5",
+        &["hostfakesplit:host=google.com:midhost=midsld:tcp_md5:tcp_seq=-10000"],
+    ),
+    (
+        "hostsplit_disorder",
+        &["hostfakesplit:host=google.com:midhost=midsld:badsum:disorder_after=-1"],
+    ),
+    (
+        "hostsplit_ts",
+        &["hostfakesplit:host=google.com:midhost=midsld:tcp_ts=-600000"],
+    ),
+    ("split_only", &["multisplit:pos=1,midsld"]),
+    ("disorder_only", &["multidisorder:pos=1,midsld"]),
+    (
+        "fake_disorder",
+        &[
+            "fake:blob=tls_google:tcp_md5:tcp_seq=-10000:repeats=6:tls_mod=rnd,dupsid,sni=www.google.com",
+            "multidisorder:pos=1,midsld",
+        ],
+    ),
+    (
+        "fake_split",
+        &[
+            "fake:blob=tls_google:tcp_md5:tcp_seq=-10000:repeats=6:tls_mod=rnd,dupsid,sni=www.google.com",
+            "multisplit:pos=1,midsld",
+        ],
+    ),
+    (
+        "fakeddisorder",
+        &["fakeddisorder:pos=midsld:tcp_md5:tcp_seq=-10000"],
+    ),
+];

@@ -1,0 +1,7 @@
+{
+  "configuration": "/etc/kedrtm",
+  "lock_directory": "/var/lock",
+  "assets": "/usr/share/kedrtm/catalogs",
+  "references": ["/root"],
+  "controller": "/etc/kedrtm/controller.json"
+}

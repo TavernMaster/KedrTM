@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/libexec/kedrtm/kedrtm-rust luci-rpc /etc/kedrtm/controller.json "$@"

@@ -1,0 +1,556 @@
+use super::{Controller, LOCAL, dns, ensure, http, process, string, write_json};
+use hickory_proto::op::Message;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io;
+use std::net::{Ipv4Addr, SocketAddrV4};
+use std::path::Path;
+use std::process::Command;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
+use std::thread;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::watch;
+use tokio_rustls::TlsAcceptor;
+
+const TARGET: Ipv4Addr = Ipv4Addr::new(93, 184, 216, 34);
+const HOST: &str = "benchmark.fixture.example.net";
+const DOH: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
+const METHOD: &str = "m_0123456789ab";
+const NATIVE: &str = "/opt/zapret-discord/nfqws2";
+const NATIVE_HASH: &str = "ca522241267acc290259bce7ef8c99a2f37c5665d63c9f37226f9d14b9805243";
+const FOREIGN: &str = "foreign_benchmark_qa";
+
+fn command(name: &str, arguments: &[&str]) -> io::Result<Vec<u8>> {
+    process::run(Command::new(name).args(arguments), 15)
+}
+
+fn wait<T>(
+    seconds: u64,
+    purpose: &str,
+    mut ready: impl FnMut() -> io::Result<Option<T>>,
+) -> io::Result<T> {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        if let Some(value) = ready()? {
+            return Ok(value);
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("Timed out waiting for {purpose}"),
+            ));
+        }
+        thread::sleep(Duration::from_millis(120));
+    }
+}
+
+#[derive(Default)]
+struct Requests {
+    count: usize,
+    stall_after: Option<usize>,
+    hold: Option<watch::Sender<()>>,
+}
+
+type Samples = Arc<Mutex<Requests>>;
+
+fn reset(samples: &Samples, stall_after: Option<usize>) {
+    *samples.lock().unwrap() = Requests {
+        stall_after,
+        hold: stall_after.map(|_| watch::channel(()).0),
+        ..Requests::default()
+    };
+}
+
+async fn head(
+    mut peer: impl AsyncRead + AsyncWrite + Unpin,
+    samples: Samples,
+    expected_host: String,
+    status: &'static str,
+) -> io::Result<()> {
+    let request = http::request(&mut peer).await?;
+    ensure(
+        request.method == "HEAD"
+            && request.target == "/"
+            && request.headers.get("host") == Some(&expected_host),
+        || format!("Unexpected benchmark request for {}", request.target),
+    )?;
+    let hold = {
+        let mut requests = samples.lock().unwrap();
+        requests.count += 1;
+        match requests.stall_after {
+            Some(after) if requests.count > after => {
+                requests.hold.as_ref().map(watch::Sender::subscribe)
+            }
+            _ => None,
+        }
+    };
+    let delayed = hold.is_some();
+    if let Some(mut hold) = hold {
+        let _ = tokio::time::timeout(Duration::from_secs(12), hold.changed()).await;
+    }
+    let sent = http::Response {
+        status,
+        headers: Vec::new(),
+        bytes: Vec::new(),
+    }
+    .send(&mut peer)
+    .await;
+    match sent {
+        Err(err)
+            if delayed
+                && matches!(
+                    err.kind(),
+                    io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+                ) =>
+        {
+            Ok(())
+        }
+        other => other,
+    }
+}
+
+#[derive(Default)]
+struct Aliases(Vec<String>);
+
+impl Drop for Aliases {
+    fn drop(&mut self) {
+        for address in self.0.iter().rev() {
+            if let Err(err) = command("ip", &["-4", "addr", "del", address, "dev", "lo"]) {
+                eprintln!("Remove OpenWrt benchmark alias {address}: {err}");
+            }
+        }
+    }
+}
+
+struct Listeners {
+    samples: Samples,
+    resolved: Arc<AtomicUsize>,
+    _services: [http::Server; 3],
+    _aliases: Aliases,
+}
+
+impl Listeners {
+    fn start(certificates: &Path) -> io::Result<Self> {
+        let config = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![
+                    CertificateDer::from_pem_file(certificates.join("fixture.pem"))
+                        .map_err(io::Error::other)?,
+                ],
+                PrivateKeyDer::from_pem_file(certificates.join("fixture.key"))
+                    .map_err(io::Error::other)?,
+            )
+            .map_err(io::Error::other)?;
+        let tls = TlsAcceptor::from(Arc::new(config));
+        let mut aliases = Aliases::default();
+        for ip in [TARGET, DOH] {
+            let address = format!("{ip}/32");
+            command("ip", &["-4", "addr", "add", &address, "dev", "lo"])?;
+            aliases.0.push(address);
+        }
+        let samples = Samples::default();
+        let plain = Arc::clone(&samples);
+        let secure = Arc::clone(&samples);
+        let https_tls = tls.clone();
+        let http = http::spawn((TARGET, 80).into(), move |peer| {
+            head(
+                peer,
+                Arc::clone(&plain),
+                TARGET.to_string(),
+                "204 No Content",
+            )
+        })?;
+        let https = http::spawn((TARGET, 8443).into(), move |peer| {
+            let tls = https_tls.clone();
+            let samples = Arc::clone(&secure);
+            async move {
+                let peer = tls.accept(peer).await?;
+                head(peer, samples, format!("{HOST}:8443"), "302 Found").await
+            }
+        })?;
+        let resolved = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&resolved);
+        let doh = http::serve((DOH, 443).into(), Some(tls), move |request| {
+            ensure(
+                request.method == "POST"
+                    && request.target == "/dns-query"
+                    && request
+                        .headers
+                        .get("host")
+                        .is_some_and(|name| name == "cloudflare-dns.com"),
+                || "Unexpected benchmark DoH endpoint".into(),
+            )?;
+            let message = Message::from_vec(&request.bytes).map_err(io::Error::other)?;
+            if message
+                .query()
+                .is_some_and(|query| query.name().to_ascii().trim_end_matches('.') == HOST)
+            {
+                count.fetch_add(1, Ordering::Relaxed);
+            }
+            let mut response = http::Response::ok(dns::resolve(&request.bytes, TARGET, true)?);
+            response
+                .headers
+                .push(("Content-Type", "application/dns-message".into()));
+            Ok(response)
+        })?;
+        ensure(
+            http.address.port() == 80 && https.address.port() == 8443 && doh.address.port() == 443,
+            || "OpenWrt fixture port mismatch".into(),
+        )?;
+        Ok(Self {
+            samples,
+            resolved,
+            _services: [http, https, doh],
+            _aliases: aliases,
+        })
+    }
+}
+
+fn owned(job: &str) -> io::Result<bool> {
+    let prefix = job
+        .get(..24)
+        .ok_or_else(|| io::Error::other("Benchmark returned an invalid job ID"))?;
+    let result = process::output(
+        Command::new("nft").args(["-j", "list", "table", "inet", &format!("kb_{prefix}")]),
+        15,
+        &[],
+    )?;
+    Ok(result.status.success())
+}
+
+fn worker(wrapper: &Path, job: &str) -> io::Result<Option<i32>> {
+    for entry in fs::read_dir("/proc")? {
+        let entry = entry?;
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        let args = match fs::read(entry.path().join("cmdline")) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        };
+        let args: Vec<_> = args.split(|&byte| byte == 0).take(4).collect();
+        if let [binary, b"benchmark-worker", _, id] = args.as_slice()
+            && *binary == wrapper.as_os_str().as_encoded_bytes()
+            && *id == job.as_bytes()
+        {
+            return Ok(Some(pid));
+        }
+    }
+    Ok(None)
+}
+
+struct Benchmark<'a> {
+    controller: &'a Controller,
+    ca: &'a Path,
+    request: Value,
+    latest: Option<String>,
+}
+
+impl Benchmark<'_> {
+    fn call(&self, action: &str, arguments: &Value, error: bool) -> io::Result<Value> {
+        let method = format!("benchmark_{action}");
+        let mut cmd = self.controller.command("benchmark-rpc", &[&method]);
+        let output = process::with_input(
+            cmd.env("SSL_CERT_FILE", self.ca),
+            12,
+            &serde_json::to_vec(arguments)?,
+        )?;
+        let reply: Value = serde_json::from_slice(&output)?;
+        ensure(reply.get("error").is_some() == error, || {
+            format!("{method}: {reply}")
+        })?;
+        Ok(reply)
+    }
+
+    fn prepare(&self) -> io::Result<Value> {
+        let reply = self.call(
+            "preview",
+            &json!({"request":self.request.to_string()}),
+            false,
+        )?;
+        let plan = &reply["plan"];
+        ensure(
+            plan["strategies"] == json!(["direct", "hostfakesplit", "multisplit"])
+                && plan["targets"].as_array().is_some_and(|targets| {
+                    targets.len() == 2 && targets.iter().all(|target| target["membership"] == true)
+                })
+                && plan["estimated_max_seconds"] == 51,
+            || format!("Unexpected benchmark plan: {plan}"),
+        )?;
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+        let mut input = self.request.clone();
+        input["revision"] = reply["revision"].clone();
+        input["rule_revision"] = reply["rule_revision"].clone();
+        input["token"] = json!(hex::encode(bytes));
+        Ok(input)
+    }
+
+    fn submit(&mut self, data: &Value) -> io::Result<String> {
+        let reply = self.call("submit", &json!({"request":data.to_string()}), false)?;
+        let job = string(&reply, "job")?.to_owned();
+        self.latest = Some(job.clone());
+        Ok(job)
+    }
+
+    fn status(&self, job: &str) -> io::Result<Value> {
+        self.call("status", &json!({"job":job}), false)
+    }
+
+    fn finished(&self, job: &str, phase: &str) -> io::Result<Value> {
+        let state = wait(22, phase, || {
+            let state = self.status(job)?;
+            Ok((state["worker_active"] == false).then_some(state))
+        })?;
+        ensure(state["phase"] == phase, || {
+            let log = fs::read_to_string(
+                self.controller
+                    .root
+                    .join("benchmarks")
+                    .join(job)
+                    .join("worker.log"),
+            )
+            .unwrap_or_default();
+            format!("Benchmark {job}: {state}\n{log}")
+        })?;
+        Ok(state)
+    }
+
+    fn in_queue(&self, job: &str) -> io::Result<()> {
+        wait(14, "private hostfakesplit queue", || {
+            Ok((owned(job)? && self.status(job)?["strategy"] == "hostfakesplit").then_some(()))
+        })
+    }
+
+    fn cancel(&self, job: &str) -> io::Result<()> {
+        let reply = self.call("cancel", &json!({"job":job}), false)?;
+        ensure(reply["job"] == job, || {
+            format!("Unexpected cancellation receipt: {reply}")
+        })
+    }
+
+    fn cleanup(&self) -> io::Result<()> {
+        let Some(job) = self.latest.as_deref() else {
+            return Ok(());
+        };
+        let state = self.status(job)?;
+        if state["worker_active"] == true || state["cleanup_required"] == true {
+            self.cancel(job)?;
+            wait(22, "cancelled worker exit", || {
+                Ok((self.status(job)?["worker_active"] == false).then_some(()))
+            })?;
+        }
+        Ok(())
+    }
+}
+
+fn rows(report: &Value) -> io::Result<&[Value]> {
+    let rows = report["results"]
+        .as_array()
+        .ok_or_else(|| io::Error::other(format!("Missing benchmark results: {report}")))?;
+    ensure(rows.len() == 3, || {
+        format!("Expected all three strategies: {report}")
+    })?;
+    Ok(rows)
+}
+
+fn measure(bench: &mut Benchmark<'_>, lab: &Listeners, policy: &Value) -> io::Result<()> {
+    let data = bench.prepare()?;
+    let job = bench.submit(&data)?;
+    ensure(
+        bench.submit(&data)? == job
+            && bench.call("lookup", &json!({"token":data["token"]}), false)?["job"] == job,
+        || "Repeated benchmark token did not retain the job".into(),
+    )?;
+    let result = bench.finished(&job, "complete")?;
+    let report = &result["result"];
+    ensure(
+        report["tie"] == true
+            && report["winner"].is_null()
+            && report["resolution"] == json!([])
+            && report["routing_changed"] == false
+            && report["auto_apply"] == false,
+        || format!("Unexpected measurement outcome: {report}"),
+    )?;
+    for row in rows(report)? {
+        let samples = &row["samples"];
+        ensure(
+            row["valid_measurement"] == true
+                && row["successes"] == 2
+                && (row["queue_packets"].as_u64().unwrap_or_default() > 0)
+                    == (row["strategy"] != "direct")
+                && samples.as_array().is_some_and(|samples| samples.len() == 2)
+                && samples[0]["http_status"] == 204
+                && samples[1]["http_status"] == 302
+                && samples[1]["certificate_verified"] == true,
+            || format!("Invalid HTTP or TLS sample: {row}"),
+        )?;
+    }
+    ensure(
+        lab.resolved.load(Ordering::Relaxed) > 0 && !owned(&job)?,
+        || "DNS was unused or the owned queue survived".into(),
+    )?;
+    println!("DIRECT and both private NFQUEUE strategies measured HTTP 204 and verified TLS 302.");
+
+    reset(&lab.samples, Some(0));
+    let job = bench.submit(&bench.prepare()?)?;
+    let result = bench.finished(&job, "complete")?;
+    let report = &result["result"];
+    for row in rows(report)? {
+        ensure(
+            row["samples"].as_array().is_some_and(|samples| {
+                samples.len() == 2
+                    && samples.iter().all(|sample| {
+                        sample["reason"] == "http_timeout"
+                            && sample["duration_ms"]
+                                .as_u64()
+                                .is_some_and(|ms| (1850..=3000).contains(&ms))
+                    })
+            }),
+            || format!("Wrong sample deadline: {row}"),
+        )?;
+    }
+    ensure(
+        report["tie"] == false && report["winner"].is_null() && !owned(&job)?,
+        || format!("Unexpected timeout outcome: {report}"),
+    )?;
+    println!("All six held HTTP responses observed the two-second timeout.");
+
+    reset(&lab.samples, Some(2));
+    let job = bench.submit(&bench.prepare()?)?;
+    bench.in_queue(&job)?;
+    bench.cancel(&job)?;
+    ensure(
+        bench.finished(&job, "cancelled")?["cleanup_required"] == false && !owned(&job)?,
+        || "Cancellation left an owned private queue".into(),
+    )?;
+
+    reset(&lab.samples, Some(2));
+    let job = bench.submit(&bench.prepare()?)?;
+    bench.in_queue(&job)?;
+    let pid = wait(14, "benchmark worker PID", || {
+        worker(&bench.controller.wrapper, &job)
+    })?;
+    if unsafe { libc::kill(pid, libc::SIGKILL) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let interrupted = bench.finished(&job, "interrupted")?;
+    ensure(
+        interrupted["cleanup_required"] == true && owned(&job)?,
+        || "Killed worker did not leave its owned queue for boot recovery".into(),
+    )?;
+    bench.controller.runtime(&["boot"])?;
+    ensure(
+        bench.status(&job)?["cleanup_required"] == false && !owned(&job)?,
+        || "Boot recovery left an owned private queue".into(),
+    )?;
+    reset(&lab.samples, None);
+    let job = bench.submit(&bench.prepare()?)?;
+    let result = bench.finished(&job, "complete")?;
+    let stored: Value = serde_json::from_slice(&fs::read(bench.controller.policy())?)?;
+    ensure(
+        result["result"]["tie"] == true
+            && !owned(&job)?
+            && bench.call("current", &json!({}), false)?["job"] == job
+            && stored == *policy,
+        || "Post-recovery benchmark changed policy or did not complete".into(),
+    )?;
+    println!(
+        "Cancellation and boot recovery removed owned queues. A fresh job completed with the same policy."
+    );
+
+    command("nft", &["add", "table", "inet", FOREIGN])?;
+    let foreign_test = (|| {
+        command("nft", &["add", "chain", "inet", FOREIGN, "example"])?;
+        command(
+            "nft",
+            &[
+                "add", "rule", "inet", FOREIGN, "example", "queue", "num", "60123",
+            ],
+        )?;
+        let foreign = command("nft", &["-j", "list", "table", "inet", FOREIGN])?;
+        let job = bench.submit(&bench.prepare()?)?;
+        let result = bench.finished(&job, "error")?;
+        ensure(
+            result["reason"] == "foreign_queues" && !owned(&job)?,
+            || format!("Foreign queue was not protected: {result}"),
+        )?;
+        ensure(
+            command("nft", &["-j", "list", "table", "inet", FOREIGN])? == foreign,
+            || "Benchmark changed the foreign NFQUEUE table".into(),
+        )
+    })();
+    let cleanup = command("nft", &["delete", "table", "inet", FOREIGN]).map(drop);
+    foreign_test.and(cleanup)?;
+    println!("Benchmark declined a foreign NFQUEUE and preserved its rules.");
+    Ok(())
+}
+
+pub(super) fn run(wrapper: &Path, root: &Path, certificates: &Path) -> io::Result<()> {
+    let root = root.canonicalize()?;
+    ensure(
+        fs::read_to_string(root.join("isolation"))?.contains("isolated-kedrtm-benchmark-lab"),
+        || "Benchmark workspace lacks the lab isolation marker".into(),
+    )?;
+    ensure(
+        hex::encode(Sha256::digest(fs::read(NATIVE)?)) == NATIVE_HASH,
+        || "Unexpected nfqws2 fixture hash".into(),
+    )?;
+    let ctrl = Controller::new(wrapper.canonicalize()?, root.clone());
+    let (mut settings, mut policy, _) =
+        ctrl.configure(&root.join("xray-rust"), SocketAddrV4::new(LOCAL, 27085))?;
+    policy["methods"] = json!([{"id":METHOD,"kind":"zapret","managed":true,"queue_num":211}]);
+    write_json(ctrl.policy(), &policy)?;
+    let rules_path = root.join("rules.json");
+    let mut rules = json!({"version":3,"rules":[
+        {"domain":TARGET.to_string(),"port":80},{"domain":HOST,"port":8443},
+        {"type":"logical","mode":"and","rules":[{"domain_suffix":".invalid.example.net"},{"network":"udp"}]}
+    ]});
+    write_json(&rules_path, &rules)?;
+    settings["benchmark_root"] = json!(root.join("benchmarks"));
+    settings["benchmark_lock"] = json!(root.join("bench.lock"));
+    write_json(&ctrl.config, &settings)?;
+    let request = json!({"manual":[format!("http://{TARGET}"),format!("https://{HOST}:8443")],
+        "method":METHOD,"catalog":"local","timeout":2,"repeats":1,"budget":120});
+    let ca = certificates.canonicalize()?.join("ca.pem");
+    let mut bench = Benchmark {
+        controller: &ctrl,
+        ca: &ca,
+        request,
+        latest: None,
+    };
+    for bad in [
+        "http://127.0.0.1",
+        "http://fake.example.net/a/..",
+        "https://acct@fake.example.net",
+        "https://[::1]",
+    ] {
+        let mut invalid = bench.request.clone();
+        invalid["manual"] = json!([bad]);
+        bench.call("preview", &json!({"request":invalid.to_string()}), true)?;
+    }
+    let stale = bench.prepare()?;
+    rules["version"] = json!(2);
+    write_json(&rules_path, &rules)?;
+    let refused = bench.call("submit", &json!({"request":stale.to_string()}), true);
+    rules["version"] = json!(3);
+    write_json(&rules_path, &rules)?;
+    refused?;
+    let lab = Listeners::start(certificates)?;
+    let result = measure(&mut bench, &lab, &policy);
+    reset(&lab.samples, None);
+    let cleanup = bench.cleanup();
+    result.and(cleanup)
+}

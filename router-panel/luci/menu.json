@@ -1,0 +1,8 @@
+{
+  "admin/services/KedrTM": {
+    "title": "KedrTM",
+    "order": 43,
+    "action": {"type": "view", "path": "routerpanel/dashboard"},
+    "depends": {"acl": ["luci-app-router-panel"]}
+  }
+}

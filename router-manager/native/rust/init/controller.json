@@ -1,0 +1,26 @@
+{
+  "policy": "/etc/kedrtm/policy.json",
+  "core_root": "/etc/kedrtm/core",
+  "jobs_root": "/etc/kedrtm/jobs",
+  "policy_lock": "/var/lock/kedrtm-policy.lock",
+  "core_lock": "/var/lock/kedrtm-core.lock",
+  "job_lock": "/var/lock/kedrtm-job.lock",
+  "backup_root": "/root/kedrtm-policy-backups",
+  "assets": "/usr/share/kedrtm/catalogs",
+  "vault": "/etc/kedrtm/credentials",
+  "xray": "/usr/libexec/kedrtm/xray-rust",
+  "compatibility": "/usr/libexec/kedrtm/kedrtm-compat",
+  "fakeip_cache": "/etc/kedrtm/core/cache.db",
+  "benchmark_root": "/etc/kedrtm/benchmarks",
+  "benchmark_lock": "/var/lock/kedrtm-benchmark.lock",
+  "methods_root": "/etc/kedrtm/instances",
+  "methods_runtime": "/var/run/kedrtm-methods-rust",
+  "catalog_worker": "/etc/kedrtm/catalog-worker.json",
+  "package_marker": "/etc/kedrtm/rust-package-transaction.json",
+  "transparent": true,
+  "dns_check_name": "example.org",
+  "lan_dns": "127.0.0.1:53",
+  "openwrt": {
+    "service": "kedrtm-dataplane"
+  }
+}

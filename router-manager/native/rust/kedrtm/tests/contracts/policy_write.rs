@@ -1,0 +1,365 @@
+use super::{command, controller_contract, frame, framed_json, sha, unframed};
+use serde_json::{Value, json};
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::sync::Barrier;
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn sample() -> Value {
+    let baseline: Value =
+        serde_json::from_str(include_str!("../../../qa/baseline-r103.json")).unwrap();
+    baseline["policy"].clone()
+}
+
+fn payload(policy: &Value) -> Vec<u8> {
+    serde_json::to_vec(policy).unwrap()
+}
+
+fn is_private(path: &Path) -> bool {
+    path.metadata().unwrap().permissions().mode() & 0o777 == 0o600
+}
+
+#[test]
+fn saves_a_rule_icon_and_serves_it_separately_from_routing() {
+    const ICON: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let mut policy = sample();
+    policy["catalogs"] = json!([]);
+    policy["assignments"] = json!([]);
+    let original = payload(&policy);
+    let policy_file = root.join("policy.json");
+    fs::write(&policy_file, &original).unwrap();
+    let settings = root.join("controller.json");
+    let mut config = json!({"policy":policy_file});
+    for path in [
+        "core_root",
+        "jobs_root",
+        "policy_lock",
+        "core_lock",
+        "job_lock",
+        "backup_root",
+        "assets",
+        "vault",
+        "xray",
+        "compatibility",
+        "fakeip_cache",
+    ] {
+        config[path] = json!(root.join(path));
+    }
+    fs::write(&settings, payload(&config)).unwrap();
+    let rpc = |method: &str, request: Value| {
+        unframed(
+            command("luci-rpc").arg(&settings).args(["call", method]),
+            &[request],
+        )
+    };
+    let mut rule = json!({"id":"list_icon","label":"Rule with icon","field":"domain_suffix",
+        "text":"icon.example","icon":"data:image/svg+xml,<svg/>"});
+    let submit = |args: &Value| {
+        rpc(
+            "job_submit",
+            json!({"action":"rule_create","revision":sha(&original),
+            "arguments":args.to_string(),"apply":false,"token":"a".repeat(32)}),
+        )
+    };
+    assert_eq!(submit(&rule), json!({"error":"Invalid rule icon"}));
+    assert_eq!(fs::read(&policy_file).unwrap(), original);
+
+    rule["icon"] = json!(ICON);
+    let submitted = submit(&rule);
+    let job = submitted["job"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{submitted}"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let status = rpc("job_status", json!({"job":job}));
+        if status["running"] == false {
+            assert_eq!(status["phase"], "saved", "{status}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{status}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let saved: Value = serde_json::from_slice(&fs::read(&policy_file).unwrap()).unwrap();
+    assert_eq!(saved["catalogs"][0]["icon"], ICON);
+    let routing = rpc("routing_read", json!({}));
+    let descriptor = &routing["categories"][0];
+    assert_eq!(descriptor["id"], "list_icon", "{routing}");
+    assert_eq!(descriptor["icon_sha256"], sha(ICON.as_bytes()));
+    assert!(descriptor.get("icon").is_none());
+    assert_eq!(
+        rpc("rule_icon", json!({"id":"list_icon"})),
+        json!({"data":ICON,"sha256":descriptor["icon_sha256"]})
+    );
+}
+
+#[test]
+fn preserves_archived_policy_edits() {
+    let mut policy = sample();
+    let edits = controller_contract()["policy_edits"].as_array().unwrap();
+    assert_eq!(edits.len(), 8);
+    for case in edits {
+        let operation = &case["operation"];
+        let request = json!({"policy":policy,"operation":operation});
+        let edited = framed_json(&mut command("policy-edit"), &request, &[]);
+        assert_eq!(edited, case["expected"], "{operation}");
+        if operation["operation"] == "public" {
+            let last = edited["methods"].as_array().unwrap().last().unwrap();
+            assert!(last.get("credential_ref").is_none());
+            assert_eq!(last["credential_configured"], true);
+        } else {
+            policy = edited["policy"].clone();
+        }
+    }
+    let local = policy["assignments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["catalog"] == "local")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        local,
+        [&json!({"catalog":"local","network":"udp","method":"direct"})]
+    );
+    assert_eq!(
+        policy["network"]["dns"]["upstream"]["server"],
+        "xn--bcher-kva.example"
+    );
+    let removal = json!({"policy":policy,"operation":{"operation":"remove_method","id":"first"}});
+    assert!(
+        framed_json(&mut command("policy-edit"), &removal, &[])
+            .get("error")
+            .is_some()
+    );
+}
+
+#[test]
+fn previews_and_writes_a_private_draft_without_modifying_the_policy() {
+    let work = tempfile::tempdir().unwrap();
+    let policy = work.path().join("policy.json");
+    let original = sample();
+    let before = payload(&original);
+    fs::write(&policy, &before).unwrap();
+    let mut request = json!({"path":policy,"revision":sha(&before),
+        "operations":[{"operation":"unassign_rule","catalog":"local"}]});
+    let preview = framed_json(&mut command("policy-draft"), &request, &[]);
+    assert_eq!(preview["base_revision"], sha(&before));
+    assert_eq!(preview["changed"], true);
+    assert_eq!(preview["saved"], false);
+    assert_eq!(preview["applied"], false);
+    assert!(preview["public"]["catalogs"][0].get("path").is_none());
+    assert_eq!(
+        preview["public"]["catalogs"][0]["distribution_hidden"],
+        true
+    );
+    assert!(
+        preview["public"]["assignments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["catalog"] != "local")
+    );
+    assert_eq!(fs::read(&policy).unwrap(), before);
+
+    let draft = work.path().join("candidate.json");
+    request["destination"] = json!(draft);
+    assert_eq!(
+        framed_json(&mut command("policy-draft"), &request, &[]),
+        preview
+    );
+    let written = fs::read(&draft).unwrap();
+    assert_eq!(preview["revision"], sha(&written));
+    assert!(is_private(&draft));
+    let draft_policy: Value = serde_json::from_slice(&written).unwrap();
+    assert_eq!(
+        draft_policy["catalogs"][0]["path"],
+        original["catalogs"][0]["path"]
+    );
+    assert!(
+        framed_json(&mut command("policy-draft"), &request, &[])
+            .get("errno")
+            .is_some()
+    );
+    request.as_object_mut().unwrap().remove("destination");
+    request["revision"] = json!("c".repeat(64));
+    assert!(
+        framed_json(&mut command("policy-draft"), &request, &[])
+            .get("error")
+            .is_some()
+    );
+    assert_eq!(fs::read(&policy).unwrap(), before);
+}
+
+struct Store {
+    path: PathBuf,
+    lock: PathBuf,
+    backups: PathBuf,
+}
+
+impl Store {
+    fn request(&self, data: &[u8], revision: Option<&str>) -> Value {
+        json!({"path":self.path,"lock":self.lock,"backup_root":self.backups,
+            "revision":revision,"validated_revision":revision,"size":data.len()})
+    }
+
+    fn save(&self, data: &[u8], revision: Option<&str>) -> Value {
+        framed_json(
+            &mut command("policy-store"),
+            &self.request(data, revision),
+            data,
+        )
+    }
+
+    fn lock_held(&self) -> bool {
+        let file = match File::open(&self.lock) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return false,
+            Err(error) => panic!("{}: {error}", self.lock.display()),
+        };
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return false;
+        }
+        assert_eq!(io::Error::last_os_error().kind(), io::ErrorKind::WouldBlock);
+        true
+    }
+
+    fn kill_incomplete_writer(&self, data: &[u8], revision: &str) {
+        let mut child = command("policy-store").spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let partial = frame(&self.request(data, Some(revision)), &data[..data.len() - 2]);
+        stdin.write_all(&partial).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && !self.lock_held() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let acquired = self.lock_held();
+        let killed = child.kill();
+        let status = child.wait().unwrap();
+        drop(stdin);
+        assert!(acquired, "writer did not acquire the policy lock");
+        killed.unwrap();
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
+        assert!(!self.lock_held());
+    }
+}
+
+fn variant(label: &str) -> Vec<u8> {
+    let mut policy = sample();
+    policy["methods"][0]["label"] = json!(label);
+    payload(&policy)
+}
+
+#[test]
+fn preserves_policy_bytes_on_abort_and_commits_only_one_competing_writer() {
+    let work = tempfile::tempdir().unwrap();
+    let store = Store {
+        path: work.path().join("config/policy.json"),
+        lock: work.path().join("policy.lock"),
+        backups: work.path().join("backups"),
+    };
+    let mut original = serde_json::to_vec_pretty(&sample()).unwrap();
+    original.push(b'\n');
+    let revision = sha(&original);
+    assert_eq!(
+        store.save(&original, None),
+        json!({"saved":true,"changed":true,
+        "revision":revision,"runtime_changed":false})
+    );
+    assert_eq!(fs::read(&store.path).unwrap(), original);
+    assert!(is_private(&store.path));
+    let unchanged = store.save(&payload(&sample()), Some(&revision));
+    assert_eq!(unchanged["changed"], false);
+    assert_eq!(unchanged["revision"], revision);
+    assert!(!store.backups.exists());
+
+    let first = variant("Вариант 1");
+    store.kill_incomplete_writer(&first, &revision);
+    assert_eq!(fs::read(&store.path).unwrap(), original);
+    assert!(!store.backups.exists());
+    assert!(
+        fs::read_dir(store.path.parent().unwrap())
+            .unwrap()
+            .all(|entry| !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".kedrtm-policy-"))
+    );
+
+    let held = File::options()
+        .read(true)
+        .write(true)
+        .open(&store.lock)
+        .unwrap();
+    let fd = held.as_raw_fd();
+    assert_eq!(unsafe { libc::flock(fd, libc::LOCK_EX) }, 0);
+    assert!(store.save(&first, Some(&revision)).get("error").is_some());
+    let mut request = store.request(&first, Some(&revision));
+    request["lock_fd"] = json!(fd);
+    let mut writer = command("policy-store");
+    // Only this child inherits the descriptor. The parent retains ownership of the lock.
+    unsafe {
+        writer.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    assert_eq!(framed_json(&mut writer, &request, &first)["changed"], true);
+    assert_eq!(fs::read(&store.path).unwrap(), first);
+    assert!(store.lock_held());
+    drop(held);
+    // Other contract tests may be between fork and exec with the CLOEXEC descriptor.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline && store.lock_held() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!store.lock_held(), "the inherited policy lock stayed held");
+
+    let choices = [variant("Вариант 2"), variant("Вариант 3")];
+    let race_revision = sha(&first);
+    let barrier = Barrier::new(2);
+    let results = thread::scope(|scope| {
+        let writers = choices.each_ref().map(|choice| {
+            scope.spawn(|| {
+                barrier.wait();
+                store.save(choice, Some(&race_revision))
+            })
+        });
+        writers.map(|writer| writer.join().unwrap())
+    });
+    let committed = results
+        .iter()
+        .filter(|result| result["saved"] == true)
+        .collect::<Vec<_>>();
+    assert_eq!(committed.len(), 1, "{results:?}");
+    assert_eq!(committed[0]["changed"], true);
+    let current = fs::read(&store.path).unwrap();
+    assert_eq!(committed[0]["revision"], sha(&current));
+    assert!(choices.contains(&current));
+    let mut saved = fs::read_dir(&store.backups)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            assert!(is_private(&path));
+            fs::read(path).unwrap()
+        })
+        .collect::<Vec<_>>();
+    let mut expected = [original.clone(), first];
+    saved.sort();
+    expected.sort();
+    assert_eq!(saved, expected);
+    assert!(
+        store
+            .save(&original, Some(&revision))
+            .get("error")
+            .is_some()
+    );
+}

@@ -1,0 +1,1 @@
+{"version":2,"rules":[{"domain_suffix":["orerve.net","zaonce.net","frontier.co.uk","frontierstore.net","elitedangerous.com"]},{"ip_cidr":["54.72.2.218/32","52.19.16.160/32","52.51.109.71/32"]},{"network":"udp","port":19364}]}

@@ -1,0 +1,15 @@
+[CmdletBinding()]
+param([string]$Directory = '')
+$ErrorActionPreference = 'Stop'
+if (-not $Directory) { $Directory = Join-Path $PSScriptRoot '.cache/vm' }
+$labDirectory = (Resolve-Path -LiteralPath $Directory).Path
+if (-not (Test-Path -LiteralPath (Join-Path $labDirectory 'rootfs.img'))) { throw 'Prepare a new lab disk first' }
+$artifacts = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'dist')).Path
+# QEMU/TCG overhead is separate from the guest's unchanged 512 MiB target RAM.
+& docker run -d --name kedrtm-arm64-qa --cpus 1 --memory 1536m --memory-swap 1536m --pids-limit 128 `
+    -p 127.0.0.1:2280:10080 `
+    --mount "type=bind,source=$labDirectory,target=/lab" `
+    --mount "type=bind,source=$artifacts,target=/artifacts,readonly" `
+    --mount "type=bind,source=$PSScriptRoot,target=/recipe,readonly" `
+    --entrypoint sh kedrtm-arm64-lab:11.0.3 /recipe/run-lab.sh
+if ($LASTEXITCODE -ne 0) { throw 'Lab start refused; inspect any existing lab container before replacing it' }
