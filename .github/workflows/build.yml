@@ -76,13 +76,23 @@ jobs:
             local network=$1 source=$2 output=$3
             shift 3
             mkdir -p "$output"
-            docker run --rm --network "$network" --user "$(id -u):$(id -g)" \
+            local uid gid
+            uid=$(id -u)
+            gid=$(id -g)
+            local -a identity=(--user "$uid:$gid") command=(cargo +1.96.1)
+            if [[ ${KEDRTM_SOCKET_TESTS:-0} == 1 ]]; then
+              identity=(--user 0:0 --cap-add NET_RAW)
+              # SO_MARK needs CAP_NET_RAW on Linux. Keep test files owned by the runner.
+              command=(setpriv --reuid "$uid" --regid "$gid" --clear-groups
+                --inh-caps +net_raw --ambient-caps +net_raw -- "${command[@]}")
+            fi
+            docker run --rm --network "$network" "${identity[@]}" \
               -v "$source:/src:ro" -v "$work/cargo:/cargo" -v "$output:/target" \
               -e HOME=/tmp -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target \
               -e CARGO_BUILD_JOBS=2 -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_PROFILE_TEST_DEBUG=0 \
               -e CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
               -e CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS='-C target-feature=+crt-static' \
-              -w /src "$BUILDER" cargo +1.96.1 "$@"
+              -w /src "$BUILDER" "${command[@]}" "$@"
           }
 
           cargo_for bridge "$build" "$work/target-build" fetch --locked
@@ -96,7 +106,7 @@ jobs:
           # The package and contract tests use files outside the Cargo workspaces.
           cargo_for none "$GITHUB_WORKSPACE" "$work/target-build" test --locked --offline \
             --manifest-path router-manager/package/rust-build/Cargo.toml
-          cargo_for none "$GITHUB_WORKSPACE" "$work/target-kedr" test --locked --offline \
+          KEDRTM_SOCKET_TESTS=1 cargo_for none "$GITHUB_WORKSPACE" "$work/target-kedr" test --locked --offline \
             --manifest-path router-manager/native/rust/Cargo.toml -p kedrtm-rust --bin kedrtm-rust --bin kedrtm-package --test contracts
           cargo_for none "$work/vpn" "$work/target-vpn" test --locked --offline --lib --bin vless-server
           cargo_for none "$build" "$work/target-build" build --locked --offline
