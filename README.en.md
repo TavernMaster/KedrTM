@@ -10,7 +10,7 @@ KedrTM manages routing, DNS, and proxies through the OpenWrt web interface.
 2. Run this command.
 
    ```sh
-   script=$(mktemp) && wget -O "$script" https://raw.githubusercontent.com/TavernMaster/KedrTM/main/install.sh && sh "$script"
+   wget -O - https://raw.githubusercontent.com/TavernMaster/KedrTM/main/install.sh | sh
    ```
 
 3. Open your router's web interface and go to **Services → KedrTM**.

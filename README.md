@@ -10,7 +10,7 @@ KedrTM помогает настраивать маршрутизацию, DNS �
 2. Выполните одну команду.
 
    ```sh
-   script=$(mktemp) && wget -O "$script" https://raw.githubusercontent.com/TavernMaster/KedrTM/main/install.sh && sh "$script"
+   wget -O - https://raw.githubusercontent.com/TavernMaster/KedrTM/main/install.sh | sh
    ```
 
 3. Откройте веб-интерфейс роутера и перейдите в **Сервисы → KedrTM**.
