@@ -4,15 +4,14 @@
 'require ui';
 'require routermanager.operation_v2 as operation';
 'require routermanager.dns_editor_v1 as dnsEditor';
-'require routermanager.benchmark_v7 as benchmark';
-'require routermanager.core_proxy_fields_v3 as coreProxy';
+'require routermanager.core_proxy_fields_v4 as coreProxy';
 'require routermanager.rule_icons_v9 as icons';
 
 const preview = rpc.declare({ nobatch: true, object: 'luci.kedrtm', method: 'method_preview', params: ['id', 'settings'] });
 const readProfile = rpc.declare({ nobatch: true, object: 'luci.kedrtm', method: 'method_profile_read', params: ['id'] });
 const save = rpc.declare({ nobatch: true, object: 'luci.kedrtm', method: 'method_save', params: ['id', 'settings', 'revision'] });
 const removePreview = rpc.declare({ nobatch: true, object: 'luci.kedrtm', method: 'method_remove_preview', params: ['id'] });
-const kinds = { amnezia: 'AmneziaWG', warp: 'WARP', zapret: 'zapret', telegram_ws: 'Telegram WS' };
+const kinds = { amnezia: 'AmneziaWG', warp: 'WARP', zapret: 'Zapret', telegram_ws: 'Telegram WS' };
 const subscriptionKind = 'vless_subscription';
 
 function reply(value) {
@@ -77,6 +76,7 @@ function subscriptionFields(method) {
 return baseclass.extend({
     open: function(options) {
         const method = options.method || null;
+        const modules = options.modules || {};
         const name = E('input', { type: 'text', maxlength: '128', autocomplete: 'off', 'data-field': 'label' });
         name.value = method ? method.label || method.id : '';
         const choices = {...kinds};
@@ -85,44 +85,38 @@ return baseclass.extend({
         }
         if (options.coreProxyKinds?.includes(subscriptionKind) || method?.kind === subscriptionKind)
             choices[subscriptionKind] = _('VLESS-подписка');
-        const kind = E('select', { 'data-field': 'kind' }, Object.keys(choices).map(key => E('option', { value: key }, choices[key])));
-        kind.value = method ? method.kind : 'amnezia'; kind.disabled = !!method;
+        const available = Object.entries(choices).flatMap(([key, label]) => {
+            if (method) return method.kind === key ? [{key, label, active: true}] : [];
+            const required = Object.hasOwn(kinds, key) ? [key] :
+                ['anytls', 'ssh'].includes(key) ? ['xray-rust', 'compat'] : ['xray-rust'];
+            if (required.some(id => modules[id] === undefined)) return [];
+            return [{key, label, active: required.every(id => modules[id] === true)}];
+        });
+        if (!available.length) {
+            ui.showModal(_('Добавить прокси'), [
+                E('p', {}, _('Установите нужный модуль во вкладке «Модули».')),
+                E('button', {type: 'button', class: 'btn', click: ui.hideModal}, _('Закрыть'))
+            ]);
+            return;
+        }
+        const firstActive = available.find(item => item.active)?.key || '';
+        const kind = E('select', { 'data-field': 'kind' }, [
+            ...(firstActive ? [] : [E('option', {value: '', disabled: ''}, _('Выберите активный метод'))]),
+            ...available.map(({key, label, active}) => E('option', {value: key,
+                ...(active ? {} : {disabled: '', title: _('Модуль выключен')})}, label))
+        ]);
+        kind.value = firstActive;
+        kind.disabled = !!method;
         const autostart = E('input', { type: 'checkbox', 'data-field': 'autostart' });
         autostart.checked = !!(method && method.autostart);
         const specific = E('div', { 'class': 'kedrtm-method-fields' });
         const status = E('p', { 'class': 'kedrtm-form-status', 'role': 'status' });
-        const comparison = E('div');
-        comparison.hidden = true;
         let revision = options.revision;
         let controls = {}, sequence = 0, closed = false, checking = false, writing = false, saveLocked = false;
-        let loadingProfile = false, savingIcon = false, fileRead = null, dismissComparison = null;
-        const compareButton = method?.managed && method.kind === 'zapret' ? E('button', {
-            type: 'button', class: 'btn', 'data-benchmark': 'open', click: function() {
-                if (checking || writing || saveLocked || closed) return;
-                form.hidden = true;
-                comparison.hidden = false;
-                dismissComparison = benchmark.open({method, running: options.running, assignedOnly: true, container: comparison,
-                    onAction: options.onAction,
-                    onSaved(result, strategy) {
-                        if (!closed) {
-                            revision = result.revision;
-                            controls.strategy.value = strategy;
-                            changed();
-                        }
-                        options.onSaved(result);
-                    },
-                    onClose() {
-                        dismissComparison = null;
-                        comparison.hidden = true;
-                        form.hidden = false;
-                        if (!closed) compareButton.focus();
-                    }});
-            }
-        }, _('Сравнить стратегии')) : null;
+        let loadingProfile = false, savingIcon = false, fileRead = null;
         function refreshControls() {
-            saveButton.disabled = !!(loadingProfile || fileRead || checking || writing || saveLocked || savingIcon);
+            saveButton.disabled = !kind.value || !!(loadingProfile || fileRead || checking || writing || saveLocked || savingIcon);
             cancelButton.disabled = writing || savingIcon;
-            if (compareButton) compareButton.disabled = checking || writing || saveLocked || savingIcon;
             if (iconFields) iconFields.inert = checking || writing || saveLocked;
         }
         function changed() {
@@ -132,13 +126,18 @@ return baseclass.extend({
         function close() {
             if (writing) return;
             closed = true; sequence++;
-            dismissComparison?.();
             controls = {};
             specific.replaceChildren();
             ui.hideModal();
         }
         function renderFields() {
             changed(); fileRead = null; controls = {}; specific.replaceChildren();
+            if (!kind.value) {
+                note.textContent = _('Включите нужный модуль во вкладке «Модули».');
+                autostartField.style.display = 'none';
+                refreshControls();
+                return;
+            }
             const isCoreProxy = coreProxy.has(kind.value);
             const subscription = kind.value === subscriptionKind;
             autostartField.style.display = isCoreProxy || subscription ? 'none' : '';
@@ -149,7 +148,7 @@ return baseclass.extend({
                 controls.subscription = subscriptionFields(method);
                 specific.appendChild(controls.subscription.node);
             } else if (isCoreProxy) {
-                const proxy = coreProxy.make(kind.value);
+                const proxy = coreProxy.make(kind.value, method ? true : modules.compat);
                 controls.proxy = proxy;
                 specific.appendChild(proxy.node);
                 function updateProxyControls() {
@@ -253,11 +252,7 @@ return baseclass.extend({
                 specific.appendChild(field(_('Регистрация и лицензия через'), bootstrap,
                     _('Если API Cloudflare недоступен напрямую, выберите уже подключённый туннель. Это не меняет путь трафика самого WARP.')));
             } else if (kind.value === 'zapret') {
-                const strategy = E('select', { 'data-field': 'strategy' }, [
-                    E('option', { value: 'hostfakesplit' }, 'hostfakesplit'), E('option', { value: 'multisplit' }, 'multisplit')]);
-                strategy.value = method && method.strategy || 'hostfakesplit'; controls = { strategy };
-                specific.appendChild(field(_('Стратегия TCP'), strategy, _('У каждого экземпляра будет собственная очередь обработки пакетов.')));
-                if (compareButton) specific.appendChild(compareButton);
+                specific.appendChild(E('p', {class: 'kedrtm-form-note'}, _('Подбор стратегии находится в карточке Zapret внутри правила.')));
             } else {
                 const fallback = E('select', { 'data-field': 'fallback' }, [E('option', { value: 'direct' }, 'DIRECT'),
                     ...(options.methods || []).filter(item => item.kind !== 'telegram_ws').map(item =>
@@ -308,8 +303,7 @@ return baseclass.extend({
                 }
                 values.mtu = Number(controls.mtu.value); values.sni = controls.sni.value.trim();
                 values.bootstrap_method = controls.bootstrap.value;
-            } else if (kind.value === 'zapret') values.strategy = controls.strategy.value;
-            else {
+            } else if (kind.value !== 'zapret') {
                 values.fallback = controls.fallback.value;values.underlay=controls.underlay.value;values.dc_ips={};
                 for(const line of controls.dc_ips.value.split(/\r?\n/).map(value=>value.trim()).filter(Boolean)){
                     const match=line.match(/^(0|[1-5]|203)\s*=\s*(\S+)$/);
@@ -389,7 +383,7 @@ return baseclass.extend({
         }
         form.addEventListener('input', settingsChanged); form.addEventListener('change', settingsChanged);
         kind.addEventListener('change', renderFields); renderFields();
-        ui.showModal(method ? _('Редактировать прокси') : _('Добавить метод'), compareButton ? [form, comparison] : [form]);
+        ui.showModal(method ? _('Редактировать прокси') : _('Добавить метод'), [form]);
         name.focus();
     },
     remove: function(options) {

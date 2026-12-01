@@ -21,6 +21,7 @@ pub(super) struct Targets {
     pub configured: Arc<[ProbeTarget]>,
     methods: Vec<String>,
     resolver: Option<Value>,
+    zapret_marks: crate::routing::ZapretMarks,
     passive: bool,
     single: bool,
     kill_switch: bool,
@@ -68,6 +69,7 @@ impl Targets {
             configured,
             methods: group.methods.to_vec(),
             resolver: group.resolver.cloned(),
+            zapret_marks: group.zapret_marks.clone(),
             passive: group.passive,
             single: group.single,
             kill_switch: group.kill_switch,
@@ -135,6 +137,7 @@ impl Targets {
         self.catalog == group.catalog
             && self.methods == group.methods
             && self.resolver.as_ref() == group.resolver
+            && &self.zapret_marks == group.zapret_marks
             && self.passive == group.passive
             && self.single == group.single
             && self.kill_switch == group.kill_switch
@@ -248,6 +251,7 @@ mod tests {
                 catalog: "rule",
                 methods: &methods,
                 resolver: None,
+                zapret_marks: &Default::default(),
                 passive: false,
                 single: false,
                 kill_switch: true,

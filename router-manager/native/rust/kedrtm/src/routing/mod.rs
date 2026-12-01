@@ -58,6 +58,16 @@ pub(super) struct Decision<'a> {
     pub resolver: Option<&'a Value>,
     #[serde(skip)]
     pub probe_group: Option<&'a str>,
+    #[serde(skip)]
+    zapret_marks: Option<&'a ZapretMarks>,
+}
+
+pub(super) type ZapretMarks = BTreeMap<String, u32>;
+
+impl Decision<'_> {
+    pub fn zapret_mark(&self, method: &str) -> Option<u32> {
+        self.zapret_marks?.get(method).copied()
+    }
 }
 
 #[derive(PartialEq, Eq, Serialize)]
@@ -115,6 +125,7 @@ struct RouteRule {
     action: Action,
     resolver: Option<Value>,
     probe_group: Option<String>,
+    zapret_marks: ZapretMarks,
 }
 
 pub(super) struct ProbeGroup<'a> {
@@ -122,6 +133,7 @@ pub(super) struct ProbeGroup<'a> {
     pub catalog: &'a str,
     pub methods: &'a [String],
     pub resolver: Option<&'a Value>,
+    pub zapret_marks: &'a ZapretMarks,
     pub passive: bool,
     pub single: bool,
     pub kill_switch: bool,
@@ -207,6 +219,19 @@ impl Assignment<'_> {
         let resolver = matches!(filter, Filter::Any)
             .then(|| self.row.get("dns").cloned())
             .flatten();
+        let zapret_marks = if network != Some(Network::Udp) && matches!(filter, Filter::Any) {
+            self.row["zapret_strategies"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(id, preset)| {
+                    let mark = crate::transport::zapret::mark(preset.as_str()?)?;
+                    Some((id.clone(), mark))
+                })
+                .collect()
+        } else {
+            ZapretMarks::new()
+        };
         let probe_group = match &action {
             Action::Chain {
                 group, candidates, ..
@@ -226,6 +251,7 @@ impl Assignment<'_> {
             action,
             resolver,
             probe_group,
+            zapret_marks,
         }
     }
 
@@ -576,6 +602,7 @@ impl Plan {
                 catalog: &rule.catalog,
                 methods,
                 resolver: rule.resolver.as_ref(),
+                zapret_marks: &rule.zapret_marks,
                 passive,
                 single,
                 kill_switch,
@@ -616,6 +643,7 @@ impl Plan {
                     && left.filter == right.filter
                     && left.action == right.action
                     && left.resolver == right.resolver
+                    && (network == Network::Udp || left.zapret_marks == right.zapret_marks)
                     && left.probe_group == right.probe_group
                     && Arc::ptr_eq(&self.sources[left.source], &other.sources[right.source])
                     && (!matches!(left.action, Action::Chain { .. })
@@ -636,7 +664,7 @@ impl Plan {
                 && rule.filter.permits(flow)
                 && self.sources[rule.source].matches(flow, &domain)
         });
-        rule_decision(rule)
+        rule_decision(rule, network)
     }
 
     fn special_action(&self, flow: &Flow, network: Network) -> Option<&'static Action> {
@@ -749,7 +777,10 @@ impl Plan {
         if let Some(action) = self.special_action(flow, Network::Udp) {
             return default_decision(action);
         }
-        rule_decision(matching().map(|position| self.udp_rule(position)))
+        rule_decision(
+            matching().map(|position| self.udp_rule(position)),
+            Network::Udp,
+        )
     }
 }
 
@@ -759,10 +790,11 @@ fn default_decision(action: &Action) -> Decision<'_> {
         action,
         resolver: None,
         probe_group: None,
+        zapret_marks: None,
     }
 }
 
-fn rule_decision(rule: Option<&RouteRule>) -> Decision<'_> {
+fn rule_decision(rule: Option<&RouteRule>, network: Network) -> Decision<'_> {
     rule.map_or_else(
         || default_decision(&Action::Direct),
         |rule| Decision {
@@ -770,6 +802,7 @@ fn rule_decision(rule: Option<&RouteRule>) -> Decision<'_> {
             action: &rule.action,
             resolver: rule.resolver.as_ref(),
             probe_group: rule.probe_group.as_deref(),
+            zapret_marks: (network == Network::Tcp).then_some(&rule.zapret_marks),
         },
     )
 }
@@ -889,6 +922,67 @@ mod subscription_tests {
         let group = plan.probe_groups().next().unwrap();
         assert!(!group.balance);
         assert_eq!(group.methods, ["tunnel"]);
+    }
+}
+
+#[cfg(test)]
+mod zapret_tests {
+    use super::*;
+    use crate::transport::zapret;
+
+    #[test]
+    fn two_rules_keep_different_tcp_presets_for_the_same_zapret_method() {
+        let document = json!({
+            "version":1,"network":{"wan":"wan0","lan_ipv4":["192.168.47.0/24"]},
+            "methods":[{"id":"zapret","kind":"zapret","managed":true,"queue_num":211}],
+            "catalogs":[{"id":"first","path":"/tmp/first.json"},{"id":"second","path":"/tmp/second.json"}],
+            "assignments":[
+                {"catalog":"first","method":"zapret","zapret_strategies":{"zapret":"split-start"}},
+                {"catalog":"second","method":"zapret","failover":["zapret"],"kill_switch":true,
+                    "zapret_strategies":{"zapret":"tcpseg-name"}}
+            ]
+        });
+        let sources = HashMap::from([
+            (
+                "first".into(),
+                json!({"version":3,"rules":[{"domain":"first.example.com"}]}),
+            ),
+            (
+                "second".into(),
+                json!({"version":3,"rules":[{"domain":"second.example.com"}]}),
+            ),
+        ]);
+        let plan = Plan::compile(&document, &sources).unwrap();
+        let flow = |domain: &str, network: &str| {
+            serde_json::from_value::<Flow>(json!({
+                "domain": domain, "network": network, "destination_port":443
+            }))
+            .unwrap()
+        };
+        for (domain, preset) in [
+            ("first.example.com", "split-start"),
+            ("second.example.com", "tcpseg-name"),
+        ] {
+            assert_eq!(
+                plan.decide(&flow(domain, "tcp")).zapret_mark("zapret"),
+                zapret::mark(preset)
+            );
+            let udp = plan.decide(&flow(domain, "udp"));
+            assert_eq!(udp.catalog, Some(domain.split('.').next().unwrap()));
+            assert_eq!(udp.zapret_mark("zapret"), None);
+        }
+        assert_eq!(
+            plan.decide(&flow("elsewhere.example.com", "tcp"))
+                .zapret_mark("zapret"),
+            None
+        );
+        assert_eq!(zapret::PRESETS.len(), 70);
+        let marks = zapret::PRESETS
+            .iter()
+            .map(|preset| zapret::mark(&preset.id).unwrap())
+            .collect::<HashSet<_>>();
+        assert_eq!(marks.len(), zapret::PRESETS.len());
+        assert!(marks.iter().all(|mark| mark & !zapret::PROFILE_MASK == 0));
     }
 }
 

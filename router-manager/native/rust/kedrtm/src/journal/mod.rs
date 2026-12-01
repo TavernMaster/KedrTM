@@ -10,7 +10,7 @@ mod query;
 mod standalone;
 
 use crate::{policy, process, transport::profiles::invalid};
-pub(crate) use book::{Book, Recorded, TcpCounter};
+pub(crate) use book::{Recorded, Recorder, TcpCounter};
 use delta::NativeJournal;
 pub(crate) use delta::{
     Batch as NativeBatch, Cursor as JournalCursor, ENDPOINT as JOURNAL_ENDPOINT,

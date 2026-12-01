@@ -80,7 +80,7 @@ pub fn fetch(package: &Path, refresh: bool) -> Result<()> {
         .build()?
         .block_on(async {
             let client = client(Duration::from_secs(60))?;
-            let lock_path = package.join("inputs/sources.lock.json");
+            let lock_path = package.join("../../modules/sources.lock.json");
             let value = if refresh {
                 refresh_lock(&client).await?
             } else {
@@ -216,7 +216,7 @@ fn read_member(reader: impl Read) -> Result<Vec<u8>> {
 }
 
 pub fn add_archives(package: &Path, payload: &mut Payload) -> Result<()> {
-    let lock: Value = read_json(&package.join("inputs/sources.lock.json"))?;
+    let lock: Value = read_json(&package.join("../../modules/sources.lock.json"))?;
     for input in parse_lock(&lock, "linux/arm64")?.inputs {
         let path = input.path(package);
         input.verify(&path)?;

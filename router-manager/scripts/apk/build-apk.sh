@@ -31,7 +31,7 @@ if [ -f /input/module-packages ]; then
     mkdir -p /out/modules
     while IFS= read -r package; do
         case "$package" in
-            kedrtm-module-xray|kedrtm-module-telegram|kedrtm-module-amnezia|kedrtm-module-zapret|kedrtm-module-warp|kedrtm-module-compat|kedrtm-module-vpn) ;;
+            kedrtm-module-xray|kedrtm-module-telegram|kedrtm-module-amnezia|kedrtm-module-zapret|kedrtm-module-warp|kedrtm-module-compat|kedrtm-module-vpn|kedrtm-module-journal) ;;
             *) exit 1 ;;
         esac
         source="/input/modules/$package"
@@ -39,22 +39,11 @@ if [ -f /input/module-packages ]; then
         mkdir "$root"
         tar -xf "$source/payload.tar" -C "$root"
         set --
-        if [ "$package" = kedrtm-module-vpn ]; then
-            cat > /tmp/kedrtm-vpn-pre-deinstall <<'HOOK'
-#!/bin/sh
-/etc/init.d/kedrtm-vpn disable
-/etc/init.d/kedrtm-vpn stop
-rm -f /var/run/kedrtm-sni/RealiTLScanner
-HOOK
-            cat > /tmp/kedrtm-vpn-post-upgrade <<'HOOK'
-#!/bin/sh
-if /etc/init.d/kedrtm-vpn running; then
-    /etc/init.d/kedrtm-vpn restart
-fi
-HOOK
-            set -- --script pre-deinstall:/tmp/kedrtm-vpn-pre-deinstall \
-                --script post-upgrade:/tmp/kedrtm-vpn-post-upgrade
-        fi
+        for action in pre-deinstall post-install post-upgrade post-deinstall; do
+            if [ -f "$source/$action" ]; then
+                set -- "$@" --script "$action:$source/$action"
+            fi
+        done
         apk mkpkg --compat 3.0.0 --compression deflate:9 --xattrs=no "$@" \
             --info "name:$package" --info "version:$version" \
             --info "arch:$architecture" --info "build-time:$epoch" \

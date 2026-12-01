@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+if /etc/init.d/kedrtm-journal running; then
+    /etc/init.d/kedrtm-journal restart
+fi
+/etc/init.d/rpcd reload

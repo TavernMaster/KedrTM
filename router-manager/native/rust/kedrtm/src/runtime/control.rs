@@ -104,7 +104,9 @@ async fn dispatch(
                 Some(journal) => Ok((
                     200,
                     serde_json::to_vec(
-                        &journal.snapshot(&active.config.generation, after.as_ref()),
+                        &journal
+                            .sample(after.is_none())?
+                            .snapshot(&active.config.generation, after.as_ref()),
                     )?,
                 )),
                 None => json_reply(404, json!({"error":"KedrTM journal source is disabled"})),

@@ -4,11 +4,11 @@ mod edit;
 mod methods;
 pub(super) mod network;
 mod store;
-pub(crate) use edit::prune_disabled;
 pub(super) use edit::serve as serve_edit;
 pub(crate) use edit::{
     apply as apply_edit, apply_routing_edits, is_routing_edit, routing_revision, routing_revisions,
 };
+pub(crate) use edit::{prune_disabled, prune_zapret};
 pub(crate) use edit::{public as public_policy, public_methods};
 pub(crate) use store::commit as commit_policy;
 pub(crate) use store::initialize as initialize_policy;
@@ -110,6 +110,45 @@ pub fn validate(value: &Value) -> Validation {
     validate_assignments(assignments, &methods, &catalogs, &subnets)
 }
 
+pub(crate) fn mask_module_methods(
+    document: &mut Value,
+    blocked: &std::collections::BTreeSet<String>,
+) {
+    if blocked.is_empty() {
+        return;
+    }
+    for method in document["methods"].as_array_mut().unwrap() {
+        if method["id"].as_str().is_some_and(|id| blocked.contains(id)) {
+            method["enabled"] = Value::Bool(false);
+        }
+    }
+    for row in document["assignments"].as_array_mut().unwrap() {
+        let members = row["failover"]
+            .as_array()
+            .map_or_else(|| std::slice::from_ref(&row["method"]), Vec::as_slice);
+        let mut removed = members
+            .iter()
+            .filter(|id| id.as_str().is_some_and(|id| blocked.contains(id)))
+            .cloned()
+            .collect::<Vec<_>>();
+        if removed.is_empty() {
+            continue;
+        }
+        let total = members.len();
+        if let Some(paused) = row["disabled_methods"].as_array() {
+            for id in paused {
+                if !removed.contains(id) {
+                    removed.push(id.clone());
+                }
+            }
+        }
+        if removed.len() == total && row["force_tcp"] == true {
+            row["force_tcp"] = Value::Bool(false);
+        }
+        row["disabled_methods"] = Value::Array(removed);
+    }
+}
+
 fn validate_assignments(
     assignments: &[Value],
     methods: &HashMap<&str, &str>,
@@ -123,7 +162,7 @@ fn validate_assignments(
             .filter(|row| {
                 fields(
                     row,
-                    "catalog method network exclude_devices force_tcp dns failover kill_switch disabled_methods",
+                    "catalog method network exclude_devices force_tcp dns failover kill_switch disabled_methods zapret_strategies",
                 )
             })
             .ok_or("Invalid assignment")?;
@@ -200,6 +239,30 @@ fn validate_assignments(
                 });
                 if id == "direct" || !assigned || !unique.insert(id) {
                     return Err("Disabled proxies must be distinct members of the rule");
+                }
+            }
+        }
+        if let Some(strategies) = row.get("zapret_strategies") {
+            let strategies = strategies
+                .as_object()
+                .filter(|entries| entries.len() <= 8 && mask != 2)
+                .ok_or("Invalid Zapret strategies for rule")?;
+            for (id, value) in strategies {
+                let assigned = row.get("failover").map_or(method == id, |chain| {
+                    chain
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|candidate| candidate == id)
+                });
+                if !assigned
+                    || methods.get(id.as_str()) != Some(&"zapret")
+                    || value
+                        .as_str()
+                        .and_then(crate::transport::zapret::mark)
+                        .is_none()
+                {
+                    return Err("Invalid Zapret strategy or unassigned method");
                 }
             }
         }

@@ -23,7 +23,9 @@ const JOURNAL_UPGRADE: &str = "/etc/kedrtm/.rust-journal-upgrade.json";
 const POLICY: &str = "/etc/kedrtm/policy.json";
 const MAIN: &str = "/usr/libexec/kedrtm/kedrtm-rust";
 const INSTALLER: &str = "/usr/libexec/kedrtm/kedrtm-package";
-const SERVICES: [&str; 3] = ["kedrtm-core", "kedrtm-journal", "kedrtm-catalog-sync"];
+const SERVICES: [&str; 2] = ["kedrtm-core", "kedrtm-catalog-sync"];
+const JOURNAL: &str = "/etc/init.d/kedrtm-journal";
+const JOURNAL_MODULE: &str = "/usr/share/kedrtm/modules/journal.json";
 const LEGACY: [&str; 7] = [
     "kedrtm-catalog-sync",
     "router-panel",
@@ -373,6 +375,14 @@ fn quiesce(prior: Option<&Value>) -> io::Result<()> {
     };
     if prior["runtime"] == "rust" {
         command(135, MAIN, &["core-runtime", CONFIG, "stop-all"])?;
+        if Path::new(JOURNAL).is_file() {
+            if run(15, JOURNAL, &["running"])?.status.success() {
+                service("kedrtm-journal", "stop")?;
+            }
+            if !Path::new(JOURNAL_MODULE).is_file() {
+                service("kedrtm-journal", "disable")?;
+            }
+        }
         for name in SERVICES.into_iter().rev() {
             service(name, "stop")?;
         }
@@ -502,7 +512,9 @@ fn pre(release: &str, operation: &str) -> io::Result<()> {
                     .map(str::to_owned),
                 policy_sha256: policy_hash()?,
                 active,
-                resume_methods: resume_methods(active)?,
+                resume_methods: resume_methods(
+                    active || prior.as_ref().is_some_and(|row| row["runtime"] == "rust"),
+                )?,
                 phase: "planned".to_owned(),
             }
         }
@@ -639,12 +651,22 @@ fn post(release: &str, operation: &str) -> io::Result<()> {
     verify_payload()?;
     configuration()?;
     account(true)?;
-    if transaction.active {
+    if transaction.active || !transaction.resume_methods.is_empty() {
         restore_active()?;
     }
     for name in SERVICES {
         service(name, "enable")?;
         service(name, "start")?;
+    }
+    if Path::new(JOURNAL).is_file() {
+        if Path::new(JOURNAL_MODULE).is_file() {
+            if run(15, JOURNAL, &["enabled"])?.status.success() {
+                service("kedrtm-journal", "start")?;
+            }
+        } else if !Path::new("/usr/share/kedrtm/module-catalog.json").is_file() {
+            service("kedrtm-journal", "enable")?;
+            service("kedrtm-journal", "start")?;
+        }
     }
     save(
         RECORD,

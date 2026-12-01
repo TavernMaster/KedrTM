@@ -1,13 +1,9 @@
 use super::super::openwrt::{command, command_until};
-use super::{
-    plan::STRATEGIES,
-    probe::{BENCHMARK_MARK, Concrete},
-};
+use super::probe::{BENCHMARK_MARK, Concrete};
 use crate::{
-    capture::{BYPASS_MARK, DIRECT_MARK},
     catalog::storage,
     process::{self, ProcessId},
-    transport::profiles::invalid,
+    transport::{profiles::invalid, zapret},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +18,9 @@ const FIRST_QUEUE: u16 = 60000;
 const END_QUEUE: u16 = FIRST_QUEUE + 32;
 const PROCESS: &str = "/opt/zapret-discord/nfqws2";
 const OWNER: &str = "KedrTM benchmark ";
+// Keep generated packets out of both the production and benchmark queues.
+const GENERATED_BIT: u32 = 0x0040_0000;
+const GENERATED_MARK: u32 = 0x4000_0000 | GENERATED_BIT;
 
 #[derive(Deserialize, Serialize)]
 struct Queue {
@@ -88,27 +87,6 @@ fn registered() -> io::Result<BTreeSet<u16>> {
     }
 }
 
-fn profile(strategy: &str, queue: u16) -> io::Result<String> {
-    let tls = match strategy {
-        "hostfakesplit" => "hostfakesplit:host=google.com:midhost=midsld:badsum",
-        "multisplit" => "multisplit:pos=1,midsld",
-        _ => return Err(invalid("Invalid private Zapret strategy")),
-    };
-    Ok(format!(
-        concat!(
-            "--qnum={}\n--ctrack-disable=0\n",
-            "--lua-init=@/opt/zapret-discord/lua/zapret-lib.lua\n",
-            "--lua-init=@/opt/zapret-discord/lua/zapret-antidpi.lua\n",
-            "--filter-tcp=80,443,8443\n--payload=tls_client_hello\n--lua-desync={}\n",
-            "--payload=http_req\n--lua-desync=multisplit:pos=method+2\n",
-            "--fwmark={:#x}\n--debug=0\n",
-        ),
-        queue,
-        tls,
-        BYPASS_MARK | DIRECT_MARK
-    ))
-}
-
 fn table(id: &str) -> String {
     format!("kb_{}", &id[..24])
 }
@@ -133,15 +111,22 @@ impl Queue {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            concat!(
-                "create table inet {} {{\n comment \"{}\"\n",
-                " set destinations {{ type ipv4_addr . inet_service; elements = {{ {} }}; }}\n",
-                " chain probes {{ type filter hook postrouting priority 102; policy accept;\n",
-                "  oifname \"{}\" meta mark & {:#x} == {:#x} ",
-                "ip daddr . tcp dport @destinations ct original packets 0-20 counter queue num {} bypass\n",
-                " }}\n}}\n",
-            ),
-            self.table, self.owner, elements, wan, BENCHMARK_MARK, BENCHMARK_MARK, self.queue
+            "create table inet {table} {{
+ comment \"{owner}\"
+ set destinations {{ type ipv4_addr . inet_service; elements = {{ {elements} }}; }}
+ counter queued {{}}
+ counter generated {{}}
+ chain probes {{ type filter hook postrouting priority 102; policy accept;
+  oifname \"{wan}\" ip daddr . tcp dport @destinations meta mark & {GENERATED_BIT:#x} != 0 counter name generated return
+  oifname \"{wan}\" ip daddr . tcp dport @destinations meta mark & {BENCHMARK_MARK:#x} != 0 ct direction original ct original packets 0-20 ct mark set ct mark | {BENCHMARK_MARK:#x} counter name queued queue num {queue} bypass
+ }}
+ chain replies {{ type filter hook prerouting priority -102; policy accept;
+  iifname \"{wan}\" meta l4proto tcp ct mark & {BENCHMARK_MARK:#x} != 0 ct direction reply ct reply packets 0-12 counter name queued queue num {queue} bypass
+ }}
+}}\n",
+            table = self.table,
+            owner = self.owner,
+            queue = self.queue,
         )
     }
 
@@ -163,14 +148,16 @@ impl Queue {
         Ok(())
     }
 
-    fn packets(&self) -> io::Result<u64> {
+    fn packets(&self) -> io::Result<(u64, u64)> {
         let entries = ruleset(&["-j", "list", "table", "inet", &self.table])?;
-        Ok(entries
-            .iter()
-            .filter_map(|row| row["rule"]["expr"].as_array())
-            .flatten()
-            .filter_map(|expr| expr["counter"]["packets"].as_u64())
-            .sum())
+        let packets = |name| {
+            entries
+                .iter()
+                .find(|row| row["counter"]["name"] == name)
+                .and_then(|row| row["counter"]["packets"].as_u64())
+                .ok_or_else(|| invalid("Missing benchmark queue counter"))
+        };
+        Ok((packets("queued")?, packets("generated")?))
     }
 }
 
@@ -199,7 +186,7 @@ impl Strategy {
             owner: format!("{OWNER}{table}"),
             table,
         };
-        let config = profile(name, queue.queue)?;
+        let config = zapret::profile(name, queue.queue, Some(GENERATED_MARK))?;
         let config_path = directory.join(format!("{name}.conf"));
         let check = directory.join(format!("{name}-check.conf"));
         storage::write(&config_path, config.as_bytes())?;
@@ -245,11 +232,12 @@ impl Strategy {
         Ok(Self { queue, child })
     }
 
-    pub fn counts(&mut self) -> io::Result<(u64, bool)> {
-        let packets = self.queue.packets()?;
+    pub fn counts(&mut self) -> io::Result<(u64, u64, bool)> {
+        let (queued, generated) = self.queue.packets()?;
         Ok((
-            packets,
-            packets > 0
+            queued,
+            generated,
+            generated > 0
                 && self.child.try_wait()?.is_none()
                 && registered()?.contains(&self.queue.queue),
         ))
@@ -281,7 +269,7 @@ pub(super) fn clean(directory: &Path, id: &str) -> io::Result<()> {
     if let Some(child) = super::super::jobs::optional::<Owner>(&child_path)? {
         let child_process = child.process;
         if child.boot_id == boot_id()? && child_process.alive() {
-            if !STRATEGIES[1..].contains(&child.strategy.as_str()) {
+            if zapret::mark(&child.strategy).is_none() {
                 return Err(invalid("Invalid benchmark process owner"));
             }
             let config = argument(&directory.join(format!("{}.conf", child.strategy)))?;

@@ -27,6 +27,9 @@ const sourceNames = {
     telegram_capture_extra: _('Импорт правил перехвата Telegram')
 };
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const collectionLabels = {Custom: _('Пользовательские'), Categories: _('Общие'), Streaming: _('Видео'),
+    Messaging: _('Мессенджеры'), Games: _('Игры'), Social: _('Соцсети'), Ecosystems: _('Экосистемы'),
+    Cloud: _('Облако'), Regions: _('Регионы'), AI: _('ИИ'), Development: _('Разработка')};
 
 function label(item) {
     const id = canonical.get(item.id) || item.id;
@@ -55,6 +58,21 @@ function group(items) {
     return [...new Set(rows.values())].sort((a, b) => byName.compare(a.label, b.label) || a.id.localeCompare(b.id));
 }
 
+function collections(groups, key = group => group.collection) {
+    const categories = new Map();
+    for (const group of groups) {
+        const name = key(group);
+        if (!categories.has(name)) categories.set(name, []);
+        categories.get(name).push(group);
+    }
+    for (const rows of categories.values()) rows.sort((a, b) => byName.compare(a.name, b.name));
+    return [...categories].sort(([a], [b]) => byName.compare(a, b));
+}
+
+function collectionLabel(name) {
+    return Object.hasOwn(collectionLabels, name) ? collectionLabels[name] : name;
+}
+
 function normalizedName(value) {
     return value.normalize('NFKC').toLowerCase().trim().replace(/\s*\/\s*/g, '/').replace(/[\s_]+/g, ' ');
 }
@@ -73,4 +91,4 @@ function source(item) {
     return Object.hasOwn(sourceNames, item.id) ? sourceNames[item.id] : item.label || item.id;
 }
 
-return baseclass.extend({label, group, source, primary, matchingName});
+return baseclass.extend({label, group, collections, collectionLabel, source, primary, matchingName});

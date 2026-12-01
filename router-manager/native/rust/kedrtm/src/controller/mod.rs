@@ -222,12 +222,18 @@ pub fn luci_rpc(
 pub fn journal_run(file: &Path) -> io::Result<()> {
     let file = file.canonicalize()?;
     let settings = Settings::read(&file)?;
+    modules::require(&settings, "journal")?;
     journal::run(
         &settings.journal,
         &settings.policy,
         |cursor| core_journal(&settings, &file, cursor),
         journal_device_hints,
     )
+}
+
+pub fn journal_enabled(file: &Path) -> io::Result<bool> {
+    let settings = Settings::read(file)?;
+    Ok(modules::availability(&settings)?["journal"] == true)
 }
 
 pub(crate) fn journal_device_hints() -> io::Result<Value> {
@@ -257,12 +263,16 @@ pub fn journal_rpc(
     file: &Path,
     arguments: &[&str],
     input: impl io::Read,
-    output: impl io::Write,
+    mut output: impl io::Write,
 ) -> io::Result<()> {
     if arguments == ["list"] {
         return journal::rpc(&journal::Config::default(), arguments, input, output);
     }
-    journal::rpc(&Settings::read(file)?.journal, arguments, input, output)
+    let settings = Settings::read(file)?;
+    if let Err(error) = modules::require(&settings, "journal") {
+        return writeln!(output, "{}", serde_json::json!({"error":error.to_string()}));
+    }
+    journal::rpc(&settings.journal, arguments, input, output)
 }
 
 fn core_journal(
@@ -339,7 +349,7 @@ pub fn runtime(settings: &Path, action: &str, generation: Option<&str>) -> io::R
         let operation: Value = storage::read(marker)?;
         if operation["owner"] != "kedrtm-apk"
             || operation["phase"] != "quiesced"
-            || operation["active"] != true
+            || !operation["active"].is_boolean()
         {
             return Err(invalid(
                 "No active network to resume after the package transition",
@@ -352,6 +362,9 @@ pub fn runtime(settings: &Path, action: &str, generation: Option<&str>) -> io::R
         transports::resume_set(&settings, &document, |method| {
             resume.iter().any(|id| method["id"] == id.as_str())
         })?;
+        if operation["active"] != true {
+            return Ok(());
+        }
         let prepared = generation::prepare(&settings, &settings.policy, None)?;
         let id = prepared["generation"].as_str().unwrap();
         let result = activation::dispatch(&settings, &file, "apply", Some(id), None)?;
@@ -367,6 +380,7 @@ pub fn runtime(settings: &Path, action: &str, generation: Option<&str>) -> io::R
         if let Err(error) = benchmark::recover_boot(&settings, &file) {
             eprintln!("KedrTM benchmark recovery: {error}");
         }
+        modules::recover_upgrade(&settings, &file)?;
         restore_methods(&settings, &file, true)?;
     }
     let result = activation::dispatch(&settings, &file, action, generation, None)?;
@@ -471,6 +485,7 @@ pub fn watch(path: &Path) -> io::Result<()> {
             }
             operating::recover_interrupted(&settings, &file)?;
             if !jobs::held(&settings.job_lock)? {
+                modules::recover_upgrade(&settings, &file)?;
                 restore_methods(&settings, &file, false)?;
             }
             if activation::needs_service(&settings, &file)? {

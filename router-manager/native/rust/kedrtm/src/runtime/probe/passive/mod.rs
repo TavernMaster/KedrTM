@@ -333,6 +333,7 @@ async fn check_paths(
                     &endpoint.destination,
                     endpoint.server_name.as_deref(),
                     false,
+                    group.zapret_marks.get(&result.method).copied(),
                 )
                 .await
                 {

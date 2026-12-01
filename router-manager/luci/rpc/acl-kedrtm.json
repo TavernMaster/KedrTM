@@ -7,6 +7,7 @@
           "read",
           "methods_read",
           "modules_read",
+          "module_features",
           "update_status",
           "vpn_read",
           "power_status",

@@ -3,7 +3,7 @@ use crate::{
     catalog::{digest, frame},
     transport::profiles::invalid,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 
@@ -138,7 +138,7 @@ fn assign(policy: &mut Value, operation: &Row) -> io::Result<()> {
     let bad = || invalid("Invalid assignment operation");
     if !fields(
         operation,
-        "operation catalog method network exclude_devices force_tcp dns failover kill_switch disabled_methods",
+        "operation catalog method network exclude_devices force_tcp dns failover kill_switch disabled_methods zapret_strategies",
     ) {
         return Err(bad());
     }
@@ -176,6 +176,7 @@ fn assign(policy: &mut Value, operation: &Row) -> io::Result<()> {
         let mut udp = tcp.clone();
         tcp["network"] = json!("tcp");
         udp["network"] = json!("udp");
+        udp.as_object_mut().unwrap().remove("zapret_strategies");
         rows.splice(index..=index, [tcp, udp]);
     }
     let selected = |entry: &Value| {
@@ -202,10 +203,13 @@ fn assign(policy: &mut Value, operation: &Row) -> io::Result<()> {
             "kill_switch",
             "dns",
             "disabled_methods",
+            "zapret_strategies",
         ] {
             if let Some(value) = operation.get(key) {
-                if (key == "dns" || key == "disabled_methods") && value.is_null()
+                if matches!(key, "dns" | "disabled_methods" | "zapret_strategies")
+                    && value.is_null()
                     || key == "disabled_methods" && value.as_array().is_some_and(Vec::is_empty)
+                    || key == "zapret_strategies" && value.as_object().is_some_and(Map::is_empty)
                 {
                     row.remove(key);
                 } else {
@@ -216,8 +220,28 @@ fn assign(policy: &mut Value, operation: &Row) -> io::Result<()> {
         if !operation.contains_key("disabled_methods") {
             prune_disabled(entry);
         }
+        if !operation.contains_key("zapret_strategies") {
+            prune_zapret(entry);
+        }
     }
     Ok(())
+}
+
+pub(crate) fn prune_zapret(assignment: &mut Value) {
+    let row = assignment.as_object_mut().unwrap();
+    if let Some(mut strategies) = row.remove("zapret_strategies") {
+        let entries = strategies.as_object_mut().unwrap();
+        entries.retain(|id, _| {
+            row.get("failover").map_or(row["method"] == *id, |chain| {
+                chain
+                    .as_array()
+                    .is_some_and(|members| members.iter().any(|member| member == id.as_str()))
+            })
+        });
+        if !entries.is_empty() {
+            row.insert("zapret_strategies".into(), strategies);
+        }
+    }
 }
 
 pub(crate) fn prune_disabled(assignment: &mut Value) {

@@ -3,7 +3,7 @@ use super::probe::{ProbeSlots, Targets};
 use super::udp::Limits;
 use crate::{
     catalog::{self, Format},
-    journal::Book,
+    journal::Recorder,
     policy,
     routing::{
         Decision, Flow, Network, Plan, ProbeTarget, RuleSet, UdpMatcherChange, UdpMatcherDelta,
@@ -42,6 +42,10 @@ pub(super) struct Config {
     pub fakeip_cache: Option<PathBuf>,
     #[serde(default)]
     pub journal: bool,
+    #[serde(default)]
+    pub journal_on_demand: bool,
+    #[serde(default)]
+    pub module_disabled_methods: BTreeSet<String>,
 }
 
 impl Config {
@@ -134,7 +138,8 @@ struct Sources {
 
 impl Sources {
     fn read(config: &Config) -> io::Result<Arc<Self>> {
-        let (_, document) = policy::load_file(&config.policy)?;
+        let (_, mut document) = policy::load_file(&config.policy)?;
+        policy::mask_module_methods(&mut document, &config.module_disabled_methods);
         let ids = document["catalogs"]
             .as_array()
             .unwrap()
@@ -293,7 +298,7 @@ pub(super) struct RuntimePlan {
     pub probe_slots: ProbeSlots,
     pub probe_wake: Notify,
     pub udp_limits: Limits,
-    pub journal: Option<Book>,
+    pub journal: Option<Recorder>,
     startup: Arc<Sources>,
     current: RwLock<Snapshots>,
     reload: Mutex<()>,
@@ -362,7 +367,10 @@ impl RuntimePlan {
         let sources = Sources::read(&config)?;
         let snapshot = Arc::new(sources.load(&config, config.hashes.as_ref(), None)?);
         let dns = Dns::new(&sources.policy, config.fakeip_cache.as_deref())?;
-        let journal = config.journal.then(Book::new).transpose()?;
+        let journal = config
+            .journal
+            .then(|| Recorder::new(config.journal_on_demand))
+            .transpose()?;
         Ok(Self {
             config,
             listeners: sources.listeners.clone(),
@@ -474,6 +482,7 @@ impl RuntimePlan {
             || config.dns_check_name != self.config.dns_check_name
             || config.fakeip_cache != self.config.fakeip_cache
             || config.journal != self.config.journal
+            || config.journal_on_demand != self.config.journal_on_demand
             || config.hashes.is_none()
         {
             return Err(invalid("Core policy cannot be applied in place"));

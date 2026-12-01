@@ -1191,6 +1191,7 @@ dependencies = [
  "bytes",
  "flate2",
  "form_urlencoded",
+ "futures-util",
  "getrandom 0.4.2",
  "h2",
  "hex",

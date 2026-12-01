@@ -1,9 +1,10 @@
 use super::{PROXY_KINDS, field, json_argument, routing::pick};
 use crate::{
     catalog::{self, storage},
-    controller::{Settings, generation, transports},
+    controller::{Settings, generation, modules, transports},
     policy,
     transport::{
+        compat,
         profiles::{
             SavedProfile, awg, credential, invalid,
             subscription::{self, Subscription},
@@ -120,6 +121,20 @@ pub(super) fn rpc(
             if generation::hash(&observed) != revision {
                 return Err(invalid("Policy changed; reload before saving"));
             }
+            if existing.is_none() {
+                let kind = proposal.method["kind"].as_str().unwrap();
+                if let Some(module) = modules::for_kind(kind) {
+                    modules::require(settings, module)?;
+                }
+                if let Some(fields) = proposal
+                    .credential
+                    .as_ref()
+                    .and_then(|row| row["proxy"].as_object())
+                    && compat::profile_requires_module(kind, fields)
+                {
+                    modules::require(settings, "compat")?;
+                }
+            }
             if let Some(credential) = &proposal.credential {
                 storage::mkdirs(&settings.vault)?;
                 let name = proposal.method["credential_ref"].as_str().unwrap();
@@ -165,6 +180,7 @@ pub(in crate::controller) fn remove(
             row["method"] = kept.first().cloned().unwrap_or_else(|| json!("direct"));
             row["failover"] = json!(kept);
             policy::prune_disabled(row);
+            policy::prune_zapret(row);
             return true;
         }
         if row["method"] != id {
@@ -180,6 +196,7 @@ pub(in crate::controller) fn remove(
             row["failover"] = json!([]);
             row["kill_switch"] = json!(false);
             policy::prune_disabled(row);
+            policy::prune_zapret(row);
             return true;
         }
         false
@@ -305,6 +322,11 @@ fn build(
     if existing.is_some_and(|item| item["kind"] != kind) {
         return Err(invalid("Create a new instance to change its proxy kind"));
     }
+    if existing.is_none()
+        && let Some(module) = modules::for_kind(&kind)
+    {
+        modules::require(settings, module)?;
+    }
     let per_kind = match kind.as_str() {
         subscription::KIND => "url refresh servers dns",
         name if PROXY_KINDS.contains(&name) => "proxy dns",
@@ -401,6 +423,9 @@ fn build(
                 }
             }
             SavedProfile::validate_value(&kind, fields.clone())?;
+            if existing.is_none() && compat::profile_requires_module(&kind, &fields) {
+                modules::require(settings, "compat")?;
+            }
             if kind == "vless"
                 && (view["socks_port"].is_u64()
                     || fields

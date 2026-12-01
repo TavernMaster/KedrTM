@@ -4,25 +4,19 @@
 'require rpc';
 'require ui';
 'require routermanager.jobs_v13 as jobs';
-'require routermanager.catalog_display_v4 as display';
+'require routermanager.catalog_display_v5 as display';
 
 const inventory=rpc.declare({ nobatch: true,object:'luci.kedrtm',method:'routing_read'});
 const initialize=rpc.declare({ nobatch: true,object:'luci.kedrtm',method:'initialize'});
 const read=rpc.declare({ nobatch: true,object:'luci.kedrtm',method:'rule_read',params:['id']});
 const syncStatus=rpc.declare({nobatch:true,object:'luci.kedrtm',method:'rule_sync_status'});
 const resolveSync=rpc.declare({nobatch:true,object:'luci.kedrtm',method:'rule_sync_resolve',params:['proposal','stamp','choices']});
-const mergePreview=rpc.declare({nobatch:true,object:'luci.kedrtm',method:'rule_merge_preview'});
 const preview=rpc.declare({ nobatch: true,object:'luci.kedrtm',method:'rule_preview',params:['id','revision','operation','field','value','rule_index']});
 const previewPath=rpc.declare({ nobatch:true,object:'luci.kedrtm',method:'rule_path_preview',params:['id','revision','operation','field','value','rule_path']});
 const labels={domain:_('Точные домены'),domain_suffix:_('Домены и поддомены'),ip_cidr:_('IP-адреса и подсети'),
     domain_keyword:_('Ключевые слова доменов'),domain_regex:_('Шаблоны доменов')};
 const scopes={auto:_('Автоматически'),aggregate:_('Общий список'),category:_('Категория'),ecosystem:_('Экосистема'),
     provider:_('Инфраструктура'),service:_('Конкретный сервис')};
-const collectionLabels={Custom:_('Пользовательские'),Categories:_('Общие'),Streaming:_('Видео'),
-    Messaging:_('Мессенджеры'),Games:_('Игры'),Social:_('Соцсети'),Ecosystems:_('Экосистемы'),
-    Cloud:_('Облако'),Regions:_('Регионы'),AI:_('ИИ'),Development:_('Разработка')};
-const byTitle=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
-
 function addressLabel(label){
     const value=label?.trim()||'';
     const ipv4=/^((?:\d{1,3}\.){3}\d{1,3})(?:\/\d{1,2})?$/.exec(value);
@@ -106,8 +100,9 @@ return baseclass.extend({
                 showSync();
             }).catch(()=>{syncInfo.textContent=_('Не удалось прочитать расписание обновлений.');});
         }
-        let current=null, model=data, wanted=null, loading=0, resumed=false, groups=[], chosen=null;
-        let catalogRequest=Promise.resolve(), previewing=false, descending=false;
+        const expanded=new Set();
+        let current=null, model=data, wanted=null, loading=0, resumed=false, groups=[], collections=[], chosen=null;
+        let catalogRequest=Promise.resolve(), previewing=false;
         function selected(){return sources.value;}
         function active(){return model.core && model.core.phase==='active' && model.core.api_ready && model.core.capture_applied;}
         function fail(error){operation.replaceChildren(E('p',{class:'alert-message error'},String(error.message||error)));}
@@ -140,32 +135,34 @@ return baseclass.extend({
             }
         });
         function choices(value){
+            const blocked=new Set((model.methods||[]).filter(method=>method.module_disabled).map(method=>method.id));
             groups=display.group(model.categories).map(group=>{
                 const address=addressLabel(group.name)||addressLabel(group.label);
-                const collection=address?_('IP-адреса'):
-                    Object.hasOwn(collectionLabels,group.collection)?collectionLabels[group.collection]:group.collection;
+                const categoryId=address?_('IP-адреса'):group.collection;
+                const collection=display.collectionLabel(categoryId);
                 const title=address?_('IP-правило'):group.name||group.label;
-                return {...group,title,collectionLabel:collection,address,
+                const routes=group.sources.flatMap(item=>['tcp','udp'].flatMap(protocol=>{
+                    const route=item[protocol];
+                    return [route?.method,...(route?.failover||[])].filter(id=>id&&id!=='direct');
+                }));
+                return {...group,title,categoryId,address,moduleInactive:routes.length>0&&routes.every(id=>blocked.has(id)),
                     index:[title,collection,group.label,group.collection,...group.sources.map(item=>item.id)].join(' ').toLowerCase()};
-            }).sort((a,b)=>byTitle.compare(a.title,b.title));
+            });
+            collections=display.collections(groups,group=>group.categoryId);
             const previous=category.value;
-            const categories=[...new Set(groups.map(group=>group.collectionLabel))].sort((a,b)=>a.localeCompare(b));
             category.replaceChildren(E('option',{value:''},_('Все категории')),
-                ...categories.map(name=>E('option',{value:name},name)));
-            if(categories.includes(previous))category.value=previous;
-            chosen=groups.find(item=>item.id===value || item.sources.some(source=>source.id===value))||groups[0];
+                ...collections.map(([name])=>E('option',{value:name},display.collectionLabel(name))));
+            if(collections.some(([name])=>name===previous))category.value=previous;
+            const oldChoice=chosen?.id;
+            chosen=groups.find(item=>item.id===value || item.sources.some(source=>source.id===value))||collections[0]?.[1][0];
+            if(chosen && (wanted || chosen.id!==oldChoice))expanded.add(chosen.categoryId);
             if(wanted && chosen){
                 search.value='';
-                if(category.value && category.value!==chosen.collectionLabel)category.value=chosen.collectionLabel;
+                if(category.value && category.value!==chosen.categoryId)category.value=chosen.categoryId;
             }
             sourceChoices(value);
             drawResults();
-            if(wanted){
-                const item=results.querySelector('[aria-current=true]')?.getBoundingClientRect();
-                const box=results.getBoundingClientRect();
-                if(item && item.bottom>box.bottom)results.scrollTop+=item.bottom-box.bottom+8;
-                if(item && item.top<box.top)results.scrollTop+=item.top-box.top-8;
-            }
+            if(wanted)results.querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest'});
         }
         function sourceChoices(value){
             const items=chosen?.sources||[];
@@ -177,25 +174,47 @@ return baseclass.extend({
             drawHeading();
         }
         function drawHeading(){
-            editIcon.hidden=!chosen;
-            heading.replaceChildren(...(chosen?[icons.rule(display.primary(chosen)),E('div',{},[
-                E('h3',{},chosen.title),E('small',{},chosen.address||chosen.collectionLabel)])]:[]));
+            if(!chosen){heading.replaceChildren();return;}
+            editIcon.replaceChildren(icons.rule(display.primary(chosen)));
+            heading.replaceChildren(editIcon,E('div',{},[
+                E('h3',{},chosen.title),E('small',{},chosen.address||display.collectionLabel(chosen.categoryId))]));
         }
         function drawResults(){
             const terms=search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-            const matches=groups.filter(group=>(!category.value||group.collectionLabel===category.value) &&
-                terms.every(term=>group.index.includes(term)));
-            if(descending)matches.reverse();
-            const rows=matches.map(group=>E('li',{},E('button',{type:'button','data-edit':'true',
-                'data-rule-pick':group.id,'aria-current':String(chosen===group),click:event=>{
+            const filtered=terms.length>0||!!category.value;
+            const pick=group=>E('li',{},E('button',{type:'button','data-edit':'true',
+                'data-rule-pick':group.id,'data-module-inactive':String(group.moduleInactive),
+                title:group.moduleInactive?_('Модуль маршрутизации выключен'):'',
+                'aria-current':String(chosen===group),click:event=>{
                     if(chosen===group)return;
                     results.querySelector('[aria-current=true]')?.setAttribute('aria-current','false');
                     event.currentTarget.setAttribute('aria-current','true');
                     chosen=group;
+                    expanded.add(group.categoryId);
                     operation.replaceChildren();
                     sourceChoices();showSync();openCached();
+                    const title=heading.getBoundingClientRect();
+                    if(title.bottom<0 || title.top>window.innerHeight)heading.scrollIntoView({block:'start'});
                 }},[icons.rule(display.primary(group)),E('span',{},[E('strong',{},group.title),
-                    E('small',{},group.address||group.collectionLabel)])])));
+                    group.address?E('small',{},group.address):''])]));
+            const rows=[];
+            for(const [name, items] of collections){
+                if(category.value && category.value!==name)continue;
+                const matches=items.filter(group=>terms.every(term=>group.index.includes(term)));
+                if(!matches.length)continue;
+                const entries=E('ul',{class:'kedrtm-rule-entries'});
+                const section=E('details',{class:'kedrtm-rule-collection','data-rule-category':name},[
+                    E('summary',{},display.collectionLabel(name)),entries]);
+                section.open=filtered||expanded.has(name);
+                const populate=()=>entries.replaceChildren(...matches.map(pick));
+                if(section.open)populate();else lazy(section,populate);
+                if(!filtered)section.addEventListener('toggle',()=>{
+                    if(!section.isConnected)return;
+                    if(section.open)expanded.add(name);
+                    else expanded.delete(name);
+                });
+                rows.push(E('li',{},section));
+            }
             results.replaceChildren(...(rows.length?rows:[E('li',{class:'kedrtm-rule-placeholder'},_('Правила не найдены'))]));
         }
         function text(value){return (Array.isArray(value)?value:[value]).join('\n');}
@@ -404,35 +423,9 @@ return baseclass.extend({
                 E('label',{class:'kedrtm-field'},[_('Тип адресов'),kind]),area,feedback,
                 E('div',{class:'right'},[E('button',{class:'btn',click:ui.hideModal},_('Отмена')),' ',submit])]);
         }
-        function merge(){
-            if(busy())return;
-            mergePreview().then(jobs.checked).then(value=>{
-                const rows=[E('p',{},_('Повторяющиеся коллекции одного сервиса можно объединить. Источники, их обновления и ваши правки сохранятся.'))];
-                const names={method:_('метод'),dns:_('DNS'),exclude_devices:_('исключения устройств'),
-                    force_tcp:_('принудительный TCP'),assignment_presence:_('назначение метода'),
-                    fakeip:_('режим DNS/FakeIP'),routing_priority:_('порядок маршрутов')};
-                names.ownership_scope=_('область владения');
-                (value.families||[]).forEach(family=>{
-                    const category=(model.categories||[]).find(item=>item.id===family.id);
-                    const box=E('section',{class:'cbi-section'},[E('h4',{},display.label(category||{id:family.id})),
-                        E('p',{},family.members.map(id=>display.source((model.categories||[]).find(item=>item.id===id)||{id})).join(' + '))]);
-                    if(family.compatible)box.appendChild(E('button',{class:'btn cbi-button-action',type:'button',click:()=>{
-                        wanted=family.id;
-                        confirmJob(_('Объединить коллекции?'),'rule_merge',{id:family.id,expected:family.revision},value.revision,null,family.routed);
-                    }},_('Объединить')));
-                    else {
-                        const fields=[...new Set((family.conflicts||[]).flatMap(row=>row.different_options||[]))];
-                        box.appendChild(E('p',{class:'alert-message warning'},_('Сначала устраните различия в распределении:')+' '+
-                            fields.map(field=>names[field]||field).join(', ')));
-                    }
-                    rows.push(box);
-                });
-                if(!(value.families||[]).length)rows.push(E('p',{},_('Повторяющихся коллекций известных сервисов нет.')));
-                rows.push(E('div',{class:'right'},E('button',{class:'btn',click:ui.hideModal},_('Закрыть'))));
-                ui.showModal(_('Объединение правил'),rows);
-            }).catch(fail);
-        }
-        const editIcon=E('button',{class:'btn',type:'button','data-edit':'true','data-rule-icon':'true',click:()=>{
+        const iconLabel=_('Изменить иконку');
+        const editIcon=E('button',{class:'btn kedrtm-rule-icon-button',type:'button','data-edit':'true','data-rule-icon':'true',
+            title:iconLabel,'aria-label':iconLabel,click:()=>{
             if(!chosen||busy())return;
             const item=display.primary(chosen);
             icons.edit('rule',item,sha=>{
@@ -441,24 +434,29 @@ return baseclass.extend({
                 drawHeading();
                 drawResults();
             });
-        }},_('Изменить иконку'));
+        }});
         choices();
         search.addEventListener('input',drawResults);
         category.addEventListener('change',drawResults);
         sources.addEventListener('change',()=>{operation.replaceChildren();showSync();openCached();});
-        const order=E('button',{class:'btn',type:'button','data-edit':'true','aria-label':_('Сортировка по названию'),click:()=>{
-            descending=!descending;order.textContent=descending?_('Я → А'):_('А → Я');drawResults();
-        }},_('А → Я'));
-        toolbar.appendChild(E('button',{class:'btn cbi-button-action',type:'button','data-edit':'true',click:create},_('Добавить правило')));
-        toolbar.appendChild(E('button',{class:'btn',type:'button','data-edit':'true',click:merge},_('Объединить дубликаты')));
+        const addLabel=_('Добавить правило');
+        const addRule=E('button',{class:'btn cbi-button-action',type:'button','data-edit':'true',
+            title:addLabel,'aria-label':addLabel,click:create},_('Добавить'));
         toolbar.appendChild(E('button',{class:'btn',type:'button',click:refreshSync},_('Проверить автообновление')));
-        root.append(E('header',{class:'kedrtm-rules-header'},[E('h2',{},_('Правила')),toolbar]),
+        root.append(E('div',{class:'kedrtm-rules-header'},[E('h2',{},_('Правила')),toolbar]),
             decisionMessage,syncChoices,E('div',{class:'kedrtm-rules-workspace'},[
                 E('aside',{class:'kedrtm-rules-nav','aria-label':_('Каталог правил')},[
-                    E('div',{class:'kedrtm-rule-filters'},[search,category,order]),results]),
-                E('section',{class:'kedrtm-rule-editor'},[E('header',{class:'kedrtm-rule-editor-header'},[heading,sources,editIcon]),
+                    E('div',{class:'kedrtm-rule-filters'},[search,category,addRule]),results]),
+                E('section',{class:'kedrtm-rule-editor'},[E('div',{class:'kedrtm-rule-editor-header'},[heading,sources]),
                     syncInfo,operation,content]) ]));
-        root.refresh=refreshSync;
+        root.refresh=()=>{
+            refreshSync();
+            inventory().then(jobs.checked).then(fresh=>{
+                if(!root.isConnected||busy())return;
+                model.methods=fresh.methods;
+                choices(selected());
+            }).catch(()=>{});
+        };
         root.openCreate=create;
         refreshSync();
         observer.resume().then(()=>{if(!resumed && !busy())openCached();});return root;

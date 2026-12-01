@@ -1,7 +1,7 @@
 use crate::{
     catalog::digest,
     routing::{Flow, RuleSet},
-    transport::profiles::invalid,
+    transport::{profiles::invalid, zapret},
 };
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -10,22 +10,33 @@ use std::collections::{BTreeSet, HashSet};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
 
-pub(super) const STRATEGIES: [&str; 3] = ["direct", "hostfakesplit", "multisplit"];
-const MAX_PROPOSED: usize = 64;
+const LEGACY_STRATEGIES: [&str; 3] = ["direct", "hostfakesplit", "multisplit"];
 const MAX_RULES: usize = 20_000;
+pub(super) const DETAIL_LIMIT: usize = 20;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
     pub method: String,
     pub catalog: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related_catalogs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    count: Option<usize>,
+    #[serde(default)]
     manual: Vec<String>,
     pub timeout: u64,
     pub repeats: u8,
+    #[serde(default)]
     pub budget: u64,
 }
 
 impl Request {
+    pub fn catalogs(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.catalog.as_str())
+            .chain(self.related_catalogs.iter().map(String::as_str))
+    }
+
     pub fn validate(&self) -> io::Result<Vec<Target>> {
         if self.method.len() != 14
             || !self.method.starts_with("m_")
@@ -33,10 +44,18 @@ impl Request {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
             || !crate::policy::valid_id(&self.catalog)
+            || self
+                .related_catalogs
+                .iter()
+                .any(|id| !crate::policy::valid_id(id))
+            || self.catalogs().collect::<HashSet<_>>().len() != 1 + self.related_catalogs.len()
             || self.manual.len() > 16
+            || self
+                .count
+                .is_some_and(|count| count == 0 || !self.manual.is_empty())
             || !(2..=8).contains(&self.timeout)
             || !(1..=2).contains(&self.repeats)
-            || !(30..=180).contains(&self.budget)
+            || self.count.is_none() && !(30..=180).contains(&self.budget)
         {
             return Err(invalid("Invalid benchmark request"));
         }
@@ -57,6 +76,25 @@ pub(super) struct Target {
 }
 
 impl Target {
+    fn for_rule(mut self, matcher: &RuleSet, prefer_http: bool) -> Self {
+        let ports = if prefer_http {
+            [80, 443, 8443]
+        } else {
+            [443, 8443, 80]
+        };
+        let mut fallback = None;
+        for port in ports {
+            self.port = port;
+            self.protocol = if port == 80 { "http" } else { "tls" };
+            match matcher.benchmark_match(&self.flow(None, None)) {
+                Some(true) => return self,
+                None if fallback.is_none() => fallback = Some(self.clone()),
+                _ => {}
+            }
+        }
+        fallback.unwrap_or(self)
+    }
+
     fn parse(value: &str) -> io::Result<Self> {
         let bad =
             || invalid("Use an HTTP(S) host on port 80, 443 or 8443 without credentials or a path");
@@ -148,11 +186,14 @@ pub(super) fn public(ip: Ipv4Addr) -> bool {
 
 #[derive(Serialize)]
 pub(super) struct Plan {
+    #[serde(skip)]
     pub targets: Vec<Target>,
-    strategies: [&'static str; 3],
+    target_count: usize,
+    total_targets: usize,
+    pub strategies: Vec<&'static str>,
     timeout: u64,
     repeats: u8,
-    budget: u64,
+    pub budget: u64,
     estimated_max_seconds: u64,
     workers: u8,
     issues: BTreeSet<&'static str>,
@@ -163,6 +204,12 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    pub fn public(&self) -> io::Result<Value> {
+        let mut plan = serde_json::to_value(self)?;
+        plan["targets"] = serde_json::json!(&self.targets[..self.targets.len().min(DETAIL_LIMIT)]);
+        Ok(plan)
+    }
+
     pub fn build(request: &Request, source: &Value, matcher: &RuleSet) -> io::Result<Self> {
         let mut proposed = request.validate()?;
         let mut stack = source["rules"]
@@ -204,10 +251,6 @@ impl Plan {
             }
             for field in ["domain", "domain_suffix", "ip_cidr"] {
                 for value in strings(rule, field) {
-                    if proposed.len() >= MAX_PROPOSED {
-                        issues.insert("target_sampling_limited");
-                        break;
-                    }
                     let value = match (field, value) {
                         ("domain_suffix", value) if value.starts_with('.') => {
                             issues.insert("leading_dot_suffix_requires_concrete_subdomain");
@@ -227,6 +270,10 @@ impl Plan {
                         _ => value,
                     };
                     match Target::parse(value) {
+                        Ok(target) if request.count.is_some() => {
+                            let prefer_http = target.host.parse::<Ipv4Addr>().is_ok();
+                            proposed.push(target.for_rule(matcher, prefer_http));
+                        }
                         Ok(target) => proposed.push(target),
                         Err(_) => {
                             issues.insert("unusable_hostname");
@@ -235,7 +282,6 @@ impl Plan {
                 }
             }
         }
-        let total = proposed.len();
         let mut seen = HashSet::new();
         let mut targets = Vec::new();
         for mut target in proposed {
@@ -254,16 +300,35 @@ impl Plan {
                 Some(true) => {}
             }
             targets.push(target);
-            if targets.len() == 3 {
-                if total > targets.len() {
-                    issues.insert("target_sampling_limited");
-                }
-                break;
-            }
         }
-        let estimated_max_seconds =
-            targets.len() as u64 * (12 + 3 * request.timeout * u64::from(request.repeats)) + 15;
-        if estimated_max_seconds > request.budget {
+        let total_targets = targets.len();
+        let limit = request.count.unwrap_or(3);
+        if limit > total_targets && request.count.is_some() && (total_targets != 0 || limit != 1) {
+            return Err(invalid(
+                "Requested target count exceeds the addresses available in the rule",
+            ));
+        }
+        if targets.len() > limit {
+            issues.insert("target_sampling_limited");
+            targets.truncate(limit);
+        }
+        let strategies = if request.count.is_some() {
+            std::iter::once("direct")
+                .chain(zapret::benchmark_order())
+                .collect()
+        } else {
+            LEGACY_STRATEGIES.to_vec()
+        };
+        let estimated_max_seconds = targets.len() as u64
+            * (12 + strategies.len() as u64 * request.timeout * u64::from(request.repeats))
+            + 15;
+        let budget = if request.count.is_some() {
+            // Reserve time for queue setup, teardown and rule checks.
+            estimated_max_seconds + targets.len() as u64 + 8 * strategies.len() as u64
+        } else {
+            request.budget
+        };
+        if estimated_max_seconds > budget {
             return Err(invalid(
                 "Targets/repeats/timeouts exceed the total benchmark budget",
             ));
@@ -279,11 +344,13 @@ impl Plan {
         )?
         .0;
         Ok(Self {
+            target_count: targets.len(),
+            total_targets,
             targets,
-            strategies: STRATEGIES,
+            strategies,
             timeout: request.timeout,
             repeats: request.repeats,
-            budget: request.budget,
+            budget,
             estimated_max_seconds,
             workers: 1,
             issues,
@@ -302,4 +369,36 @@ fn strings<'a>(rule: &'a Value, name: &str) -> impl Iterator<Item = &'a str> {
             .map_or_else(|| std::slice::from_ref(value), Vec::as_slice)
     });
     values.iter().filter_map(Value::as_str)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn counts_all_unique_eligible_addresses_and_accepts_the_maximum() {
+        let mut domains: Vec<_> = (0..56).map(|id| format!("host{id}.example.com")).collect();
+        domains.push(domains[0].to_uppercase());
+        let rule = json!({"version":3,"rules":[{"domain":domains,"port":8443},
+            {"ip_cidr":["10.1.1.2/32","93.184.216.0/24"]}]});
+        let matcher = RuleSet::compile(&rule).unwrap();
+        let mut request: Request = serde_json::from_value(json!({
+            "method":"m_0123456789ab","catalog":"local","count":1,"timeout":5,"repeats":2
+        }))
+        .unwrap();
+        let first = Plan::build(&request, &rule, &matcher).unwrap();
+        assert_eq!(first.targets.len(), 1);
+        assert_eq!(first.total_targets, 56);
+        assert_eq!(first.targets[0].port, 8443);
+        request.count = Some(56);
+        let all = Plan::build(&request, &rule, &matcher).unwrap();
+        assert_eq!(all.targets.len(), 56);
+        assert_eq!(
+            all.public().unwrap()["targets"].as_array().unwrap().len(),
+            DETAIL_LIMIT
+        );
+        request.count = Some(57);
+        assert!(Plan::build(&request, &rule, &matcher).is_err());
+    }
 }

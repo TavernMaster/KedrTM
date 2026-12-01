@@ -4,7 +4,7 @@ use reqwest::{Client, StatusCode, redirect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -18,6 +18,7 @@ const RECORD: &str = "/etc/kedrtm/package.json";
 const TRANSACTION: &str = "/etc/kedrtm/rust-package-transaction.json";
 const MAX_METADATA: usize = 512 << 10;
 const MAX_DOWNLOAD: u64 = 64 << 20;
+const INTERRUPTED: &str = "The KedrTM update operation was interrupted";
 
 #[derive(Deserialize)]
 struct Asset {
@@ -61,6 +62,16 @@ struct State {
     error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     modules: Option<ModuleRelease>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    requested_modules: BTreeSet<String>,
+}
+
+struct StagedUpgrade {
+    _directory: tempfile::TempDir,
+    version: String,
+    paths: Vec<String>,
+    release: Option<ModuleRelease>,
+    modules: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -68,18 +79,32 @@ pub(super) struct ModuleRelease {
     version: String,
     arch: String,
     packages: BTreeSet<String>,
+    #[serde(default)]
+    versions: BTreeMap<String, String>,
+    #[serde(default)]
+    sizes: BTreeMap<String, u64>,
 }
 
 impl ModuleRelease {
     pub(super) fn version(&self, name: &str) -> Option<&str> {
-        self.packages.contains(name).then_some(&self.version)
+        self.packages
+            .contains(name)
+            .then(|| self.versions.get(name).unwrap_or(&self.version).as_str())
     }
 
     pub(super) fn url(&self, name: &str) -> String {
         download_url(
             &self.version,
-            &format!("{name}-{}_{}.apk", self.version, self.arch),
+            &module_filename(
+                name,
+                self.version(name).unwrap_or(&self.version),
+                &self.arch,
+            ),
         )
+    }
+
+    pub(super) fn size(&self, name: &str) -> Option<u64> {
+        self.sizes.get(name).copied()
     }
 }
 
@@ -96,6 +121,25 @@ fn version(value: &str) -> bool {
         && value.split_once("-r").is_some_and(|(base, revision)| {
             numeric(revision) && base.split('.').count() == 3 && base.split('.').all(numeric)
         })
+}
+
+fn module_filename(name: &str, version: &str, arch: &str) -> String {
+    format!("{name}-{version}_{arch}.apk")
+}
+
+fn module_asset<'a>(name: &'a str, suffix: &str) -> Option<(&'a str, &'a str)> {
+    let stem = name.strip_suffix(suffix)?;
+    let (base, _) = stem.rsplit_once("-r")?;
+    let (package, _) = base.rsplit_once('-')?;
+    let version_start = package.len() + 1;
+    let ver = &stem[version_start..];
+    let kind = package.strip_prefix("kedrtm-module-")?;
+    (!kind.is_empty()
+        && kind
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+        && version(ver))
+    .then_some((package, ver))
 }
 
 fn installed() -> io::Result<Option<String>> {
@@ -122,7 +166,7 @@ pub(super) fn module_release(settings: &Settings) -> io::Result<Option<ModuleRel
 pub(super) fn rpc(
     settings: &Settings,
     config: &Path,
-    requested: Option<&str>,
+    requested: Option<(&str, BTreeSet<String>)>,
 ) -> io::Result<Value> {
     if settings.openwrt.is_none() || !Path::new(APK).is_file() {
         return Ok(json!({ "phase": "idle", "available": null }));
@@ -136,21 +180,53 @@ pub(super) fn rpc(
         Err(error) => return Err(error),
     };
     let mut state = jobs::optional::<State>(&path)?.unwrap_or_default();
+    let installed = installed()?;
+    let maintenance = maintenance(settings);
+    let offers = if maintenance
+        || installed.is_none()
+        || state.installed != installed
+        || matches!(state.phase, Phase::Checking | Phase::Installing)
+    {
+        None
+    } else {
+        modules::release_updates(state.modules.as_ref())?
+    };
+    if offers.is_none() && state.phase != Phase::Installing {
+        state.available = None;
+    }
+    let reply = |state: &State, offers: Option<&BTreeMap<String, String>>| -> io::Result<Value> {
+        let mut value = serde_json::to_value(state)?;
+        if let Some(offers) = offers.filter(|offers| !offers.is_empty()) {
+            value["module_updates"] = json!(offers.keys().collect::<Vec<_>>());
+            value["module_version"] = json!(state.modules.as_ref().map(|release| &release.version));
+        }
+        Ok(value)
+    };
     let Some(lock) = lock else {
         if requested.is_some() {
             return Err(invalid("A KedrTM update operation is already running"));
         }
-        return Ok(serde_json::to_value(state)?);
+        return reply(&state, offers.as_ref());
     };
-    let installed = installed()?;
-    let maintenance = maintenance(settings);
-    if matches!(state.phase, Phase::Checking | Phase::Installing) {
-        state.error = Some("The KedrTM update operation was interrupted".into());
-        state.phase = if state.phase == Phase::Checking {
-            Phase::Idle
+    let restored = (state.phase == Phase::Installing
+        || state.phase == Phase::Failed && state.error.as_deref() == Some(INTERRUPTED))
+        && !maintenance
+        && state.installed == installed
+        && !state.requested_modules.is_empty()
+        && modules::release_completed(settings, state.modules.as_ref(), &state.requested_modules)?;
+    if restored || matches!(state.phase, Phase::Checking | Phase::Installing) {
+        if restored {
+            state.phase = Phase::Complete;
+            state.error = None;
+            state.requested_modules.clear();
         } else {
-            Phase::Failed
-        };
+            state.error = Some(INTERRUPTED.into());
+            state.phase = if state.phase == Phase::Checking {
+                Phase::Idle
+            } else {
+                Phase::Failed
+            };
+        }
         state.checked_at = now();
         storage::write_json(&path, &state)?;
     }
@@ -162,15 +238,28 @@ pub(super) fn rpc(
     let stale = now()
         .checked_sub(state.checked_at)
         .is_none_or(|age| age >= interval);
-    if let Some(requested) = requested {
+    let installing = requested.is_some();
+    if let Some((version_requested, ids)) = requested {
+        let offered = if ids.is_empty() {
+            state.available.as_deref() == Some(version_requested)
+        } else {
+            state
+                .modules
+                .as_ref()
+                .is_some_and(|release| release.version == version_requested)
+                && offers
+                    .as_ref()
+                    .is_some_and(|offers| ids.iter().all(|id| offers.contains_key(id)))
+        };
         if maintenance
             || installed.is_none()
             || installed != state.installed
-            || state.available.as_deref() != Some(requested)
-            || !version(requested)
+            || !offered
+            || !version(version_requested)
         {
             return Err(invalid("The selected KedrTM update is no longer available"));
         }
+        state.requested_modules = ids;
         state.phase = Phase::Installing;
     } else if !maintenance && installed.is_some() && (installed != state.installed || stale) {
         state = State {
@@ -180,10 +269,7 @@ pub(super) fn rpc(
             ..State::default()
         };
     } else {
-        if maintenance {
-            state.available = None;
-        }
-        return Ok(serde_json::to_value(state)?);
+        return reply(&state, offers.as_ref());
     }
     state.error = None;
     storage::write_json(&path, &state)?;
@@ -191,7 +277,7 @@ pub(super) fn rpc(
         command.arg("update-worker").arg(config);
     }) {
         state.checked_at = now();
-        state.phase = if requested.is_some() {
+        state.phase = if installing {
             Phase::Failed
         } else {
             Phase::Idle
@@ -246,19 +332,26 @@ impl Release {
 
     fn modules(&self, arch: &str) -> Option<ModuleRelease> {
         let version = self.version()?;
-        let suffix = format!("-{version}_{arch}.apk");
-        let packages = self
-            .assets
-            .iter()
-            .filter(|asset| asset.verified())
-            .filter_map(|asset| asset.name.strip_suffix(&suffix))
-            .filter(|name| name.starts_with("kedrtm-module-"))
-            .map(str::to_owned)
-            .collect();
+        let suffix = format!("_{arch}.apk");
+        let mut versions = BTreeMap::new();
+        let mut sizes = BTreeMap::new();
+        for asset in self.assets.iter().filter(|asset| asset.verified()) {
+            if let Some((package, packaged_version)) = module_asset(&asset.name, &suffix) {
+                if versions
+                    .insert(package.to_owned(), packaged_version.to_owned())
+                    .is_some()
+                {
+                    return None;
+                }
+                sizes.insert(package.to_owned(), asset.size);
+            }
+        }
         Some(ModuleRelease {
             version: version.into(),
             arch: arch.into(),
-            packages,
+            packages: sizes.keys().cloned().collect(),
+            versions,
+            sizes,
         })
     }
 }
@@ -308,29 +401,40 @@ fn apk_text(args: &[&str]) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-fn verify_transaction(args: &[&str]) -> io::Result<()> {
+fn verify_transaction(args: &[&str], packages: &[(&str, &str)]) -> io::Result<()> {
     let mut preview = vec!["--simulate"];
     preview.extend_from_slice(args);
     let output = openwrt::invoke_until(APK, &preview, Instant::now() + Duration::from_secs(10))?;
     let plan = String::from_utf8_lossy(&output.stdout);
-    let mut changes = plan
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with('('));
-    if output.status.success()
-        && changes.next().is_some_and(|change| {
-            change
-                .strip_prefix("(1/1) Upgrading ")
-                .and_then(|row| row.split_ascii_whitespace().next())
-                == Some(PACKAGE)
-        })
-        && changes.next().is_none()
-    {
+    if output.status.success() && only_upgrades(&plan, packages) {
         return Ok(());
     }
     io::stderr().write_all(&output.stdout)?;
     io::stderr().write_all(&output.stderr)?;
     Err(invalid("APK could not plan an upgrade limited to KedrTM"))
+}
+
+fn only_upgrades(plan: &str, packages: &[(&str, &str)]) -> bool {
+    let mut expected = packages.iter().copied().collect::<BTreeMap<_, _>>();
+    for line in plan
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with('('))
+    {
+        let Some((_, change)) = line.split_once(") Upgrading ") else {
+            return false;
+        };
+        let Some((name, _)) = change.split_once(" (") else {
+            return false;
+        };
+        let Some(version) = expected.remove(name) else {
+            return false;
+        };
+        if !change.ends_with(&format!(" -> {version})")) {
+            return false;
+        }
+    }
+    expected.is_empty()
 }
 
 fn download_url(version: &str, name: &str) -> String {
@@ -367,11 +471,41 @@ async fn download(client: &Client, version: &str, asset: &Asset, path: &Path) ->
     Ok(())
 }
 
-async fn update(settings: &Settings, config: &Path, state: &mut State) -> io::Result<()> {
-    let current = state
-        .installed
-        .as_deref()
-        .ok_or_else(|| invalid("KedrTM is not installed"))?;
+pub(super) fn stage_missing_module(
+    package: &str,
+    selected: &str,
+) -> io::Result<(tempfile::TempDir, PathBuf)> {
+    let current = installed()?.ok_or_else(|| invalid("KedrTM is not installed"))?;
+    let arch = installed_arch(&current)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let client = client()?;
+        let release = latest(&client)
+            .await?
+            .ok_or_else(|| invalid("The selected module release is no longer available"))?;
+        let metadata = release
+            .modules(&arch)
+            .filter(|release| release.version(package) == Some(selected))
+            .ok_or_else(|| invalid("The selected module release is no longer available"))?;
+        let name = module_filename(package, selected, &arch);
+        let asset = release
+            .assets
+            .iter()
+            .find(|asset| asset.name == name && asset.verified())
+            .ok_or_else(|| invalid("No verified release asset for this router"))?;
+        let directory = tempfile::Builder::new()
+            .prefix("kedrtm-module-")
+            .tempdir_in("/tmp")?;
+        storage::space([(directory.path(), asset.size)])?;
+        let path = directory.path().join(name);
+        download(&client, &metadata.version, asset, &path).await?;
+        Ok((directory, path))
+    })
+}
+
+fn installed_arch(current: &str) -> io::Result<String> {
     let packages: Vec<InstalledPackage> = serde_json::from_str(&apk_text(&[
         "--no-network",
         "query",
@@ -383,11 +517,20 @@ async fn update(settings: &Settings, config: &Path, state: &mut State) -> io::Re
         "name,version,arch",
         PACKAGE,
     ])?)?;
-    let arch = packages
-        .iter()
+    packages
+        .into_iter()
         .find(|package| package.name == PACKAGE && package.version == current)
-        .map(|package| package.arch.as_str())
-        .ok_or_else(|| invalid("Installed KedrTM does not match the APK database"))?;
+        .map(|package| package.arch)
+        .ok_or_else(|| invalid("Installed KedrTM does not match the APK database"))
+}
+
+async fn stage_upgrade(state: &mut State) -> io::Result<Option<StagedUpgrade>> {
+    let current = state
+        .installed
+        .as_deref()
+        .ok_or_else(|| invalid("KedrTM is not installed"))?;
+    let architecture = installed_arch(current)?;
+    let arch = architecture.as_str();
     let client = client()?;
     let latest = latest(&client).await?;
     let supported = matches!(arch, "aarch64_cortex-a53" | "aarch64_generic");
@@ -404,9 +547,20 @@ async fn update(settings: &Settings, config: &Path, state: &mut State) -> io::Re
             .as_ref()
             .filter(|_| supported)
             .and_then(|release| release.modules(arch));
-        return Ok(());
+        return Ok(None);
+    }
+    if !state.requested_modules.is_empty() {
+        return stage_modules(state, &client, latest.as_ref(), arch)
+            .await
+            .map(Some);
     }
     let selected = state.available.take();
+    let release_modules = latest.as_ref().and_then(|release| release.modules(arch));
+    if modules::release_updates(release_modules.as_ref())?.is_none() {
+        return Err(invalid(
+            "An installed KedrTM module is newer than the GitHub release",
+        ));
+    }
     let (version, asset) = candidate
         .filter(|(version, _)| Some(*version) == selected.as_deref())
         .ok_or_else(|| invalid("The selected KedrTM update is no longer available"))?;
@@ -417,26 +571,140 @@ async fn update(settings: &Settings, config: &Path, state: &mut State) -> io::Re
     storage::space([(temporary.path(), asset.size)])?;
     let path = temporary.path().join(&asset.name);
     download(&client, version, asset, &path).await?;
-    if maintenance(settings) || installed()?.as_deref() != Some(current) {
+    Ok(Some(StagedUpgrade {
+        _directory: temporary,
+        version: version.to_owned(),
+        paths: vec![
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| invalid("Invalid local APK path"))?,
+        ],
+        release: release_modules,
+        modules: None,
+    }))
+}
+
+async fn stage_modules(
+    state: &State,
+    client: &Client,
+    latest: Option<&Release>,
+    arch: &str,
+) -> io::Result<StagedUpgrade> {
+    let unavailable = || invalid("The selected module updates are no longer available");
+    let selected = state.modules.as_ref().ok_or_else(unavailable)?;
+    let release = latest.ok_or_else(unavailable)?;
+    let metadata = release
+        .modules(arch)
+        .filter(|metadata| metadata.version == selected.version)
+        .ok_or_else(unavailable)?;
+    let offers = modules::release_updates(Some(&metadata))?.ok_or_else(unavailable)?;
+    let assets = state
+        .requested_modules
+        .iter()
+        .map(|id| {
+            let package = offers.get(id).ok_or_else(unavailable)?;
+            let version = metadata
+                .version(package)
+                .filter(|version| Some(*version) == selected.version(package))
+                .ok_or_else(unavailable)?;
+            let file = module_filename(package, version, arch);
+            let asset = release
+                .assets
+                .iter()
+                .find(|asset| asset.name == file && asset.verified())
+                .ok_or_else(unavailable)?;
+            Ok((package.as_str(), asset))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let temporary = tempfile::Builder::new()
+        .prefix("kedrtm-update-")
+        .tempdir_in("/tmp")?;
+    storage::space([(
+        temporary.path(),
+        assets.iter().map(|(_, asset)| asset.size).sum(),
+    )])?;
+    let mut paths = Vec::new();
+    for (_, asset) in &assets {
+        let path = temporary.path().join(&asset.name);
+        download(client, &metadata.version, asset, &path).await?;
+        paths.push(
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| invalid("Invalid local APK path"))?,
+        );
+    }
+    Ok(StagedUpgrade {
+        _directory: temporary,
+        version: metadata.version.clone(),
+        paths,
+        release: Some(metadata),
+        modules: Some(offers),
+    })
+}
+
+fn install_staged(
+    settings: &Settings,
+    config: &Path,
+    state: &mut State,
+    staged: StagedUpgrade,
+) -> io::Result<()> {
+    let version = staged.version.as_str();
+    let mut args = vec!["--no-network", "--allow-untrusted", "--no-progress", "add"];
+    args.extend(staged.paths.iter().map(String::as_str));
+    if let Some(offers) = staged.modules {
+        let _job = policy::acquire_lock(&settings.job_lock, None)?;
+        operating::require_terminal(settings, config)?;
+        jobs::require_terminal(settings, config)?;
+        let locks = modules::operation_locks(settings)?;
+        if maintenance(settings)
+            || installed()? != state.installed
+            || modules::release_updates(staged.release.as_ref())?.as_ref() != Some(&offers)
+        {
+            return Err(invalid(
+                "The selected module updates are no longer available",
+            ));
+        }
+        let release = staged.release.as_ref().unwrap();
+        let packages = state
+            .requested_modules
+            .iter()
+            .map(|id| {
+                let name = offers[id].as_str();
+                (name, release.version(name).unwrap())
+            })
+            .collect::<Vec<_>>();
+        verify_transaction(&args, &packages)?;
+        return modules::with_quiesced(
+            settings,
+            config,
+            &locks,
+            state.requested_modules.iter().map(String::as_str),
+            || {
+                if !Command::new(APK).args(args).status()?.success()
+                    || !modules::release_versions(&packages)?
+                {
+                    return Err(invalid("APK did not complete the KedrTM module upgrades"));
+                }
+                Ok(())
+            },
+        );
+    }
+
+    if maintenance(settings) || installed()? != state.installed {
         return Err(invalid(
             "The installed KedrTM package changed before the update",
         ));
     }
-    let path = path
-        .to_str()
-        .ok_or_else(|| invalid("Invalid local APK path"))?;
-    let args = [
-        "--no-network",
-        "--allow-untrusted",
-        "--no-progress",
-        "add",
-        path,
-    ];
-    verify_transaction(&args)?;
+    if modules::release_updates(staged.release.as_ref())?.is_none() {
+        state.available = None;
+        return Err(invalid(
+            "An installed KedrTM module is newer than the GitHub release",
+        ));
+    }
+    verify_transaction(&args, &[(PACKAGE, version)])?;
     operating::require_terminal(settings, config)?;
     jobs::require_terminal(settings, config)?;
-    let status = Command::new(APK).args(args).status()?;
-    if !status.success()
+    if !Command::new(APK).args(args).status()?.success()
         || Path::new(TRANSACTION).exists()
         || installed()?.as_deref() != Some(version)
     {
@@ -460,16 +728,22 @@ pub(super) fn worker(settings: &Settings, config: &Path, fd: i32) -> io::Result<
     if !installing && state.phase != Phase::Checking {
         return Err(invalid("Invalid KedrTM update worker state"));
     }
-    let result = tokio::runtime::Builder::new_current_thread()
+    // Transport restart can resolve tunnel endpoints using its own runtime.
+    let staged = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .and_then(|runtime| runtime.block_on(update(settings, config, &mut state)));
+        .and_then(|runtime| runtime.block_on(stage_upgrade(&mut state)));
+    let result = staged.and_then(|candidate| match candidate {
+        Some(staged) => install_staged(settings, config, &mut state, staged),
+        None => Ok(()),
+    });
     state.phase = match (installing, result.is_ok()) {
         (false, _) => Phase::Idle,
         (true, true) => Phase::Complete,
         (true, false) => Phase::Failed,
     };
     state.checked_at = now();
+    state.requested_modules.clear();
     state.error = result.as_ref().err().map(ToString::to_string);
     storage::write_json(&path, &state)?;
     result
@@ -478,6 +752,30 @@ pub(super) fn worker(settings: &Settings, config: &Path, fd: i32) -> io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn module_update_accepts_only_the_requested_upgrades() {
+        let packages = [
+            ("kedrtm-module-xray", "0.4.1-r73"),
+            ("kedrtm-module-zapret", "0.4.1-r71"),
+        ];
+        let plan = "(1/2) Upgrading kedrtm-module-xray (0.4.1-r71 -> 0.4.1-r73)\n\
+                    (2/2) Upgrading kedrtm-module-zapret (0.4.1-r57 -> 0.4.1-r71)\n";
+        assert!(only_upgrades(plan, &packages));
+        assert!(!only_upgrades(plan, &packages[..1]));
+        assert!(!only_upgrades(
+            &plan.replace("-> 0.4.1-r71", "-> 0.4.1-r72"),
+            &packages
+        ));
+        assert!(!only_upgrades(
+            &plan.replace("Upgrading", "Downgrading"),
+            &packages
+        ));
+        assert!(!only_upgrades(
+            &(plan.to_owned() + "(3/3) Purging kmod-tun (6.12.112-r1)"),
+            &packages
+        ));
+    }
 
     #[test]
     fn selects_only_the_verified_apk_for_the_router_architecture() {
@@ -503,7 +801,18 @@ mod tests {
             digest: Some(format!("sha256:{}", "a".repeat(64))),
             size: 12,
         });
+        release.assets.push(Asset {
+            name: "kedrtm-module-amnezia-0.4.1-r1_aarch64_generic.apk".into(),
+            digest: Some(format!("sha256:{}", "a".repeat(64))),
+            size: 12,
+        });
         let modules = release.modules("aarch64_generic").unwrap();
+        assert_eq!(modules.version("kedrtm-module-amnezia"), Some("0.4.1-r1"));
+        assert!(
+            modules
+                .url("kedrtm-module-amnezia")
+                .ends_with("/v0.4.1-r73/kedrtm-module-amnezia-0.4.1-r1_aarch64_generic.apk")
+        );
         assert_eq!(modules.version("kedrtm-module-xray"), Some("0.4.1-r73"));
         assert!(modules.version("kedrtm-module-vpn").is_none());
         assert!(

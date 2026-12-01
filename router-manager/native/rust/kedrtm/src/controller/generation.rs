@@ -77,7 +77,9 @@ pub(super) fn prepare(
     candidate: &Path,
     previous: Option<&str>,
 ) -> io::Result<Value> {
-    let (raw, document) = policy::load_file(candidate)?;
+    let (raw, mut document) = policy::load_file(candidate)?;
+    let disabled = modules::disabled_methods(settings, &document)?;
+    policy::mask_module_methods(&mut document, &disabled);
     for method in document["methods"]
         .as_array()
         .unwrap()
@@ -104,6 +106,7 @@ pub(super) fn prepare(
         &raw,
         document,
         previous.as_deref(),
+        &disabled,
     )
 }
 
@@ -115,6 +118,7 @@ fn create_generation(
     raw: &[u8],
     mut document: Value,
     previous: Option<&Path>,
+    disabled: &std::collections::BTreeSet<String>,
 ) -> io::Result<Value> {
     let local_policy = directory.join("policy.json");
     // Readers require the manifest, which is published after these files.
@@ -202,13 +206,19 @@ fn create_generation(
     };
     metadata.write(&directory.join("capture.nft"), firewall.as_bytes())?;
     let token = storage::uuid()?;
-    let launch = json!({
+    let mut launch = json!({
         "generation":id,
         "transparent":transparent,"control":api,"control_token":token,
         "socks":socks,"dns":dns,"lan_dns":settings.lan_dns,"dns_check_name":settings.dns_check_name,
         "journal":true,
         "fakeip_cache":settings.fakeip_cache,"listeners":registry,
     });
+    if modules::modular(settings) {
+        launch["journal_on_demand"] = json!(true);
+    }
+    if !disabled.is_empty() {
+        launch["module_disabled_methods"] = json!(disabled);
+    }
     let launch_bytes = serde_json::to_vec(&launch)?;
     metadata.write(&directory.join("launch.json"), &launch_bytes)?;
     let mut digests = BTreeMap::from([
@@ -252,7 +262,8 @@ pub(super) fn source(
     {
         return Ok(bytes);
     }
-    seeds.get(item)?
+    seeds
+        .get(item)?
         .ok_or_else(|| invalid("A remote catalog requires a working snapshot"))
 }
 
@@ -307,7 +318,9 @@ impl Generation {
                 "lan_dns",
                 "dns_check_name",
                 "journal",
+                "journal_on_demand",
                 "fakeip_cache",
+                "module_disabled_methods",
             ]
             .iter()
             .all(|key| next_launch[*key] == before_launch[*key]))

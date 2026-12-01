@@ -10,7 +10,7 @@ const ciphers = ['aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm', 'chacha20-ietf-pol
     '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305'];
 const secrets = new Set(['uuid', 'password', 'private_key', 'private_key_passphrase', 'shadow_password', 'reality_public_key', 'reality_short_id']);
 
-function make(kind) {
+function make(kind, compat) {
     const controls = {};
     const fields = {};
     const clear = {};
@@ -57,7 +57,11 @@ function make(kind) {
     if (kind === 'vless') choice('flow', _('Поток VLESS'), [['', _('Стандартный')], 'xtls-rprx-vision']);
     if (kind === 'vmess') {
         choice('security', _('Шифрование VMess'), ['auto', 'aes-128-gcm', 'chacha20-poly1305', 'none', 'zero']);
-        field('alter_id', 'Alter ID', {type: 'number', min: '0', max: '65535'}).value = 0;
+        if (compat !== undefined) {
+            const alterId = field('alter_id', 'Alter ID', {type: 'number', min: '0', max: '65535'});
+            alterId.value = 0;
+            alterId.disabled = !compat;
+        }
     }
     if (kind === 'shadowsocks' || kind === 'shadowtls') choice('method', _('Шифр Shadowsocks'), ciphers);
     if (['http', 'socks', 'ssh'].includes(kind)) text('username', _('Имя пользователя'), kind === 'ssh');
@@ -69,7 +73,9 @@ function make(kind) {
         text('private_key_passphrase', _('Пароль ключа SSH'));
     }
     if (kind === 'shadowtls') {
-        choice('shadow_version', _('Версия ShadowTLS'), ['1', '2', '3'], '3');
+        const version = choice('shadow_version', _('Версия ShadowTLS'),
+            compat === undefined ? ['1', '2'] : ['1', '2', '3'], compat ? '3' : '2');
+        if (compat === false) version.options[2].disabled = true;
         text('shadow_password', _('Пароль ShadowTLS'));
     }
     if (kind === 'vless') {

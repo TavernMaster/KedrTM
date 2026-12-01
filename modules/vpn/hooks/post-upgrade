@@ -1,0 +1,4 @@
+#!/bin/sh
+if /etc/init.d/kedrtm-vpn running; then
+    /etc/init.d/kedrtm-vpn restart
+fi

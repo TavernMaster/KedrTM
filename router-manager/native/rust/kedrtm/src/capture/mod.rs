@@ -533,15 +533,33 @@ pub(crate) fn firewall(document: &Value) -> Result<String, &'static str> {
         writeln!(intent, "  meta mark & 0x3f000000 == {mark:#x} ct mark set (ct mark & 0xc07fffff) | {mark:#x} meta mark set (meta mark & 0xc0ffffff) | 0x00200000 return").unwrap();
     }
     let (outgoing, incoming) = nfqueue_rules(document, wan);
+    let (store_profile, load_profile) = zapret_profile_marks();
     Ok(FIREWALL
         .replace("@LAN_DEVICES@", &distinct(lan).join(", "))
         .replace("@LAN_SUBNETS@", &distinct(subnets).join(", "))
         .replace("@ZAPRET_INTENT@", &intent)
+        .replace("@ZAPRET_STORE_PROFILE@", &store_profile)
+        .replace("@ZAPRET_LOAD_PROFILE@", &load_profile)
         .replace("@WAN@", wan)
         .replace("@PORT@", &port.to_string())
         .replace("@BLOCK_QUIC@", block)
         .replace("@DPI_OUT@", &outgoing)
         .replace("@DPI_IN@", &incoming))
+}
+
+fn zapret_profile_marks() -> (String, String) {
+    use crate::transport::zapret::{PRESETS, PROFILE_MASK, mark_at};
+    let preserve = !PROFILE_MASK;
+    let mut store = String::new();
+    let mut load = String::new();
+    for (index, _) in PRESETS.iter().enumerate() {
+        let mark = mark_at(index);
+        writeln!(store, "  meta mark & {PROFILE_MASK:#x} == {mark:#x} ct mark set (ct mark & {preserve:#x}) | {mark:#x} return").unwrap();
+        writeln!(load, "  ct mark & {PROFILE_MASK:#x} == {mark:#x} meta mark set (meta mark & {preserve:#x}) | {mark:#x} return").unwrap();
+    }
+    writeln!(store, "  ct mark set ct mark & {preserve:#x}").unwrap();
+    writeln!(load, "  meta mark set meta mark & {preserve:#x}").unwrap();
+    (store, load)
 }
 
 fn distinct(values: Vec<String>) -> Vec<String> {

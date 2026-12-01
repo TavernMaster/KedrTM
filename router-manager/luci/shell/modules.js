@@ -10,6 +10,7 @@ const changeModule = rpc.declare({object: 'luci.kedrtm', method: 'module_action'
 
 const labels = {
     'vpn': [_('VPN-сервер'), _('VLESS + REALITY + XHTTP, пользователи и подписки')],
+    journal: [_('Журнал'), _('Подключения, DNS-запросы и история сбоев')],
     'xray-rust': ['xray-rust', _('VLESS, VMess, Trojan и другие прокси')],
     telegram_ws: ['Telegram WS', _('Транспорт Telegram через WebSocket')],
     amnezia: ['AmneziaWG', _('Туннели AmneziaWG')],
@@ -18,10 +19,7 @@ const labels = {
     compat: [_('Расшир. протоколы'), '']
 };
 const extraProtocols = ['AnyTLS', _('SSH-прокси'), 'ShadowTLS v3', _('VMess с AlterID > 0')];
-const actions = {
-    install: _('Установить'), update: _('Обновить'),
-    remove: _('Удалить')
-};
+const removeLabel = _('Удалить');
 
 function bytes(value) {
     if (typeof value !== 'number') return '—';
@@ -75,7 +73,7 @@ function render(initial, options = {}) {
         E('div', {class: 'kedrtm-modules-storage'}, [diskMeter.node, ramMeter.node]), feedback, cards
     ]);
     let state = initial, pending = false, visible = false, timer,
-        readError = initial.error || '', indexError = '', loadSequence = 0, progress;
+        readError = initial.error || '', loadSequence = 0, progress;
 
     function endProgress() { progress?.end(); progress = null; }
 
@@ -100,11 +98,11 @@ function render(initial, options = {}) {
     }
 
     function announce() {
-        const indexFailed = ['failed', 'interrupted'].includes(state.index?.phase);
-        const error = readError || (indexFailed ? _('Ошибка обновления репозиториев') : indexError);
+        const error = readError || (state.release_error ? _('Не удалось проверить GitHub Releases') : '');
+        const message = error || (state.release_checking ? _('Проверка GitHub Releases…') : '');
         feedback.classList.toggle('error', Boolean(error));
-        if (feedback.textContent !== error) feedback.textContent = error;
-        feedback.title = indexFailed && !readError ? state.index.error || error : error;
+        if (feedback.textContent !== message) feedback.textContent = message;
+        feedback.title = readError || state.release_error || '';
     }
 
     function draw() {
@@ -112,33 +110,42 @@ function render(initial, options = {}) {
         cards.replaceChildren(...state.modules.map(function(row) {
             const [label, summary] = labels[row.id] || [row.id, ''];
             const current = row.installed;
-            const candidate = row.available;
-            const releaseUpgrade = row.release_upgrade;
+            const release = current ? row.release_upgrade : row.release;
             const currentSize = current?.['installed-size'];
-            const nextSize = candidate?.['installed-size'] ?? row.release_bytes;
-            const disk = current && row.upgrade && currentSize !== nextSize
+            const nextSize = row.available?.version === release?.version
+                ? row.available?.['installed-size'] : undefined;
+            const disk = current && row.release_upgrade && nextSize != null && currentSize !== nextSize
                 ? _('%s → %s').format(bytes(currentSize), bytes(nextSize))
-                : bytes(current ? currentSize : nextSize);
+                : bytes(current ? currentSize : nextSize ?? row.release_bytes);
             const dependencies = row.id === 'compat' ? ['xray-rust'] : (row.dependencies || []);
             const dependencySizes = [
                 row.dependency_bytes ? _('%s установлено').format(bytes(row.dependency_bytes)) : '',
                 row.additional_dependency_bytes ? _('%s потребуется').format(bytes(row.additional_dependency_bytes)) : ''
             ].filter(Boolean);
-            const updateBlock = row.in_use ? (row.id === 'vpn'
+            const inUse = row.in_use ? (row.id === 'vpn'
                 ? _('Остановите VPN-сервер.')
                 : _('Остановите методы и примените маршрутизацию.')) : '';
-            const removeBlock = updateBlock || (row.configured ? _('Остановите методы модуля.') : '');
+            const removeBlock = inUse || (row.configured ? _('Остановите методы модуля.') : '');
             const controls = [];
-            if (!current) {
-                controls.push(button(actions.install, () => submit(row.id, 'install', candidate?.version),
-                    active() || !candidate, candidate ? '' : _('Пакет отсутствует в подключённых репозиториях APK.')));
-            } else {
-                if (row.upgrade) controls.push(button(actions.update,
-                    () => submit(row.id, 'update', candidate.version), active() || !!updateBlock, updateBlock));
-                controls.push(button(actions.remove, () => {
+            let toggle = '';
+            if (current) {
+                const enabled = row.enabled !== false;
+                toggle = E('button', {type: 'button', class: 'kedrtm-power-switch', role: 'switch',
+                    'aria-checked': String(enabled), 'aria-label': label,
+                    title: enabled ? _('Выключить модуль') : _('Включить модуль'),
+                    click: () => change(row.id, enabled ? 'disable' : 'enable', '',
+                        enabled ? _('Выключение модуля') : _('Включение модуля'))},
+                    E('span', {class: 'kedrtm-power-track', 'aria-hidden': 'true'}));
+                toggle.disabled = active() || !row.ready;
+                controls.push(button(removeLabel, () => {
                     if (removeBlock) explainRemoval(label, removeBlock, row.id);
                     else confirmRemove(row.id, label);
                 }, active(), removeBlock));
+            } else {
+                const candidate = row.release || row.available;
+                const source = row.release && row.available?.version !== row.release.version ? 'install-release' : 'install';
+                controls.push(button(_('Установить'), () => change(row.id, source, candidate.version, _('Установка модуля')),
+                    active() || !candidate, candidate ? '' : _('Пакет пока недоступен')));
             }
             const details = [
                 [_('Диск'), disk],
@@ -153,22 +160,23 @@ function render(initial, options = {}) {
                     row.ready ? current.version : _('Восстановите пакет'))
                 : E('span', {class: 'kedrtm-module-dot', role: 'img',
                     title: _('Не установлен'), 'aria-label': _('Не установлен')});
-            const upgradeClass = row.upgrade || releaseUpgrade ? ' kedrtm-module-has-update' : '';
-            return E('article', {class: 'cbi-section kedrtm-module-card' + upgradeClass, 'data-module': row.id}, [
+            const upgradeClass = row.release_upgrade ? ' kedrtm-module-has-update' : '';
+            return E('article', {class: 'cbi-section kedrtm-module-card' + upgradeClass, 'data-module': row.id,
+                'data-module-off': String(current && row.enabled === false)}, [
                 E('div', {class: 'kedrtm-module-title'}, [
-                    E('h3', {}, label), status
+                    E('h3', {}, label), E('div', {class: 'kedrtm-module-title-controls'}, [status, toggle])
                 ]),
-                summary ? E('p', {class: 'kedrtm-module-summary'}, summary) : '',
-                row.id === 'compat' ? E('ul', {class: 'kedrtm-module-protocols'},
-                    extraProtocols.map(protocol => E('li', {}, protocol))) : '',
+                E('div', {class: 'kedrtm-module-description'}, row.id === 'compat'
+                    ? E('ul', {class: 'kedrtm-module-protocols'},
+                        extraProtocols.map(protocol => E('li', {}, protocol)))
+                    : summary),
                 E('dl', {class: 'kedrtm-module-size'}, details.flatMap(([term, value]) =>
                     [E('dt', {}, term), E('dd', {}, value)])),
-                row.upgrade ? E('p', {class: 'kedrtm-module-update'}, _('Доступна версия %s').format(candidate.version)) : '',
-                releaseUpgrade ? E('p', {class: 'kedrtm-module-update'},
-                    E('a', {href: releaseUpgrade.url}, _('Версия %s в GitHub Releases').format(releaseUpgrade.version))) : '',
-                !current && !candidate && !busy(state.index)
-                    ? E('p', {class: 'kedrtm-module-note'}, _('Нет в репозиториях')) : '',
-                E('div', {class: 'kedrtm-module-actions'}, controls)
+                E('div', {class: 'kedrtm-module-footer'}, [
+                    row.release_upgrade ? E('p', {class: 'kedrtm-module-update'},
+                        _('Доступна версия %s').format(release.version)) : '',
+                    E('div', {class: 'kedrtm-module-actions'}, controls)
+                ])
             ]);
         }));
     }
@@ -187,27 +195,15 @@ function render(initial, options = {}) {
             if (!visible || sequence !== loadSequence) return;
             if (!Array.isArray(reply.modules)) throw new Error(_('Неверный список модулей.'));
             readError = '';
-            const redraw = busy(reply.job) !== busy(state.job) || busy(reply.index) !== busy(state.index) ||
+            const redraw = busy(reply.job) !== busy(state.job) || reply.release_checking !== state.release_checking ||
+                reply.release_error !== state.release_error ||
                 JSON.stringify(reply.modules) !== JSON.stringify(state.modules);
             state = reply;
+            options.onModulesChange?.(state.modules);
             if (!busy(state.job)) finishProgress(jobError(state.job));
             updateMeters();
             if (redraw) draw();
             else announce();
-            if (state.index_due && !active()) {
-                try {
-                    const index = verify(await changeModule('', 'refresh-index', ''));
-                    if (!visible || sequence !== loadSequence) return;
-                    indexError = '';
-                    const wasBusy = busy(state.index);
-                    state.index = index;
-                    if (busy(index) !== wasBusy) draw();
-                } catch (error) {
-                    if (!visible || sequence !== loadSequence) return;
-                    indexError = error.message;
-                }
-                announce();
-            }
         } catch (error) {
             if (!visible || sequence !== loadSequence) return;
             if (progress) finishProgress(error.message);
@@ -215,18 +211,17 @@ function render(initial, options = {}) {
             announce();
         }
         if (visible && sequence === loadSequence)
-            timer = setTimeout(() => { if (node.isConnected) refresh(); }, active() || busy(state.index) ? 1600 : 30000);
+            timer = setTimeout(() => { if (node.isConnected) refresh(); }, active() || state.release_checking ? 1600 : 30000);
     }
 
-    function submit(module, action, version) {
+    function change(module, action, version, title) {
         if (active()) return;
         ++loadSequence;
         clearTimeout(timer);
         pending = true;
-        const title = {install: _('Установка модуля'), update: _('Обновление модуля'), remove: _('Удаление модуля')}[action];
         progress = operation.begin(title, (labels[module] || [module])[0]);
         draw();
-        return changeModule(module, action, version || '').then(verify).then(function(job) {
+        return changeModule(module, action, version).then(verify).then(function(job) {
             state.job = job;
             if (!busy(job)) finishProgress(jobError(job));
         }).catch(function(error) {
@@ -253,7 +248,7 @@ function render(initial, options = {}) {
             E('p', {}, _('Настройки профилей и общие пакеты OpenWrt сохранятся.')),
             E('div', {class: 'right'}, [
                 button(_('Отмена'), ui.hideModal), ' ',
-                button(actions.remove, () => { ui.hideModal(); submit(id, 'remove', ''); })
+                button(removeLabel, () => { ui.hideModal(); change(id, 'remove', '', _('Удаление модуля')); })
             ])
         ]);
     }
@@ -266,6 +261,7 @@ function render(initial, options = {}) {
 }
 
 return baseclass.extend({
+    name(id) { return labels[id]?.[0] || id; },
     load() { return readModules().then(verify).catch(error => ({modules: [], error: error.message})); },
     render
 });

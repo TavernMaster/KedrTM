@@ -15,7 +15,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::{Instant, timeout_at};
 use tokio_rustls::TlsConnector;
 
-pub(super) const BENCHMARK_MARK: u32 = 0x0004_0000;
+pub(super) const BENCHMARK_MARK: u32 = 0x0010_0000;
 const MARK: u32 = BYPASS_MARK | DIRECT_MARK | BENCHMARK_MARK;
 const HEADER_MAX: usize = 8192;
 
@@ -108,15 +108,17 @@ impl Concrete {
                 Ok(Err(_)) => return "tls_failed",
             };
             sample["certificate_verified"] = json!(true);
-            timeout_at(until, head(&mut stream, &self.target)).await
+            timeout_at(until, response_status(&mut stream, &self.target)).await
         } else {
             let mut stream = stream;
-            timeout_at(until, head(&mut stream, &self.target)).await
+            timeout_at(until, response_status(&mut stream, &self.target)).await
         };
         match status {
             Ok(Ok(status)) => {
                 sample["http_status"] = json!(status);
-                let success = (200..400).contains(&status);
+                let success = (200..400).contains(&status)
+                    || self.target.protocol == "tls"
+                        && matches!(status, 401 | 403 | 404 | 405 | 429);
                 sample["success"] = json!(success);
                 if success {
                     "verified_response"
@@ -155,7 +157,7 @@ fn source_socket(wan: &str, endpoint: SocketAddrV4) -> io::Result<(Socket, Socke
     Ok((stream, source))
 }
 
-async fn head(
+async fn response_status(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
     target: &Target,
 ) -> io::Result<u16> {
@@ -165,7 +167,7 @@ async fn head(
         target.host.clone()
     };
     stream.write_all(format!(
-        "HEAD / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: KedrTM-Benchmark/1\r\nConnection: close\r\n\r\n"
+        "GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: KedrTM-Benchmark/1\r\nConnection: close\r\n\r\n"
     ).as_bytes()).await?;
     let mut header = Vec::new();
     let mut buffer = [0; 2048];

@@ -2,7 +2,7 @@ use crate::capture::BYPASS_MARK;
 use crate::transport::carrier::{self, Carrier};
 use crate::transport::profiles::{SavedProfile, invalid};
 use crate::transport::ss192;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -31,14 +31,19 @@ pub(crate) fn requires_module(vault: &Path, method: &Value) -> io::Result<bool> 
         .as_str()
         .ok_or_else(|| invalid("Missing proxy credential reference"))?;
     let profile = SavedProfile::open(vault, reference, kind)?;
-    Ok(match kind {
+    Ok(profile_requires_module(kind, profile.fields()))
+}
+
+pub(crate) fn profile_requires_module(kind: &str, fields: &Map<String, Value>) -> bool {
+    match kind {
         "shadowtls" => !matches!(
-            profile.value("shadow_version").and_then(Value::as_u64),
+            fields.get("shadow_version").and_then(Value::as_u64),
             Some(1 | 2)
         ),
-        "vmess" => alter_id(&profile) != 0,
-        _ => true,
-    })
+        "vmess" => fields.get("alter_id").and_then(Value::as_u64).unwrap_or(0) != 0,
+        "anytls" | "ssh" => true,
+        _ => false,
+    }
 }
 
 pub fn legacy_upgrade(profile: &SavedProfile) -> bool {

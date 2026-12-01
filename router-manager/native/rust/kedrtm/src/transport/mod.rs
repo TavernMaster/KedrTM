@@ -6,3 +6,4 @@ pub(crate) mod ss192;
 pub(crate) mod supervisor;
 pub(crate) mod upstream;
 pub(crate) mod xray_config;
+pub(crate) mod zapret;

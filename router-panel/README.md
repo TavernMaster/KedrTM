@@ -1,6 +1,6 @@
 # Router connection panel
 
-Open **Services → KedrTM** in LuCI. The dashboard is the final **Журнал** tab of the unified manager; switching tabs retains its view and collector history. The dashboard uses the LuCI navigation and login; there is no separate website on port 9091. The collector runs entirely on the router, starts automatically, and observes traffic without changing routing settings.
+Install and enable the [Journal module](../modules/journal/README.md) in **Services → KedrTM → Модули**. The **Журнал** tab uses the LuCI session and navigation. Switching tabs retains the dashboard view and collector history. The collector runs on the router while the module is enabled, independently of routing settings.
 
 Standalone installations run the Rust collector at
 `/opt/router-panel/router-panel panel-run` with the Rust `kedrtm-panel` RPC

@@ -1,4 +1,4 @@
-use super::super::{Settings, openwrt};
+use super::super::{Settings, modules, openwrt};
 use super::icons::{Icons, Target};
 use crate::{
     catalog::{self, Format, storage},
@@ -27,9 +27,16 @@ pub(super) fn project(settings: &Settings, document: &Value) -> Value {
 
 pub(super) fn project_with_icons(settings: &Settings, document: &Value, icons: &Icons) -> Value {
     let mut methods = vec![json!({"id":"direct","label":"DIRECT","kind":"direct","enabled":true})];
+    let blocked = modules::disabled_methods(settings, document).unwrap_or_default();
     methods.extend(document["methods"].as_array().unwrap().iter().map(|row| {
-        let mut view = pick(row, &["id", "label", "kind", "enabled"]);
+        let mut view = pick(
+            row,
+            &["id", "label", "kind", "managed", "enabled", "strategy"],
+        );
         icons.project(Target::Proxy, row, &mut view);
+        if row["id"].as_str().is_some_and(|id| blocked.contains(id)) {
+            view["module_disabled"] = json!(true);
+        }
         view
     }));
     let mut selected = HashMap::new();
@@ -109,6 +116,7 @@ pub(super) fn project_with_icons(settings: &Settings, document: &Value, icons: &
                         "failover",
                         "kill_switch",
                         "disabled_methods",
+                        "zapret_strategies",
                     ],
                 );
                 route
@@ -116,6 +124,9 @@ pub(super) fn project_with_icons(settings: &Settings, document: &Value, icons: &
                     .unwrap()
                     .extend(values.as_object().unwrap().clone());
                 route["order"] = json!(index);
+                if network == "udp" {
+                    route.as_object_mut().unwrap().remove("zapret_strategies");
+                }
                 route["explicit"] = json!(true);
                 if row.get("failover").is_some() && row.get("kill_switch").is_none() {
                     route["kill_switch"] = json!(false);

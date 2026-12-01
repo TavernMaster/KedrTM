@@ -15,6 +15,7 @@ use std::sync::{
     },
 };
 use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 const LIMIT: usize = 3200;
@@ -29,6 +30,60 @@ pub(crate) struct Book {
     instance: String,
     table: Mutex<Table>,
     versions: Mutex<Versions>,
+}
+
+// The OpenWrt collector samples every two seconds. It keeps this lease
+// alive while the optional service is running.
+const COLLECTOR_LEASE: Duration = Duration::from_secs(8);
+
+pub(crate) enum Recorder {
+    Always(Arc<Book>),
+    OnDemand(Mutex<Option<(Instant, Arc<Book>)>>),
+}
+
+impl Recorder {
+    pub fn new(on_demand: bool) -> io::Result<Self> {
+        if on_demand {
+            return Ok(Self::OnDemand(Mutex::default()));
+        }
+        Ok(Self::Always(Arc::new(Book::new()?)))
+    }
+
+    pub fn active(&self) -> Option<Arc<Book>> {
+        match self {
+            Self::Always(book) => Some(book.clone()),
+            Self::OnDemand(lease) => {
+                let mut lease = lease.lock().unwrap();
+                if lease
+                    .as_ref()
+                    .is_some_and(|(expiry, _)| Instant::now() >= *expiry)
+                {
+                    *lease = None;
+                }
+                lease.as_ref().map(|(_, book)| book.clone())
+            }
+        }
+    }
+
+    pub fn sample(&self, first: bool) -> io::Result<Arc<Book>> {
+        match self {
+            Self::Always(book) => Ok(book.clone()),
+            Self::OnDemand(lease) => {
+                let mut lease = lease.lock().unwrap();
+                let now = Instant::now();
+                if !first
+                    && let Some((expiry, book)) = lease.as_mut()
+                    && now < *expiry
+                {
+                    *expiry = now + COLLECTOR_LEASE;
+                    return Ok(book.clone());
+                }
+                let book = Arc::new(Book::new()?);
+                *lease = Some((now + COLLECTOR_LEASE, book.clone()));
+                Ok(book)
+            }
+        }
+    }
 }
 
 #[derive(Default)]

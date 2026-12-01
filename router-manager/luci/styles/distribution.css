@@ -57,7 +57,6 @@
 .kedrtm-probe-dot[data-tone=good]{background:#228751}
 .kedrtm-probe-dot[data-tone=partial]{background:#d4a016}
 .kedrtm-probe-dot[data-tone=bad]{background:#d84045}
-.kedrtm-journal-probe-failures{padding:12px 18px;background:var(--k-soft);color:var(--k-ink)}
 .kedrtm .kedrtm-add-rule{display:grid;grid-template-columns:20px auto;place-content:center;align-items:center;gap:8px;min-height:72px;margin:0;border-style:dashed;border-radius:13px;font-weight:650}
 .kedrtm-add-rule svg{width:20px;height:20px}
 .kedrtm-page .kedrtm-rule-picker{display:grid;gap:5px;max-height:min(48vh,28rem);overflow:auto;padding:2px}

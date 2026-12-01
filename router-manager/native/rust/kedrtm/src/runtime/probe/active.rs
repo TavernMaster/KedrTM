@@ -143,7 +143,15 @@ async fn measure_group(state: Arc<RuntimePlan>, group: Arc<Targets>) -> io::Resu
         let group = group.clone();
         let targets = selected.clone();
         workers.spawn(async move {
-            let sample = measure_path(&state, method, group.resolver.as_ref(), &targets).await;
+            let zapret_mark = group.zapret_marks.get(&method).copied();
+            let sample = measure_path(
+                &state,
+                method,
+                group.resolver.as_ref(),
+                &targets,
+                zapret_mark,
+            )
+            .await;
             (index, sample)
         });
     }
@@ -167,6 +175,7 @@ async fn measure_group(state: Arc<RuntimePlan>, group: Arc<Targets>) -> io::Resu
                 "direct".to_owned(),
                 group.resolver.as_ref(),
                 &selected,
+                None,
             )
             .await,
         );
@@ -219,6 +228,7 @@ async fn measure_path(
     method: String,
     resolver: Option<&Value>,
     targets: &[ProbeTarget],
+    zapret_mark: Option<u32>,
 ) -> Measurement {
     let mut sample = Measurement::new(method);
     let mut total = Duration::ZERO;
@@ -235,6 +245,7 @@ async fn measure_path(
             &destination,
             tls_name,
             true,
+            zapret_mark,
         )
         .await
         {
@@ -269,6 +280,7 @@ pub(super) async fn sample_once(
     destination: &Target,
     tls_name: Option<&str>,
     verify_http: bool,
+    zapret_mark: Option<u32>,
 ) -> Outcome {
     let _slot = state
         .probe_slots
@@ -278,7 +290,7 @@ pub(super) async fn sample_once(
         .expect("probe slots stay open");
     let check = async {
         let begin = Instant::now();
-        let stream = dial_method(state, method, resolver, destination).await?;
+        let stream = dial_method(state, method, resolver, destination, zapret_mark).await?;
         if let Some(name) = tls_name {
             let delay = verify_tls(state.dns.tls(), stream, name, verify_http, begin).await?;
             return Ok::<_, io::Error>(Outcome::Passed(delay));

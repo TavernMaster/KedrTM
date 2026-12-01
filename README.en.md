@@ -16,8 +16,9 @@ KedrTM manages routing, DNS, and proxies through the OpenWrt web interface.
 3. Open your router's web interface and go to **Services → KedrTM**.
 
 The installer detects the firmware architecture and installs the main KedrTM
-package. Choose optional components in the **Modules** tab. Connect a module
-repository to enable installation from that tab. [Module repository setup (Russian)](router-manager/package/RUST-MODULES.md#установка-и-обновление)
+package. The **Modules** tab shows installed components and available updates.
+The **Rules** tab groups lists by category. Search opens matching categories,
+and the **Add** button next to the filter creates a rule.
 
 ## Updates and repair
 

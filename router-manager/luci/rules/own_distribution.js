@@ -5,9 +5,10 @@
 'require routermanager.dns_editor_v1 as dnsEditor';
 'require routermanager.jobs_v13 as jobs';
 'require routermanager.activation_v10 as activation';
-'require routermanager.catalog_display_v4 as display';
+'require routermanager.catalog_display_v5 as display';
 'require routermanager.rule_icons_v9 as icons';
 'require routermanager.proxy_card_v18 as proxyCard';
+'require routermanager.benchmark_v10 as benchmark';
 
 const read = rpc.declare({nobatch: true, object: 'luci.kedrtm', method: 'routing_read'});
 const probeStatus = rpc.declare({nobatch: true, object: 'luci.kedrtm', method: 'route_probe_status'});
@@ -119,7 +120,11 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
             const disabled = assignedProxies(next).filter(id => next.disabled_methods?.includes(id));
             if (disabled.length) next.disabled_methods = disabled;
             else delete next.disabled_methods;
-            const fields = ['method', 'explicit', 'exclude_devices', 'force_tcp', 'dns', 'failover', 'kill_switch', 'disabled_methods'];
+            const overrides = Object.entries(next.zapret_strategies || {}).filter(([id]) => assignedProxies(next).includes(id));
+            if (overrides.length) next.zapret_strategies = Object.fromEntries(overrides.sort(([left], [right]) => left.localeCompare(right)));
+            else delete next.zapret_strategies;
+            const fields = ['method', 'explicit', 'exclude_devices', 'force_tcp', 'dns', 'failover', 'kill_switch',
+                'disabled_methods', 'zapret_strategies'];
             if (fields.every(name => JSON.stringify(next[name] ?? null) === JSON.stringify(saved[name] ?? null))) drafts.delete(key);
             else drafts.set(key, {item, protocol, ...next});
         }
@@ -130,9 +135,11 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
         const removed = new Set(groups.filter(group => removedRules.has(group.id))
             .flatMap(group => group.sources.map(item => item.id)));
         const edits = [...drafts.values()].filter(({item}) => !removed.has(item.id))
-            .map(({item, protocol, explicit, method, exclude_devices, force_tcp, dns, failover, kill_switch, disabled_methods}) =>
+            .map(({item, protocol, explicit, method, exclude_devices, force_tcp, dns, failover, kill_switch, disabled_methods, zapret_strategies}) =>
             ({operation: 'assign', catalog: item.id, network: protocol, method: explicit ? method : null,
                 ...(explicit ? {exclude_devices, force_tcp, dns: dns ?? null, disabled_methods: disabled_methods ?? null} : {}),
+                ...(explicit && protocol === 'tcp' && (zapret_strategies || item.tcp.zapret_strategies)
+                    ? {zapret_strategies: zapret_strategies ?? null} : {}),
                 ...(failover ? {failover, kill_switch: !!kill_switch} : {})}));
         const matched = new Map();
         const combined = new Set();
@@ -585,7 +592,7 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
     }
 
     function isProxyAssignable(id) {
-        return id !== 'direct' && methods.some(method => method.id === id && method.kind !== 'telegram_ws');
+        return id !== 'direct' && methods.some(method => method.id === id && method.kind !== 'telegram_ws' && !method.module_disabled);
     }
 
     function bindProxyDrag(card, id, rule = null) {
@@ -704,7 +711,7 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
         const id = dot.dataset.proxyStatus;
         decorateDot(dot, sources, id, paused ? _('Прокси выключен для этого правила') : null);
         const value = paused ? null : latency(id, sources);
-        delay.textContent = value == null ? '—' : value + ' ' + _('мс');
+        if (delay) delay.textContent = value == null ? '—' : value + ' ' + _('мс');
     }
 
     async function pollProbes() {
@@ -776,11 +783,13 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
         const disabled = busy();
         const routes = allRoutes(group);
         const routeUsesProxy = ({route}) => assignedProxies(route).some(id =>
-            !route.disabled_methods?.includes(id) && methodsById.get(id)?.enabled !== false);
+            !route.disabled_methods?.includes(id) && methodsById.get(id)?.enabled !== false && !methodsById.get(id)?.module_disabled);
+        const moduleInactive = entries.length > 0 && entries.every(id => methodsById.get(id)?.module_disabled);
         const allPaused = entries.length > 0 && !routes.some(routeUsesProxy);
         const direct = allPaused ? protocols : protocols.filter(protocol => {
             const rows = routes.filter(row => row.protocol === protocol);
-            return rows.some(({route}) => route.disabled_methods?.length) && !rows.some(routeUsesProxy);
+            return rows.some(({route}) => route.disabled_methods?.length
+                || assignedProxies(route).some(id => methodsById.get(id)?.module_disabled)) && !rows.some(routeUsesProxy);
         });
         const toggle = E('input', {type: 'checkbox', role: 'switch', 'aria-label': 'KillSwitch'});
         toggle.checked = sources.every(source => source.kill);
@@ -803,17 +812,18 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
 
         const priorities = E('ol', {class: 'kedrtm-proxy-chain', 'aria-label': _('Порядок прокси')}, entries.map((id, index) => {
             const method = methodsById.get(id);
+            const moduleDisabled = !!method?.module_disabled;
             const label = names.get(id) || id;
             const assigned = sources.filter(source => source.entries.includes(id));
             const ids = assigned.map(source => source.item.id);
             const proxyRoutes = routes.filter(({route}) => assignedProxies(route).includes(id));
-            const enabled = proxyRoutes.filter(({route}) => !route.disabled_methods?.includes(id));
+            const enabled = moduleDisabled ? [] : proxyRoutes.filter(({route}) => !route.disabled_methods?.includes(id));
             const paused = enabled.length === 0;
             const useProxy = E('input', {type: 'checkbox', role: 'switch', 'data-rule-proxy-enabled': id,
                 'aria-label': _('Использовать прокси в этом правиле') + ' · ' + label});
             useProxy.checked = enabled.length === proxyRoutes.length;
             useProxy.indeterminate = !paused && !useProxy.checked;
-            useProxy.disabled = disabled;
+            useProxy.disabled = disabled || moduleDisabled;
             useProxy.addEventListener('change', () => {
                 if (busy()) return;
                 stage(proxyRoutes.map(row => {
@@ -827,20 +837,21 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
             const localSwitch = E('label', {class: 'kedrtm-switch kedrtm-rule-proxy-switch',
                 title: _('Использовать прокси в этом правиле')}, useProxy);
             const dot = E('span', {class: 'kedrtm-probe-dot', role: 'img', 'data-proxy-status': id});
-            const delay = E('span', {class: 'kedrtm-proxy-latency', 'data-rule-proxy-latency': id,
+            const zapret = method?.kind === 'zapret' && method.managed;
+            const delay = zapret ? null : E('span', {class: 'kedrtm-proxy-latency', 'data-rule-proxy-latency': id,
                 title: _('Среднее время до первого ответа в клиентских соединениях или до подтверждения связи при проверке по этому правилу.')});
             const probeSources = [...new Set(enabled.map(({item}) => item.id))];
             proxyMeasurements.set(dot, {sources: probeSources, delay, paused});
             decorateRuleProxy(dot);
-            const link = E('a', {href: '#kedrtm-errors?' + new URLSearchParams({catalog: ids[0], method: id}), draggable: 'false',
+            const link = openJournal ? E('a', {href: '#kedrtm-errors?' + new URLSearchParams({catalog: ids[0], method: id}), draggable: 'false',
                 title: _('Открыть журнал сбоев'), click: event => {
-                    if (openJournal && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
                         event.preventDefault();
                         const catalog = ids.reduce((first, next) => (measurements[next]?.[id]?.failed || 0) >
                             (measurements[first]?.[id]?.failed || 0) ? next : first);
                         openJournal({catalog, method: id, catalogName: group.name, proxyName: label});
                     }
-                }}, label);
+                }}, label) : E('span', {}, label);
             const detach = proxyCard.button('detach', _('Отключить от правила'), () => {
                 if (busy()) return;
                 stage(assigned.flatMap(({item, entries, kill, configured}) => configured ?
@@ -860,8 +871,41 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
                 decorateRuleProxy(nodeDot);
                 return {dot: nodeDot, ruleLatency: nodeDelay};
             }) : null;
-            const tile = proxyCard.render(method, {name: link, dot, latency: delay, toggle: localSwitch, detach, children: servers});
+            let footer = delay;
+            if (zapret) {
+                const tcp = proxyRoutes.filter(row => row.protocol === 'tcp');
+                const values = [...new Set(tcp.map(({route}) => route.zapret_strategies?.[id] || null))];
+                const mixed = values.length > 1;
+                const strategy = mixed ? null : values[0];
+                const catalogs = [...new Set(tcp.map(({item}) => item.id))].sort();
+                const title = strategy ? _('Выбрано: %s').format(benchmark.label(strategy))
+                    : mixed ? _('В источниках выбраны разные пресеты') : _('Подобрать стратегию для правила');
+                footer = button(_('Подобрать'), () => {
+                    if (busy() || !catalogs.length) return;
+                    benchmark.open({method, ruleName: group.name, catalogs, strategy, mixed,
+                        applyLabel: active ? _('Применить') : _('Сохранить'),
+                        onSelect(preset, revision = data.revision) {
+                            if (busy() || revision !== data.revision) return false;
+                            stage(tcp.map(({item, protocol}) => {
+                                const route = current(item, protocol);
+                                const overrides = {...route.zapret_strategies};
+                                if (preset) overrides[id] = preset;
+                                else delete overrides[id];
+                                return {item, protocol, route: {...route, zapret_strategies: overrides}};
+                            }));
+                            return true;
+                        }});
+                }, {disabled: disabled || !catalogs.length, class: 'btn kedrtm-rule-benchmark-button',
+                    title: catalogs.length ? title : _('Запрет должен быть назначен для TCP'),
+                    'aria-label': _('Подобрать стратегию для %s').format(group.name), 'data-benchmark': 'open'});
+            }
+            const tile = proxyCard.render(method, {name: link, dot, latency: footer, toggle: localSwitch, detach, children: servers});
             tile.dataset.proxyId = id;
+            if (moduleDisabled) {
+                if (!moduleInactive) tile.dataset.moduleInactive = 'true';
+                tile.inert = true;
+                return tile;
+            }
             if (unsupported || !assigned.some(source => source.entries.length > 1) || !isProxyAssignable(id)) return tile;
             bindProxyDrag(tile, id, group.id);
             link.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
@@ -896,6 +940,10 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
                 E('div', {class: 'kedrtm-chain-tools'}, [settings, remove])]),
             grab
         ]);
+        if (moduleInactive) {
+            card.dataset.moduleInactive = 'true';
+            card.inert = true;
+        }
         grab.addEventListener('dragstart', event => {
             if (busy() || !event.dataTransfer) { event.preventDefault(); return; }
             draggedRule = {id: group.id, card, order: [...catalogCards.querySelectorAll('[data-catalog-chain]')]};
@@ -942,11 +990,7 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
         });
         const list = E('div', {class: 'kedrtm-rule-picker'});
         const empty = E('p', {role: 'status'}, available.length ? _('Правила не найдены.') : _('Все существующие правила уже добавлены.'));
-        const collections = new Map();
-        for (const group of available) {
-            if (!collections.has(group.collection)) collections.set(group.collection, []);
-            collections.get(group.collection).push(group);
-        }
+        const collections = display.collections(available);
         const choose = group => button([icons.rule(display.primary(group)), group.name], () => {
             if (busy()) return;
             if (!removedRules.delete(group.id)) {
@@ -965,11 +1009,10 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
         function showMatches() {
             const terms = searchTerms(search.value);
             const matching = [];
-            for (const [name, groups] of [...collections].sort(([a], [b]) => byName.compare(a, b))) {
-                const choices = groups.filter(group => matchesSearch(group.name, terms))
-                    .sort((a, b) => byName.compare(a.name, b.name));
+            for (const [name, groups] of collections) {
+                const choices = groups.filter(group => matchesSearch(group.name, terms));
                 if (!choices.length) continue;
-                const section = E('details', {class: 'kedrtm-rule-collection'}, [E('summary', {}, name),
+                const section = E('details', {class: 'kedrtm-rule-collection'}, [E('summary', {}, display.collectionLabel(name)),
                     E('div', {class: 'kedrtm-rule-choices'}, choices.map(choose))]);
                 section.open = !!terms.length;
                 matching.push(section);

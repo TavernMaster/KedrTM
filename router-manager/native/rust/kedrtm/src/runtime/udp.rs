@@ -1286,6 +1286,7 @@ async fn recover_session(
         let next = Route {
             method: method.to_owned(),
             resolver: resolver.clone(),
+            zapret_mark: None,
         };
         let until = deadline.min(Instant::now() + FAILOVER_ATTEMPT);
         if let Ok(Ok(session)) = time::timeout_at(
@@ -1312,18 +1313,22 @@ async fn open_session(
     route: &Route,
     matching: &mut Option<UdpMatchCursor>,
 ) -> io::Result<(Remote, Option<Recorded>)> {
-    let recorded = state.journal.as_ref().map(|journal| {
-        let published = state.published_routes();
-        let decision = published.udp_decision(flow, matching);
-        journal.start(
-            key.source,
-            key.destination.ip(),
-            flow,
-            &route.method,
-            decision.catalog,
-            state.policy(),
-        )
-    });
+    let recorded = state
+        .journal
+        .as_ref()
+        .and_then(crate::journal::Recorder::active)
+        .map(|journal| {
+            let published = state.published_routes();
+            let decision = published.udp_decision(flow, matching);
+            journal.start(
+                key.source,
+                key.destination.ip(),
+                flow,
+                &route.method,
+                decision.catalog,
+                state.policy(),
+            )
+        });
     let result = time::timeout(
         super::HANDSHAKE,
         open_remote(
@@ -1388,6 +1393,7 @@ mod tests {
             let route = Route {
                 method: "direct".to_owned(),
                 resolver: None,
+                zapret_mark: None,
             };
             Ok((
                 Upstream {

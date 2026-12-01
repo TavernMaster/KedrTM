@@ -24,6 +24,10 @@ impl<'a> Egress<'a> {
     }
 
     pub fn from_policy(policy: &'a Value, id: &str) -> io::Result<Self> {
+        Self::for_route(policy, id, None)
+    }
+
+    pub fn for_route(policy: &'a Value, id: &str, profile_mark: Option<u32>) -> io::Result<Self> {
         let wan = policy["network"]["wan"].as_str().unwrap();
         if id == "direct" {
             return Ok(Self::direct(wan));
@@ -46,7 +50,7 @@ impl<'a> Egress<'a> {
                 let queue = u16::try_from(method["queue_num"].as_u64().unwrap()).unwrap();
                 Ok(Self {
                     interface: wan,
-                    mark: BYPASS_MARK | zapret_mark(queue),
+                    mark: BYPASS_MARK | zapret_mark(queue) | profile_mark.unwrap_or_default(),
                 })
             }
             _ => Err(io::Error::new(

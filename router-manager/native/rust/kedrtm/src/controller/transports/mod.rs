@@ -215,11 +215,13 @@ pub(super) fn resume_set(
     document: &Value,
     select: impl Fn(&Value) -> bool,
 ) -> io::Result<()> {
+    let blocked = super::modules::disabled_methods(settings, document)?;
     let mut pending: Vec<_> = document["methods"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|method| supported(method) && method["enabled"] != false && select(method))
+        .filter(|method| supported(method) && method["enabled"] != false
+            && !method["id"].as_str().is_some_and(|id| blocked.contains(id)) && select(method))
         .collect();
     let mut first_failure = None;
     while !pending.is_empty() {
@@ -359,6 +361,9 @@ pub(super) fn worker(settings: &Settings, ident: &str, fd: i32) -> io::Result<()
             .iter()
             .find(|row| row["id"] == ident)
             .ok_or_else(|| invalid("Managed proxy was removed"))?;
+        if job.action != "stop" && super::modules::disabled_methods(settings, &document)?.contains(ident) {
+            return Err(invalid("The KedrTM module is switched off"));
+        }
         change(settings, method, &job.revision, &job.action)
     })();
     job.phase = if result.is_ok() { "complete" } else { "failed" }.to_owned();
@@ -523,17 +528,17 @@ fn prepare(
         }
         "zapret" => {
             let queue = method["queue_num"].as_u64().unwrap() as u16;
-            let strategy = method["strategy"].as_str().unwrap_or("hostfakesplit");
-            let path = base.join(format!("nfqws-{token}.conf"));
-            let config = zapret_profile(strategy, queue, None)?;
-            storage::write(&path, config.as_bytes())?;
-            let staged = base.join(format!("nfqws-check-{token}.conf"));
-            storage::write(&staged, format!("{config}--dry-run\n").as_bytes())?;
-            super::openwrt::command(
-                "/opt/zapret-discord/nfqws2",
-                &[&format!("@{}", staged.display())],
-            )?;
-            plan["command"] = json!(["/opt/zapret-discord/nfqws2", format!("@{}", path.display())]);
+            let strategy = method["strategy"]
+                .as_str()
+                .unwrap_or(crate::transport::zapret::DEFAULT);
+            const NFQWS: &str = "/opt/zapret-discord/nfqws2";
+            let config = crate::transport::zapret::profile(strategy, queue, None)?;
+            // nfqws2 v1.0.7 limits @files to 16 KiB, so pass the full catalog as argv.
+            let mut args: Vec<_> = config.lines().collect();
+            args.push("--dry-run");
+            super::openwrt::command(NFQWS, &args)?;
+            args.pop();
+            plan["command"] = json!(std::iter::once(NFQWS).chain(args).collect::<Vec<_>>());
         }
         _ => return Err(invalid("Unknown managed method")),
     }
@@ -644,35 +649,4 @@ fn start(runtime: &Path, state: &Path, method: Value, generation: &str) -> io::R
     outcome
 }
 
-pub(super) fn zapret_profile(
-    strategy: &str,
-    queue: u16,
-    benchmark_mark: Option<u32>,
-) -> io::Result<String> {
-    let tls = match strategy {
-        "hostfakesplit" => "hostfakesplit:host=google.com:midhost=midsld:badsum",
-        "multisplit" => "multisplit:pos=1,midsld",
-        _ => return Err(invalid("Invalid Zapret strategy")),
-    };
-    let mut config = format!(
-        concat!(
-            "--qnum={}\n--ctrack-disable=0\n",
-            "--lua-init=@/opt/zapret-discord/lua/zapret-lib.lua\n",
-            "--lua-init=@/opt/zapret-discord/lua/zapret-antidpi.lua\n",
-            "--filter-tcp=80,443,8443\n--payload=tls_client_hello\n--lua-desync={}\n",
-            "--payload=http_req\n--lua-desync=multisplit:pos=method+2\n",
-        ),
-        queue, tls
-    );
-    if let Some(mark) = benchmark_mark {
-        config.push_str(&format!("--fwmark={mark:#x}\n--debug=0\n"));
-    } else {
-        config.push_str(concat!(
-            "--blob=quic_google:@/opt/zapret-discord/fake/quic_initial_www_google_com.bin\n",
-            "--new\n--filter-udp=19294-19344,50000-65535\n--filter-l7=discord,stun\n",
-            "--payload=stun,discord_ip_discovery\n--lua-desync=fake:blob=quic_google:repeats=6\n",
-        ));
-    }
-    Ok(config)
-}
 mod warp;

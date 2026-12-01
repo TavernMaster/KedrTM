@@ -6,7 +6,7 @@ use super::{Settings, openwrt};
 use crate::{
     catalog::storage,
     policy,
-    process::ProcessId,
+    process::{self, ProcessId},
     transport::{profiles::invalid, supervisor::owns_tcp_listeners},
 };
 use serde::{Deserialize, Serialize};
@@ -205,8 +205,33 @@ fn service_pid() -> io::Result<Option<ProcessId>> {
     }
 }
 
-fn running() -> io::Result<bool> {
+pub(super) fn running() -> io::Result<bool> {
     service_pid().map(|process| process.is_some())
+}
+
+pub(super) fn pause_for_update() -> io::Result<()> {
+    let Some(process) = service_pid()? else {
+        return Ok(());
+    };
+    command(SERVICE, &["stop"], "Stop VPN for the package update")?;
+    process::wait_for_exit(&[process], Duration::from_secs(8))
+}
+
+pub(super) fn resume_after_update() -> io::Result<()> {
+    if running()? {
+        return Ok(());
+    }
+    let state = open(&base())?.ok_or_else(|| invalid("Missing saved VPN configuration"))?;
+    start(&state)
+}
+
+pub(super) fn boot_enabled() -> bool {
+    Path::new("/etc/rc.d/S96kedrtm-vpn").is_symlink()
+}
+
+pub(super) fn set_boot_enabled(enabled: bool) -> io::Result<()> {
+    command(SERVICE, &[if enabled { "enable" } else { "disable" }], "Set VPN autostart")
+        .map(|_| ())
 }
 
 fn base() -> PathBuf {
@@ -408,11 +433,17 @@ pub(super) fn rpc(
             Err(invalid("Install the VPN server module first"))
         };
     }
+    let disabled = super::modules::disabled(settings, "vpn")?;
     let root = base();
     if method == "vpn_read" {
         let state = open(&root)?;
         let running = state.is_some() && running().unwrap_or(false);
-        return Ok(view(&root, state.as_ref(), running));
+        let mut result = view(&root, state.as_ref(), running);
+        result["module_disabled"] = json!(disabled);
+        return Ok(result);
+    }
+    if disabled {
+        return Err(invalid("The VPN server module is switched off"));
     }
     if method == "vpn_action" {
         match argument(arguments, "action")? {
@@ -422,6 +453,9 @@ pub(super) fn rpc(
         }
     }
     let _guard = policy::acquire_lock(&settings.jobs_root.join("vpn.lock"), None)?;
+    if super::modules::disabled(settings, "vpn")? {
+        return Err(invalid("The VPN server module is switched off"));
+    }
     let mut state = open(&root)?;
     if method == "vpn_share" {
         let state = state

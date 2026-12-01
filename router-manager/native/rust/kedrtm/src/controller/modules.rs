@@ -1,11 +1,15 @@
-use super::{Settings, activation, generation, jobs, openwrt, operating, transports, update};
+mod power;
+
+pub(super) use power::{disabled, disabled_methods};
+
+use super::{Settings, activation, generation, jobs, openwrt, operating, transports, update, vpn};
 use crate::{catalog::storage, policy, process, transport::profiles::invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -47,15 +51,13 @@ struct Job {
     error: Option<String>,
 }
 
-fn enabled(settings: &Settings) -> bool {
+pub(super) fn modular(settings: &Settings) -> bool {
     settings.openwrt.is_some() && Path::new(CATALOG).is_file()
 }
 
 fn catalog() -> io::Result<Vec<Module>> {
-    serde_json::from_str(include_str!(
-        "../../../openwrt/defaults/module-catalog.json"
-    ))
-    .map_err(io::Error::from)
+    serde_json::from_str(include_str!("../../../../../../modules/catalog.json"))
+        .map_err(io::Error::from)
 }
 
 fn work(settings: &Settings) -> PathBuf {
@@ -67,13 +69,30 @@ fn index_lock(settings: &Settings) -> PathBuf {
 }
 
 pub(super) fn require(settings: &Settings, id: &str) -> io::Result<()> {
-    if enabled(settings) && !module_files(id)? {
+    if power::disabled(settings, id)? {
+        return Err(invalid("The KedrTM module is switched off"));
+    }
+    if modular(settings) && !module_files(id)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("Install the KedrTM module {id} first"),
         ));
     }
     Ok(())
+}
+
+pub(super) fn availability(settings: &Settings) -> io::Result<Value> {
+    let modular = modular(settings);
+    let disabled = power::disabled_modules(settings)?;
+    let mut result = Map::new();
+    for module in catalog()? {
+        let id = module.id.as_str();
+        if (!modular && id != "vpn") || module_files(id).unwrap_or(false) {
+            let active = !disabled.contains(id);
+            result.insert(module.id, json!(active));
+        }
+    }
+    Ok(Value::Object(result))
 }
 
 fn module_files(id: &str) -> io::Result<bool> {
@@ -84,6 +103,11 @@ fn module_files(id: &str) -> io::Result<bool> {
     let paths: &[&str] = match id {
         "xray-rust" => &["/usr/libexec/kedrtm/xray-rust"],
         "vpn" => &["/usr/libexec/kedrtm/xray-lite", "/etc/init.d/kedrtm-vpn"],
+        "journal" => &[
+            "/usr/libexec/kedrtm/kedrtm-journal.init",
+            "/usr/libexec/rpcd/luci.kedrtm-journal",
+            "/www/luci-static/resources/routermanager/journal/connections_v1.js",
+        ],
         "compat" => &["/usr/libexec/kedrtm/kedrtm-compat"],
         "telegram_ws" if Path::new(process::TELEGRAM_PROGRAM).is_file() => {
             &[process::TELEGRAM_PROGRAM]
@@ -103,7 +127,11 @@ fn module_files(id: &str) -> io::Result<bool> {
 }
 
 pub(super) fn for_method(method: &Value) -> Option<&'static str> {
-    match method["kind"].as_str()? {
+    for_kind(method["kind"].as_str()?)
+}
+
+pub(super) fn for_kind(kind: &str) -> Option<&'static str> {
+    match kind {
         "amnezia" => Some("amnezia"),
         "telegram_ws" => Some("telegram_ws"),
         "warp" => Some("warp"),
@@ -296,12 +324,81 @@ pub(super) fn newer(installed: &str, available: &str) -> io::Result<bool> {
     }
     let raw = checked(
         invoke_apk(
-            &["version", "--test", available, installed],
+            &["version", "-t", available, installed],
             Duration::from_secs(4),
         )?,
         "Could not compare APK versions",
     )?;
-    Ok(raw == b">\n")
+    match String::from_utf8_lossy(&raw).trim() {
+        ">" => Ok(true),
+        "<" | "=" => Ok(false),
+        _ => Err(invalid("Could not compare APK versions")),
+    }
+}
+
+pub(super) fn release_updates(
+    release: Option<&update::ModuleRelease>,
+) -> io::Result<Option<std::collections::BTreeMap<String, String>>> {
+    let mut updates = std::collections::BTreeMap::new();
+    let Some(release) = release else {
+        return Ok(Some(updates));
+    };
+    let modules = catalog()?;
+    let names: Vec<_> = modules
+        .iter()
+        .map(|module| module.package.as_str())
+        .collect();
+    let installed = query(&names, true)?;
+    for module in modules {
+        if let (Some(package), Some(version)) = (
+            package_named(&installed, &module.package),
+            release.version(&module.package),
+        ) {
+            if newer(version, &package.version)? {
+                return Ok(None);
+            }
+            if newer(&package.version, version)? {
+                updates.insert(module.id, module.package);
+            }
+        }
+    }
+    Ok(Some(updates))
+}
+
+pub(super) fn release_versions(packages: &[(&str, &str)]) -> io::Result<bool> {
+    let names = packages.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    let installed = query(&names, true)?;
+    Ok(packages.iter().all(|(name, version)| {
+        package_named(&installed, name).is_some_and(|p| p.version == *version)
+    }))
+}
+
+pub(super) fn release_completed(
+    settings: &Settings,
+    release: Option<&update::ModuleRelease>,
+    ids: &BTreeSet<String>,
+) -> io::Result<bool> {
+    let Some(release) = release else {
+        return Ok(false);
+    };
+    if ids.is_empty() || resume_path(settings).exists() {
+        return Ok(false);
+    }
+    let modules = catalog()?;
+    let names = modules
+        .iter()
+        .filter(|module| ids.contains(&module.id))
+        .map(|module| module.package.as_str())
+        .collect::<Vec<_>>();
+    if names.len() != ids.len() {
+        return Ok(false);
+    }
+    let installed = query(&names, true)?;
+    Ok(names.iter().all(|name| {
+        release.version(name).is_some_and(|version| {
+            package_named(&installed, name).is_some_and(|package| package.version == version)
+        })
+    }))
 }
 
 fn read_job(path: &Path, lock: &Path) -> io::Result<Option<Job>> {
@@ -339,6 +436,8 @@ fn index_due(path: &Path, job: Option<&Job>) -> io::Result<bool> {
 }
 
 fn list(settings: &Settings, config: &Path) -> io::Result<Value> {
+    let github = update::rpc(settings, config, None)
+        .unwrap_or_else(|error| json!({"phase":"idle","error":error.to_string()}));
     // Read terminal job status before the APK snapshots it describes.
     let job = read_job(&work(settings).join("state.json"), &settings.job_lock)?;
     let path = work(settings).join("index.json");
@@ -353,7 +452,8 @@ fn list(settings: &Settings, config: &Path) -> io::Result<Value> {
         .collect();
     let names: Vec<_> = names.into_iter().collect();
     let installed = query(&names, true)?;
-    let available = query(&names, false)?;
+    // Repository metadata is optional and used for local dependency estimates.
+    let available = query(&names, false).unwrap_or_default();
     let release_modules = update::module_release(settings)?;
     let baseline: Value = storage::read(Path::new(CATALOG))?;
     let desired = policy_or_empty(settings)?;
@@ -363,28 +463,42 @@ fn list(settings: &Settings, config: &Path) -> io::Result<Value> {
     for module in modules {
         let current = package_named(&installed, &module.package);
         let latest = package_named(&available, &module.package);
-        if module.id == "vpn" && current.is_none() && latest.is_none() && baseline["vpn"].is_null() {
+        let release = release_modules.as_ref().and_then(|release| {
+            release.version(&module.package).map(|version| {
+                json!({"version":version,"url":release.url(&module.package),
+                    "download_bytes":release.size(&module.package)})
+            })
+        });
+        if module.id == "vpn"
+            && current.is_none()
+            && latest.is_none()
+            && release.is_none()
+            && baseline["vpn"].is_null()
+        {
             continue;
         }
+        let enabled = !power::disabled(settings, &module.id)?;
         let in_use = live.contains(module.id.as_str())
-            || active
-                .as_ref()
-                .map(|p| uses(settings, p, &module))
-                .transpose()?
-                .unwrap_or(false)
+            || enabled
+                && active
+                    .as_ref()
+                    .map(|p| uses(settings, p, &module))
+                    .transpose()?
+                    .unwrap_or(false)
             || running(settings, &desired, &module)?;
         let upgrade = match (current, latest) {
             (Some(current), Some(latest)) => newer(&current.version, &latest.version)?,
             _ => false,
         };
-        let mut release_upgrade = None;
-        let version_floor = if upgrade { latest } else { current };
-        if let (Some(current), Some(release)) = (version_floor, &release_modules)
-            && let Some(version) = release.version(&module.package)
-            && newer(&current.version, version)?
-        {
-            release_upgrade = Some(json!({"version":version,"url":release.url(&module.package)}));
-        }
+        let release_upgrade = match (
+            current,
+            release_modules
+                .as_ref()
+                .and_then(|r| r.version(&module.package)),
+        ) {
+            (Some(current), Some(version)) if newer(&current.version, version)? => release.as_ref(),
+            _ => None,
+        };
         let (dependency_bytes, additional_dependency_bytes) =
             module
                 .dependencies
@@ -400,12 +514,13 @@ fn list(settings: &Settings, config: &Path) -> io::Result<Value> {
                     }
                 });
         rows.push(json!({
-            "id":module.id,"installed":current,"available":latest,"release_upgrade":release_upgrade,
+            "id":module.id,"installed":current,"available":latest,"release":release,"release_upgrade":release_upgrade,
             "release_bytes":baseline[&module.id]["bytes"],
             "ram_mib":module.ram_mib,"dependencies":module.dependencies,
             "dependency_bytes":dependency_bytes,"additional_dependency_bytes":additional_dependency_bytes,
             "ready":current.is_some() && module_files(&module.id)?,
-            "in_use":in_use,"configured":uses(settings,&desired,&module)?,"upgrade":upgrade,
+            "enabled":enabled,
+            "in_use":in_use,"configured":enabled && uses(settings,&desired,&module)?,"upgrade":upgrade,
         }));
     }
     let disk = filesystem("/")?;
@@ -416,6 +531,8 @@ fn list(settings: &Settings, config: &Path) -> io::Result<Value> {
         .unzip();
     Ok(json!({
         "modules":rows,"job":job,"index":index,"index_due":due,
+        "release_checking":github["phase"] == "checking",
+        "release_error":if github["phase"] == "idle" { github["error"].as_str() } else { None },
         "disk_free_bytes":disk.f_bavail.saturating_mul(disk.f_frsize),
         "disk_used_bytes":disk.f_blocks.saturating_sub(disk.f_bfree).saturating_mul(disk.f_frsize),
         "disk_total_bytes":disk.f_blocks.saturating_mul(disk.f_frsize),
@@ -442,7 +559,7 @@ pub(super) fn rpc(
     method: &str,
     args: &Map<String, Value>,
 ) -> io::Result<Value> {
-    if !enabled(settings) {
+    if !modular(settings) {
         return Err(invalid(
             "KedrTM module packages are unavailable on this installation",
         ));
@@ -476,7 +593,7 @@ fn submit(
 ) -> io::Result<Value> {
     let valid = match action {
         "refresh" | "refresh-index" => module.is_empty() && version.is_empty(),
-        "install" | "update" => {
+        "install" | "install-release" | "update" => {
             catalog()?.iter().any(|entry| entry.id == module)
                 && !version.is_empty()
                 && version.len() < 80
@@ -485,6 +602,9 @@ fn submit(
                     .all(|b| b.is_ascii_alphanumeric() || b".+_~-".contains(&b))
         }
         "remove" => catalog()?.iter().any(|entry| entry.id == module) && version.is_empty(),
+        "enable" | "disable" => {
+            catalog()?.iter().any(|entry| entry.id == module) && version.is_empty()
+        }
         _ => false,
     };
     if !valid {
@@ -580,19 +700,64 @@ fn apply(settings: &Settings, config: &Path, job: &Job) -> io::Result<()> {
         checked(output, "Could not refresh the APK repositories")?;
         return Ok(());
     }
+    let locks = operation_locks(settings)?;
+    let module = catalog()?
+        .into_iter()
+        .find(|entry| entry.id == job.module)
+        .ok_or_else(|| invalid("Unknown KedrTM module"))?;
+    recover_locked(settings, config, &locks)?;
+    power::recover_locked(settings, config, &locks)?;
+    if matches!(job.action.as_str(), "enable" | "disable") {
+        return power::change(settings, config, &locks, &module, job.action == "enable");
+    }
+    if job.action == "install-release" {
+        return install_release(&module, &job.version);
+    }
+    let desired = policy_or_empty(settings)?;
+    if job.action == "remove" {
+        require_unused(settings, config, std::iter::once(&module))?;
+    }
+    if job.action == "remove"
+        && !power::disabled(settings, &module.id)?
+        && uses(settings, &desired, &module)?
+    {
+        return Err(invalid(
+            "Disable methods that require the module before removing it.",
+        ));
+    }
+    change_package(&module, job, |args| {
+        if job.action == "update" {
+            with_quiesced(settings, config, &locks, [module.id.as_str()], || {
+                commit(args)
+            })
+        } else {
+            commit(args)
+        }
+    })
+}
+
+pub(super) struct OperationLocks {
+    _policy: File,
+    core: File,
+    _benchmark: File,
+}
+
+pub(super) fn operation_locks(settings: &Settings) -> io::Result<OperationLocks> {
     let benchmark = settings
         .benchmark_lock
         .clone()
         .unwrap_or_else(|| settings.job_lock.with_file_name("kedrtm-benchmark.lock"));
-    let paths = [&settings.policy_lock, &settings.core_lock, &benchmark];
     let deadline = Instant::now() + Duration::from_secs(8);
-    let _locks = loop {
-        match paths
-            .iter()
-            .map(|path| policy::acquire_lock(path, None))
-            .collect::<io::Result<Vec<_>>>()
-        {
-            Ok(locks) => break locks,
+    loop {
+        let acquire = || {
+            Ok::<_, io::Error>(OperationLocks {
+                _policy: policy::acquire_lock(&settings.policy_lock, None)?,
+                core: policy::acquire_lock(&settings.core_lock, None)?,
+                _benchmark: policy::acquire_lock(&benchmark, None)?,
+            })
+        };
+        match acquire() {
+            Ok(locks) => return Ok(locks),
             Err(error)
                 if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
             {
@@ -600,34 +765,216 @@ fn apply(settings: &Settings, config: &Path, job: &Job) -> io::Result<()> {
             }
             Err(error) => return Err(error),
         }
-    };
-    let module = catalog()?
-        .into_iter()
-        .find(|entry| entry.id == job.module)
-        .ok_or_else(|| invalid("Unknown KedrTM module"))?;
-    let desired = policy_or_empty(settings)?;
-    if job.action != "install"
-        && (live_payloads()?.contains(module.id.as_str())
-            || running(settings, &desired, &module)?
-            || active_policy(settings, config)?
-                .as_ref()
-                .map(|p| uses(settings, p, &module))
-                .transpose()?
-                .unwrap_or(false))
-    {
-        return Err(invalid(
-            "The module is in use. Stop its methods and apply the updated policy first.",
-        ));
     }
-    if job.action == "remove" && uses(settings, &desired, &module)? {
-        return Err(invalid(
-            "Disable methods that require the module before removing it.",
-        ));
-    }
-    change_package(&module, job)
 }
 
-fn change_package(module: &Module, job: &Job) -> io::Result<()> {
+fn require_unused<'a>(
+    settings: &Settings,
+    config: &Path,
+    modules: impl Iterator<Item = &'a Module>,
+) -> io::Result<()> {
+    let desired = policy_or_empty(settings)?;
+    let live = live_payloads()?;
+    let active = active_policy(settings, config)?;
+    for module in modules {
+        if live.contains(module.id.as_str())
+            || running(settings, &desired, &module)?
+            || !power::disabled(settings, &module.id)?
+                && active
+                    .as_ref()
+                    .map(|p| uses(settings, p, &module))
+                    .transpose()?
+                    .unwrap_or(false)
+        {
+            return Err(invalid(
+                "The module is in use. Stop its methods and apply the updated policy first.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize, Serialize)]
+struct UpgradeResume {
+    core: bool,
+    methods: BTreeSet<String>,
+    vpn: bool,
+}
+
+fn resume_path(settings: &Settings) -> PathBuf {
+    work(settings).join("upgrade-resume.json")
+}
+
+fn resume_upgrade(
+    settings: &Settings,
+    config: &Path,
+    locks: &OperationLocks,
+    resume: &UpgradeResume,
+) -> io::Result<()> {
+    let methods = (|| {
+        if resume.methods.is_empty() {
+            return Ok(());
+        }
+        let document = policy_or_empty(settings)?;
+        transports::resume_set(settings, &document, |method| {
+            method["id"]
+                .as_str()
+                .is_some_and(|id| resume.methods.contains(id))
+        })
+    })();
+    let core = if resume.core {
+        activation::dispatch(settings, config, "boot", None, Some(locks.core.as_raw_fd()))
+            .map(|_| ())
+    } else {
+        Ok(())
+    };
+    let vpn = if resume.vpn {
+        vpn::resume_after_update()
+    } else {
+        Ok(())
+    };
+    methods.and(core).and(vpn)?;
+    let path = resume_path(settings);
+    fs::remove_file(&path)?;
+    storage::sync_dir(path.parent().unwrap())
+}
+
+fn recover_locked(settings: &Settings, config: &Path, locks: &OperationLocks) -> io::Result<()> {
+    let Some(resume) = jobs::optional::<UpgradeResume>(&resume_path(settings))? else {
+        return Ok(());
+    };
+    // APK can outlive an interrupted update worker.
+    let apk = File::open("/lib/apk/db/lock")?;
+    apk.try_lock()?;
+    let _vpn = resume
+        .vpn
+        .then(|| policy::acquire_lock(&settings.jobs_root.join("vpn.lock"), None))
+        .transpose()?;
+    resume_upgrade(settings, config, locks, &resume)
+}
+
+pub(super) fn recover_upgrade(settings: &Settings, config: &Path) -> io::Result<()> {
+    if resume_path(settings).is_file() || power::pending_path(settings).is_file() {
+        let _job = policy::acquire_lock(&settings.job_lock, None)?;
+        let locks = operation_locks(settings)?;
+        recover_locked(settings, config, &locks)?;
+        power::recover_locked(settings, config, &locks)?;
+    }
+    Ok(())
+}
+
+pub(super) fn with_quiesced<'a>(
+    settings: &Settings,
+    config: &Path,
+    locks: &OperationLocks,
+    ids: impl IntoIterator<Item = &'a str>,
+    install: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    recover_locked(settings, config, locks)?;
+    power::recover_locked(settings, config, locks)?;
+    let ids: BTreeSet<_> = ids.into_iter().collect();
+    let _vpn = ids
+        .contains("vpn")
+        .then(|| policy::acquire_lock(&settings.jobs_root.join("vpn.lock"), None))
+        .transpose()?;
+    let document = policy_or_empty(settings)?;
+    let methods = document["methods"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|method| {
+            transports::supported(method)
+                && for_method(method).is_some_and(|module| ids.contains(module))
+        });
+    let mut resume = UpgradeResume {
+        core: false,
+        methods: BTreeSet::new(),
+        vpn: ids.contains("vpn") && vpn::running()?,
+    };
+    if (ids.contains("xray-rust") || ids.contains("compat"))
+        && let Some(mut active) = active_policy(settings, config)?
+    {
+        active["methods"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|method| !transports::standalone_xray(method));
+        for module in catalog()?
+            .iter()
+            .filter(|module| ids.contains(module.id.as_str()))
+        {
+            if matches!(module.id.as_str(), "xray-rust" | "compat")
+                && uses(settings, &active, module)?
+            {
+                resume.core = true;
+            }
+        }
+    }
+    for method in methods {
+        let status = transports::status(settings, method)?;
+        if status["job_running"] == true {
+            return Err(invalid("A KedrTM proxy operation is running"));
+        }
+        if status["running"] == true {
+            resume
+                .methods
+                .insert(method["id"].as_str().unwrap().to_owned());
+        }
+    }
+    let check = || {
+        if let Some(id) = live_payloads()?.into_iter().find(|id| ids.contains(id)) {
+            return Err(io::Error::other(format!(
+                "An unmanaged {id} process is still running"
+            )));
+        }
+        Ok(())
+    };
+    if !resume.core && resume.methods.is_empty() && !resume.vpn {
+        check()?;
+        return install();
+    }
+    storage::mkdirs(&work(settings))?;
+    storage::create_json(&resume_path(settings), &resume)?;
+    let result = (|| {
+        if resume.vpn {
+            vpn::pause_for_update()?;
+        }
+        if resume.core {
+            activation::dispatch(
+                settings,
+                config,
+                "suspend",
+                None,
+                Some(locks.core.as_raw_fd()),
+            )?;
+        }
+        for method in document["methods"].as_array().into_iter().flatten() {
+            if method["id"]
+                .as_str()
+                .is_some_and(|id| resume.methods.contains(id))
+            {
+                transports::retire(settings, method)?;
+            }
+        }
+        check()?;
+        install()
+    })();
+    let restored = resume_upgrade(settings, config, locks, &resume);
+    match (result, restored) {
+        (Err(upgrade), Err(restore)) => Err(io::Error::other(format!(
+            "{upgrade}. Service recovery: {restore}"
+        ))),
+        (Ok(()), Err(restore)) => Err(io::Error::other(format!(
+            "Service recovery after updating: {restore}"
+        ))),
+        (result, Ok(())) => result,
+    }
+}
+
+fn change_package(
+    module: &Module,
+    job: &Job,
+    commit: impl FnOnce(&[&str]) -> io::Result<()>,
+) -> io::Result<()> {
     let installed = query(&[&module.package], true)?;
     let current = package_named(&installed, &module.package);
     let pin = format!("{}={}", module.package, job.version);
@@ -740,6 +1087,116 @@ fn change_package(module: &Module, job: &Job) -> io::Result<()> {
     Err(invalid(
         "APK did not finish applying the module transaction",
     ))
+}
+
+fn install_release(module: &Module, version: &str) -> io::Result<()> {
+    if !query(&[&module.package], true)?.is_empty() {
+        return Err(invalid("The module is already installed"));
+    }
+    let (_temporary, asset) = update::stage_missing_module(&module.package, version)?;
+    install_verified_asset(module, version, &asset)
+}
+
+fn install_verified_asset(module: &Module, version: &str, asset: &Path) -> io::Result<()> {
+    let deps = dependencies_without_root(module)?;
+    let mut files = vec![asset.to_string_lossy().into_owned()];
+    let directory = asset
+        .parent()
+        .unwrap()
+        .to_str()
+        .ok_or_else(|| invalid("Invalid module staging directory"))?;
+    let mut closure = Vec::<Package>::new();
+    if !deps.is_empty() {
+        let mut args = vec![
+            "--no-network",
+            "query",
+            "--recursive",
+            "--format",
+            "json",
+            "--fields",
+            FIELDS,
+            "--",
+        ];
+        args.extend(deps);
+        closure = serde_json::from_slice(&checked(
+            invoke_apk(&args, Duration::from_secs(12))?,
+            "Could not resolve OpenWrt module dependencies",
+        )?)?;
+        if closure.iter().any(|package| {
+            package.name.starts_with("kedrtm-module-") || package.name == "luci-app-kedrtm"
+        }) {
+            return Err(invalid("A shared dependency would change KedrTM packages"));
+        }
+        let names: Vec<_> = closure
+            .iter()
+            .map(|package| package.name.as_str())
+            .collect();
+        let installed = if names.is_empty() {
+            Vec::new()
+        } else {
+            query(&names, true)?
+        };
+        let missing: Vec<_> = closure
+            .iter()
+            .filter(|package| package_named(&installed, &package.name).is_none())
+            .collect();
+        storage::space([(
+            asset.parent().unwrap(),
+            missing.iter().map(|package| package.download_bytes).sum(),
+        )])?;
+        for package in missing {
+            checked(
+                invoke_apk(
+                    &[
+                        "--wait",
+                        APK_LOCK_WAIT,
+                        "fetch",
+                        "--output",
+                        directory,
+                        "--",
+                        &package.name,
+                    ],
+                    Duration::from_secs(65),
+                )?,
+                "Could not fetch an OpenWrt dependency",
+            )?;
+            let file = format!("{directory}/{}-{}.apk", package.name, package.version);
+            // Fetch checks the package identity against the authenticated index.
+            // OpenWrt does not sign each dependency APK separately.
+            if !Path::new(&file).is_file() {
+                return Err(invalid("OpenWrt dependencies changed during download"));
+            }
+            files.push(file);
+        }
+    }
+    let mut args = vec![
+        "--no-network",
+        "--allow-untrusted",
+        "--repositories-file",
+        "/dev/null",
+        "add",
+    ];
+    args.extend(files.iter().map(String::as_str));
+    let mut simulate = vec!["--simulate"];
+    simulate.extend_from_slice(&args);
+    let plan = checked(
+        invoke_apk(&simulate, Duration::from_secs(12))?,
+        "APK could not resolve the module installation",
+    )?;
+    transaction(&String::from_utf8_lossy(&plan), module, "install", &closure)?;
+    let mut apply = vec!["--no-progress", "--wait", APK_LOCK_WAIT];
+    apply.extend_from_slice(&args);
+    checked(
+        Command::new(APK)
+            .args(apply)
+            .stdin(Stdio::null())
+            .output()?,
+        "APK rejected the module installation",
+    )?;
+    if !release_versions(&[(&module.package, version)])? || !module_files(&module.id)? {
+        return Err(invalid("APK did not complete the module installation"));
+    }
+    Ok(())
 }
 
 fn dependencies_without_root(module: &Module) -> io::Result<Vec<&str>> {
@@ -874,7 +1331,7 @@ pub(super) fn worker(settings: &Settings, config: &Path, id: &str, fd: i32) -> i
     if job.id != id
         || job.phase != "queued"
         || (job.action == "refresh-index") != index_refresh
-        || !enabled(settings)
+        || !modular(settings)
     {
         return Err(invalid("Invalid module worker state"));
     }

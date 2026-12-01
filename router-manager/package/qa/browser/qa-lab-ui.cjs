@@ -134,19 +134,19 @@ let ws, session;
     ['set', { ubus_rpc_session: session, values: { username: 'root', token: session } }],
     ['grant', { ubus_rpc_session: session, scope: 'ubus', objects: [
       ['session','access'], ['luci','getFeatures'], ['luci','getBoard'], ['uci','get'], ['uci','changes'],
-      ...['read','power_status','activation_current','activation_preview','modules_read','route_probe_status',
+      ...['read','power_status','activation_current','activation_preview','modules_read','module_features','route_probe_status',
         'routing_read','dns_read','core_limits_read','job_lookup','job_status']
         .map(method => ['luci.kedrtm', method])
     ] }],
     ['grant', { ubus_rpc_session: session, scope: 'uci', objects: [['luci','read'], ['system','read']] }],
     ['grant', { ubus_rpc_session: session, scope: 'access-group', objects:
-      ['luci-base','luci-app-kedrtm','luci-app-router-panel'].map(group => [group,'read']) }]
+      ['luci-base','luci-app-kedrtm','luci-app-router-panel','luci-app-kedrtm-journal'].map(group => [group,'read']) }]
   ] : [
     ['set', { ubus_rpc_session: session, values: { username: 'root', token: session } }],
     ['grant', { ubus_rpc_session: session, scope: 'ubus', objects: [['*', '*']] }],
     ['grant', { ubus_rpc_session: session, scope: 'uci', objects: [['*', 'read'], ['*', 'write']] }],
     ['grant', { ubus_rpc_session: session, scope: 'access-group', objects:
-      ['luci-base', 'luci-app-kedrtm', 'luci-app-router-panel', 'luci-app-router-manager',
+      ['luci-base', 'luci-app-kedrtm', 'luci-app-router-panel', 'luci-app-kedrtm-journal', 'luci-app-router-manager',
         'luci-app-router-manager-control', 'luci-app-router-manager-catalog',
         'luci-app-router-manager-catalog-write', 'luci-app-router-manager-distribution']
         .flatMap(name => [[name, 'read'], [name, 'write']]) }]
@@ -405,27 +405,53 @@ let ws, session;
     const version = value => `document.querySelector('${target} .kedrtm-module-status')?.textContent === '${value}'`;
     const fixture = '/root/kedrtm-module-fixture/kedrtm-openwrt-qa';
     const selectRepo = n => remote(`${fixture} modules browser-repo ${n}\n`);
-    selectRepo('r1');
-    await click(tab, 'Modules tab');
-    await until('document.querySelectorAll(".kedrtm-module-card").length === 6', 'Six module cards');
-    const indexJob = () => JSON.parse(remote("ubus call luci.kedrtm modules_read '{}'\n")).index;
-    const firstIndex = await (async () => {
-      for (let i = 0; i < 45; i++) {
-        const index = indexJob();
-        if (index?.phase === 'complete') return index.id;
+    const readModules = () => JSON.parse(remote("ubus call luci.kedrtm modules_read '{}'\n"));
+    function latestRelease(releaseVersion) {
+      const state = {
+        phase: 'idle', checked_at: Math.floor(Date.now() / 1000),
+        installed: JSON.parse(remote('cat /etc/kedrtm/package.json\n')).version,
+        modules: {version: releaseVersion, arch: 'aarch64_generic', packages: ['kedrtm-module-xray']}
+      };
+      remote(`mkdir -p /etc/kedrtm/jobs/update
+cat > /etc/kedrtm/jobs/update/browser-state.json <<'EOF'
+${JSON.stringify(state)}
+EOF
+mv /etc/kedrtm/jobs/update/browser-state.json /etc/kedrtm/jobs/update/state.json
+`);
+    }
+    async function installFromFixture(release, action) {
+      const payload = JSON.stringify({module: 'xray-rust', action, version: release});
+      const job = JSON.parse(remote(`apk update >/dev/null
+ubus call luci.kedrtm module_action '${payload}'
+`));
+      for (let i = 0; i < 45 && job.id; i++) {
+        const status = readModules().job;
+        if (status?.id === job.id && status.phase === 'complete') return;
+        if (status?.id === job.id && status.phase === 'failed') throw Error(JSON.stringify(status));
         await wait(500);
       }
-      throw Error('Automatic index refresh did not succeed');
-    })();
-    await click(buttons(target + ' button', 'Установить'), 'Install xray-rust');
+      throw Error('Fixture package operation did not succeed: ' + JSON.stringify(job));
+    }
+    const header = 'document.querySelector(".kedrtm-header-actions .kedrtm-update button")';
+    const links = 'document.querySelector(".kedrtm-modules a[href*=releases], .kedrtm-modules a[href*=RUST-MODULES]")';
+    const badge = `document.querySelector('${target} .kedrtm-module-update')`;
+    latestRelease('0.4.1-r2');
+    selectRepo('r1');
+    await click(tab, 'Modules tab');
+    await until(`!!document.querySelector('${target} .kedrtm-module-dot') && !(${links})`, 'Missing module has no APK links');
+    await installFromFixture('0.4.1-r1', 'install');
     await until(version('0.4.1-r1'), 'xray-rust installed');
+    await until(`(${badge})?.textContent.includes('0.4.1-r2')`, 'Newer GitHub version shown');
+    await until(`(${header})?.hidden === false && !(${links})`, 'Update is offered in the header');
+    const headerOrder = await evaluate(`(${header}).getBoundingClientRect().right <=
+      document.querySelector('.kedrtm-power-switch').getBoundingClientRect().left`);
+    if (!headerOrder) throw Error('Update should be to the left of the power switch');
     selectRepo('r2');
-    await click('document.querySelector("[role=tab]")', 'Leave Modules');
-    await click(tab, 'Return to Modules');
-    await click(buttons(target + ' button', 'Обновить'), 'Update xray-rust');
-    const refreshed = indexJob();
-    if (refreshed?.phase !== 'complete' || refreshed.id === firstIndex) throw Error(JSON.stringify(refreshed));
+    await installFromFixture('0.4.1-r2', 'update');
     await until(version('0.4.1-r2'), 'xray-rust updated');
+    await until(`!(${badge}) && (${header})?.hidden`, 'Equal release does not offer an update');
+    latestRelease('0.4.1-r1');
+    await until(`!(${badge}) && (${header})?.hidden`, 'Local newer version has no downgrade');
     await click(buttons(target + ' button', 'Удалить'), 'Request deletion');
     await click(buttons('#modal_overlay button', 'Удалить'), 'Confirm deletion');
     await until(`!!document.querySelector('${target} .kedrtm-module-dot')`, 'xray-rust removed');
@@ -455,36 +481,20 @@ let ws, session;
       await until(`!!document.querySelector('${mod} .kedrtm-module-dot')`, 'Released package removed');
     }
     selectRepo('missing');
-    let failedIndex;
     try {
       await click(methodsTab, 'Leave Modules before repository failure');
-      await click(tab, 'Recheck repositories');
-      await until(`(() => {
-        const status = document.querySelector('.kedrtm-tabs > .kedrtm-modules-feedback.error');
-        const tabs = document.querySelector('.kedrtm-tab-list');
-        return status?.textContent === 'Ошибка обновления репозиториев' &&
-          status.getBoundingClientRect().left >= tabs.getBoundingClientRect().right;
-      })()`, 'Repository error appears to the right of the tabs', 30000);
-      failedIndex = indexJob().id;
+      await click(tab, 'Show GitHub packages with a missing APK repository');
+      await until(`!!document.querySelector('${target}') && !(${links}) && !document.querySelector('.kedrtm-modules-feedback.error')`,
+        'Module status remains available with a missing APK repository');
+      if (readModules().index) throw Error('The Modules tab launched a repository refresh');
     } finally {
       selectRepo('r2');
     }
-    await click(methodsTab, 'Leave Modules after repository failure');
-    await click(tab, 'Recheck restored repository');
-    let indexRecovered = false;
-    for (let i = 0; i < 45; i++) {
-      const index = indexJob();
-      if (index?.phase === 'complete' && index.id !== failedIndex) { indexRecovered = true; break; }
-      await wait(500);
-    }
-    if (!indexRecovered) throw Error('Repository check did not recover');
-    await until(`!document.querySelector('.kedrtm-tabs > .kedrtm-modules-feedback')?.textContent`,
-      'Repository error clears after recovery');
     await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     const fit = await evaluate('document.querySelector(".kedrtm-modules-grid").scrollWidth <= document.querySelector(".kedrtm-modules-grid").clientWidth + 1');
     if (!fit) throw Error('Modules tab overflows on mobile');
     if (errors.length) throw Error(JSON.stringify(errors));
-    const report = { cards: 6, auto_index_refresh: true, repo_error_in_tabs: true, install: true, update: true, remove: true,
+    const report = { header_update: true, apk_repo_independent: true, no_downgrades: true, install: true, update: true, remove: true,
       stopped_and_removed: protectedModules, sizes, mobile_width: 390 };
     fs.writeFileSync(labReport('lab-modules-browser'), JSON.stringify(report, null, 2) + '\n');
     console.log(JSON.stringify(report));
@@ -727,8 +737,9 @@ let ws, session;
     return;
   }
   if (journalActionsTest) {
-    await until("!![...document.querySelectorAll('[role=tab]')].find(node=>node.textContent==='Журнал')", 'Journal tab');
-    await evaluate("[...document.querySelectorAll('[role=tab]')].find(node=>node.textContent==='Журнал').click()");
+    const journalTab = "[...document.querySelectorAll('[role=tab]:not([hidden])')].find(node=>node.textContent==='Журнал')";
+    await until(`!!(${journalTab})`, 'Enabled Journal module');
+    await evaluate(`(${journalTab}).click()`);
     const reporting = "['Наблюдение активно','Есть предупреждения','Нет связи'].includes(document.querySelector('.kedrtm-tabs #live')?.textContent)";
     await until(reporting, 'Journal status in tab bar');
     const result=await evaluate(`(() => {
@@ -1030,7 +1041,7 @@ let ws, session;
           set(pick,'Mistral','input');
           const choice=modal().querySelector('[data-pick-rule=catalog_ai_mistral]');
           const ai=!!choice&&choice.textContent==='Mistral AI'&&choice.closest('details').open&&
-            choice.closest('details').querySelector('summary').textContent==='AI'&&!!choice.querySelector('[data-service-logo=mistralai]');
+            ['ИИ','AI'].includes(choice.closest('details').querySelector('summary').textContent)&&!!choice.querySelector('[data-service-logo=mistralai]');
           choice.click();
           const addedLast=cards().at(-1).dataset.catalogChain==='catalog_ai_mistral';
           return {headers,byName,ignoresProxy,movesBeforeDrop,orderSaved,switchLeft,confirmation,options,accordion,ai,addedLast};
@@ -1186,24 +1197,18 @@ let ws, session;
               button.getBoundingClientRect().width===32);
       })()`);
       if (!result.methodIcons) throw Error('Method controls should render accessible icons');
-      result.comparisonInEditor = await evaluate(`(async () => {
+      result.comparisonOutsideEditor = await evaluate(`(async () => {
         if(document.querySelector('[data-method-id] [data-benchmark=open]'))return false;
         const zapret=[...document.querySelectorAll('[data-method-id]')].find(card=>
           card.querySelector('.kedrtm-kind')?.textContent.toLowerCase()==='zapret');
         zapret.querySelector('[data-method-action=edit]').click();
         const dialog=document.querySelector('.modal'), form=dialog.querySelector('.kedrtm-method-editor');
-        const name=form.querySelector('[data-field=label]'), draft=name.value+' draft';
-        name.value=draft;
-        form.querySelector('[data-benchmark=open]').click();
-        const opened=form.hidden && dialog.querySelector('[data-benchmark=preview]');
-        dialog.querySelector('[data-benchmark=close]').click();
-        const restored=!form.hidden && name.value===draft && form.querySelector('[data-save-method]') &&
-            ![...form.querySelectorAll('button')].some(button=>button.textContent==='Проверить');
+        const scoped=!form.querySelector('[data-benchmark=open]') && !form.querySelector('[data-field=strategy]');
         await new Promise(resolve=>setTimeout(resolve,0));
         dialog.querySelector('.kedrtm-modal-close').click();
-        return Boolean(opened && restored && !document.body.classList.contains('modal-overlay-active'));
+        return Boolean(scoped && !document.body.classList.contains('modal-overlay-active'));
       })()`);
-      if (!result.comparisonInEditor) throw Error('Zapret comparison must open and return inside the editor');
+      if (!result.comparisonOutsideEditor) throw Error('Zapret comparison belongs to the rule card');
       result.cardLayout = await evaluate(`(() => {
         const card=${interfaceCard};
         const heading=card.querySelector('.kedrtm-method-heading'), name=heading.querySelector('h4');
@@ -1691,47 +1696,71 @@ let ws, session;
     return;
   }
   if (process.argv.includes('--benchmark')) {
-    const snapshot = () => JSON.parse(remote(fixture('benchmark')));
+    const snapshot = () => {
+      const {categories, methods, revision} = JSON.parse(remote("ubus call luci.kedrtm routing_read '{}'\n"));
+      const {runtime} = JSON.parse(remote("ubus call luci.kedrtm read '{}'\n"));
+      const rule = categories.find(item => item.id === 'benchmark_fixture');
+      const method = methods.find(item => item.kind === 'zapret' &&
+        (rule.tcp.failover ?? [rule.tcp.method]).includes(item.id));
+      const others = Object.fromEntries(categories.filter(item => item.id !== rule.id)
+        .map(item => [item.id, item.tcp.zapret_strategies || {}]));
+      return {id: method.id, fallback: method.strategy, strategy: rule.tcp.zapret_strategies?.[method.id],
+        methodPid: runtime[method.id]?.pid, revision, others};
+    };
     const before = snapshot();
-    await until(`!!document.querySelector('[data-method-id="${before.id}"]')`, 'Zapret method');
-    await evaluate(`(() => {
-      if(!document.querySelector('[data-benchmark=open]'))
-        document.querySelector('[data-method-id="${before.id}"] [data-method-action=edit]').click();
-    })()`);
-    await until('!!document.querySelector("[data-benchmark=open]")', 'Benchmark entry');
-    await evaluate('document.querySelector("[data-benchmark=open]").click()');
-    await until('!!document.querySelector("[data-benchmark=catalog]")?.options.length', 'Benchmark inventory');
-    await evaluate(`(()=>{const s=document.querySelector('[data-benchmark=catalog]');s.value='benchmark_fixture';s.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-benchmark=preview]').click()})()`);
+    const tile = `[data-catalog-chain="benchmark_fixture"] [data-proxy-id="${before.id}"]`;
+    const entry = JSON.stringify(tile + ' [data-benchmark=open]:enabled');
+    await until(`!!document.querySelector(${entry})`, 'Benchmark action in the rule');
+    await evaluate(`document.querySelector(${entry}).click()`);
     await until('document.querySelector("[data-benchmark=start]")?.disabled===false', 'Benchmark plan');
+    const targetCount = await evaluate(`(() => {
+      const panel = document.querySelector('[data-rule-benchmark=benchmark_fixture]');
+      if (!panel || panel.querySelector('select')) throw Error('The active rule must already be selected');
+      const count = document.querySelector('[data-benchmark=count]');
+      if (count.min !== '1' || !(+count.max >= 1)) throw Error('Wrong address count limits');
+      count.value = count.max;
+      count.dispatchEvent(new Event('input', { bubbles: true }));
+      return +count.value;
+    })()`);
+    await until('document.querySelector("[data-benchmark=start]")?.disabled===false', 'Maximum-size benchmark plan');
     await evaluate('document.querySelector("[data-benchmark=start]").click()');
-    await until('!!document.querySelector(".kedrtm-benchmark-results")', 'Native benchmark result', 180000);
+    await until(`document.querySelectorAll('.kedrtm-benchmark-score').length === 71 &&
+      !document.querySelector('[data-benchmark=cancel]:not([hidden])')`, 'Full native benchmark result', 240000);
+    const scores = await evaluate(`[...document.querySelectorAll('.kedrtm-benchmark-score')]
+      .map(score => score.textContent.split('/').map(Number))`);
+    if (scores.length !== 71 || scores.some(([success, total], i) =>
+        !Number.isInteger(success) || total !== targetCount || i > 0 && success > scores[i - 1][0]))
+      throw Error('Unexpected benchmark scores: ' + JSON.stringify(scores));
+    const combined = await evaluate(`[...document.querySelectorAll('[data-benchmark-result^=fake-] .kedrtm-benchmark-parameters')]
+      .filter(code => code.textContent.split('\\n').length === 2).length`);
+    if (combined !== 50) throw Error('Expected 50 profiles with two TLS actions');
     const measured = snapshot();
-    if (measured.pid !== before.pid || measured.generation !== before.generation || measured.rest_sha256 !== before.rest_sha256 || measured.strategy !== before.strategy)
+    if (JSON.stringify(measured) !== JSON.stringify(before))
       throw Error('Benchmark unexpectedly changed routing or desired settings');
-    const selected = before.strategy === 'multisplit' ? 'hostfakesplit' : 'multisplit';
-    await evaluate(`(()=>{const r=document.querySelector('[data-benchmark-strategy=${selected}]');if(!r||r.disabled)throw Error('No usable strategy measurement');r.checked=true;r.dispatchEvent(new Event('change',{bubbles:true}))})()`);
     await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     const overflow = await evaluate('document.body.scrollWidth>innerWidth+1');
     const screenshot = await call('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(reportFile('lab-benchmark-mobile.png'), Buffer.from(screenshot.data, 'base64'));
     if (overflow) throw Error('Benchmark modal overflows mobile viewport');
-    await evaluate('document.querySelector("[data-benchmark=restart]").click()');
-    await until('document.querySelector("[data-benchmark=status]")?.innerText.includes("поставлен в очередь")', 'Scoped method action');
-    await until(`!!document.querySelector('[data-method-id="${before.id}"] .kedrtm-method-dot[data-up=true]') ||
-      document.querySelector('[data-method-id="${before.id}"] .kedrtm-method-state')?.innerText.includes('Процесс запущен')`, 'Method running');
+    const selected = await evaluate(`(() => {
+      const choice = document.querySelector('[data-benchmark-strategy]:enabled');
+      if (!choice) throw Error('No usable strategy measurement');
+      choice.click();
+      return choice.dataset.benchmarkStrategy;
+    })()`);
+    await until('!!document.querySelector("[data-save-routes]:enabled")', 'Rule draft ready');
+    await evaluate('document.querySelector("[data-save-routes]:enabled").click()');
     let after;
     for (let attempt = 0; attempt < 25; attempt++) {
       after = snapshot();
-      if (after.running && !after.method_job_running && after.runtime_strategy === selected &&
-          (!before.running || after.method_pid !== before.method_pid)) break;
+      if (after.strategy === selected) break;
       await wait(500);
     }
-    result.benchmark = { plan_preview: true, native_results: true, selected, before, measured, after, mobile_overflow: overflow, errors };
+    result.benchmark = { scoped_rule: true, native_results: true, selected, scores, before, measured, after, mobile_overflow: overflow, errors };
     fs.writeFileSync(reportFile('lab-benchmark-ui.json'), JSON.stringify(result, null, 2) + '\n');
-    if (!after.running || after.runtime_strategy !== selected || after.strategy !== selected || after.pid !== before.pid ||
-        JSON.stringify(after.other_pids) !== JSON.stringify(before.other_pids) ||
-        after.generation !== before.generation || after.rest_sha256 !== before.rest_sha256)
-      throw Error('Strategy application was not isolated to the selected method');
+    if (after.strategy !== selected || after.methodPid !== before.methodPid || after.fallback !== before.fallback ||
+        JSON.stringify(after.others) !== JSON.stringify(before.others))
+      throw Error('Strategy application was not isolated to the selected rule');
     console.log(JSON.stringify(result));
     return;
   }

@@ -56,21 +56,28 @@ function input(label, name, value, hint, placeholder, type = 'text') {
     ])};
 }
 
-function shareField(label, value) {
+function shareField(name, label, value) {
     if (!value) return null;
-    const field = E('input', {class: 'cbi-input-text', type: 'text', readonly: '', value, style: 'width:100%'});
-    return E('div', {class: 'cbi-value'}, [
-        E('label', {}, [E('span', {}, label), field]),
-        button(_('Копировать'), async function() {
+    const id = 'kedrtm-vpn-share-' + name;
+    const field = E('input', {class: 'cbi-input-text', id, type: 'text', readonly: '', value,
+        spellcheck: 'false', dir: 'ltr'});
+    const feedback = E('small', {class: 'kedrtm-vpn-share-feedback', role: 'status'});
+    const copy = button(_('Копировать'), async () => {
+        feedback.textContent = '';
+        let copied = false;
+        try {
+            await navigator.clipboard.writeText(value);
+            copied = true;
+        } catch {
             field.select();
-            try {
-                await navigator.clipboard.writeText(value);
-                this.textContent = _('Скопировано');
-            } catch (error) {
-                if (document.execCommand('copy')) this.textContent = _('Скопировано');
-            }
-        })
-    ]);
+            try { copied = document.execCommand('copy'); }
+            catch { copied = false; }
+        }
+        if (copied) copy.textContent = _('Скопировано');
+        else feedback.textContent = _('Не удалось скопировать ссылку.');
+    }, 'kedrtm-vpn-share-copy');
+    copy.setAttribute('aria-label', _('%s · копировать').format(label));
+    return E('div', {class: 'kedrtm-vpn-share-row'}, [E('label', {for: id}, label), field, copy, feedback]);
 }
 
 function certificateField(id, label, hint, extensions, reportError) {
@@ -116,15 +123,60 @@ return baseclass.extend({
     render: function(initial) {
         const pane = E('section', {class: 'kedrtm-vpn'});
         const content = E('div');
+        const moduleStatus = E('p', {hidden: true, role: 'status'}, _('VPN-сервер выключен во вкладке «Модули».'));
         const status = E('p', {class: 'kedrtm-vpn-feedback', role: 'status'});
-        pane.append(content);
-        let busy = false;
+        const settingsId = 'kedrtm-vpn-settings';
+        const applyButton = E('button', {type: 'submit', form: settingsId, class: 'btn cbi-button-action'}, _('Применить'));
+        const resetButton = button(_('Сбросить'), resetSettings);
+        const controls = E('div', {class: 'kedrtm-routing-controls', role: 'group', 'aria-label': _('Настройки VPN')},
+            [applyButton, resetButton]);
+        pane.tabActions = E('div', {class: 'kedrtm-routing-actions'}, controls);
+        const runningLabel = E('span', {class: 'kedrtm-vpn-power-status', role: 'status'});
+        const toggle = E('button', {type: 'button', class: 'kedrtm-power-switch', role: 'switch',
+            'aria-label': _('VPN-сервер'), click: () => apply(data.running ? 'stop' : 'start', '')},
+            E('span', {class: 'kedrtm-power-track', 'aria-hidden': 'true'}));
+        const power = E('div', {class: 'cbi-section kedrtm-vpn-power'}, [runningLabel, toggle]);
+        pane.append(moduleStatus, content);
+        let data = null, settings = null, busy = false, revision = 0;
+
+        function settingFields() {
+            return Array.from(settings?.querySelectorAll('input[name]') || []);
+        }
+
+        function draftFields() {
+            return settingFields().filter(field => field.value.trim() !== String(data.network[field.name] ?? ''));
+        }
+
+        function updateControls() {
+            const dirty = draftFields().length > 0;
+            controls.hidden = !dirty || busy || !!data?.module_disabled;
+            applyButton.disabled = resetButton.disabled = controls.hidden;
+            const running = Boolean(data?.running);
+            toggle.disabled = busy || !!data?.module_disabled || !(data?.configured || running);
+            toggle.setAttribute('aria-checked', String(running));
+            runningLabel.dataset.running = String(running);
+            runningLabel.textContent = running ? _('Работает') : _('Остановлен');
+        }
+
+        function resetSettings() {
+            if (busy) return;
+            for (const field of settingFields()) field.value = data.network[field.name] ?? '';
+            status.textContent = '';
+            updateControls();
+        }
+
+        function saveSettings() {
+            if (busy || !draftFields().length || !settings.reportValidity()) return;
+            const fields = Object.fromEntries(settingFields().map(field =>
+                [field.name, field.type === 'number' ? field.valueAsNumber : field.value.trim()]));
+            return apply('settings', JSON.stringify(fields), {complete: next => draw(next, false)});
+        }
         async function showLinks(user, subscriptionsEnabled) {
             try {
                 const result = checked(await share(user.id));
-                const fields = [shareField(_('VLESS-ссылка'), result.link)];
-                if (result.subscription) fields.push(shareField(_('Подписка'), result.subscription));
-                fields.push(E('div', {class: 'right'}, [
+                const fields = [shareField('vless', _('VLESS-ссылка'), result.link),
+                    shareField('subscription', _('Подписка'), result.subscription)].filter(Boolean);
+                const actions = E('div', {class: 'kedrtm-vpn-share-actions'}, [
                     subscriptionsEnabled ? button(result.subscription ? _('Обновить ссылку подписки') : _('Выдать подписку'), async () => {
                         if (await apply('subscription_new', user.id)) await showLinks(user, subscriptionsEnabled);
                     }) : '',
@@ -132,15 +184,22 @@ return baseclass.extend({
                         if (await apply('subscription_revoke', user.id)) await showLinks(user, subscriptionsEnabled);
                     }) : '',
                     button(_('Закрыть'), () => ui.hideModal())
-                ]));
-                ui.showModal(user.name, fields);
+                ]);
+                ui.showModal(user.name, [E('div', {class: 'kedrtm-vpn-share'}, [...fields, actions])]);
             } catch (error) {
                 showError(error);
             }
         }
-        function draw(data) {
+        function draw(next, keepDraft = true) {
+            const draft = keepDraft ? new Map(draftFields().map(field => [field.name, field.value])) : new Map();
+            data = next;
+            settings = null;
+            moduleStatus.hidden = !data.module_disabled;
+            content.dataset.moduleInactive = String(!!data.module_disabled);
+            content.inert = !!data.module_disabled;
             if (!data.installed) {
                 content.replaceChildren(E('p', {}, _('Установите «VPN-сервер» во вкладке «Модули».')));
+                updateControls();
                 return;
             }
             const vpnHost = input(_('Публичный адрес VPN'), 'host', data.network.host,
@@ -158,6 +217,7 @@ return baseclass.extend({
                 const scan = button(_('Анализировать SNI'), async () => {
                     if (busy) return;
                     busy = scan.disabled = true;
+                    updateControls();
                     feedback.textContent = '';
                     feedback.classList.remove('error');
                     answers.replaceChildren();
@@ -167,7 +227,10 @@ return baseclass.extend({
                         for (const item of results) {
                             answers.append(E('div', {class: 'kedrtm-vpn-user'}, [
                                 E('span', {}, `${item.domain} · ${item.milliseconds} ${_('мс')}`),
-                                button(_('Выбрать SNI'), () => { cover.field.value = item.domain; })
+                                button(_('Выбрать SNI'), () => {
+                                    cover.field.value = item.domain;
+                                    updateControls();
+                                })
                             ]));
                         }
                         if (!results.length) feedback.textContent = _('Подходящие сайты не найдены.');
@@ -175,6 +238,7 @@ return baseclass.extend({
                         showError(error, feedback);
                     } finally {
                         busy = scan.disabled = false;
+                        updateControls();
                     }
                 });
                 scanner.append(candidates, E('div', {class: 'kedrtm-vpn-user-actions'}, scan), feedback, answers);
@@ -209,6 +273,7 @@ return baseclass.extend({
                     feedback: certificateFeedback,
                     message: _('Сертификат, домен и порт подписки сохранены.'),
                     complete: next => {
+                        data = next;
                         tlsStatus.textContent = _('Сохранён');
                         tlsStatus.dataset.ready = 'true';
                         importTitle.textContent = _('Заменить сертификат');
@@ -226,42 +291,37 @@ return baseclass.extend({
                 importTitle,
                 E('div', {class: 'kedrtm-vpn-import-fields'}, [certificate.element, chain.element, key.element, upload])
             ]);
-            const settings = E('form', {submit: event => {
+            settings = E('form', {id: settingsId, class: 'kedrtm-vpn-settings', input: updateControls, submit: event => {
                 event.preventDefault();
-                const fields = Object.fromEntries(Array.from(settings.querySelectorAll('input[name]'), field =>
-                    [field.name, field.type === 'number' ? field.valueAsNumber : field.value.trim()]));
-                return apply('settings', JSON.stringify(fields));
+                return saveSettings();
             }}, [
                 E('div', {class: 'kedrtm-vpn-columns'}, [
                     E('section', {class: 'cbi-section kedrtm-vpn-card'}, [
-                        E('div', {class: 'kedrtm-vpn-card-header'}, [
-                            E('h3', {}, _('Подключение к VPN')),
-                            E('span', {class: 'kedrtm-vpn-flag', 'data-ready': data.running ? 'true' : 'false'},
-                                data.running ? _('Работает') : _('Остановлен'))
-                        ]),
+                        E('div', {class: 'kedrtm-vpn-card-header'}, E('h3', {}, _('Подключение к VPN'))),
                         E('div', {class: 'kedrtm-vpn-fields'}, [vpnHost.element, vpnPort.element]),
                         cover.element, scanner
                     ]),
-                    E('section', {class: 'cbi-section kedrtm-vpn-card'}, [
-                        E('div', {class: 'kedrtm-vpn-card-header'}, E('h3', {}, _('HTTPS-подписки'))),
-                        E('div', {class: 'kedrtm-vpn-fields'}, [subscriptionHost.element, subscriptionPort.element]),
-                        E('p', {class: 'kedrtm-vpn-intro'}, _('Оставь домен пустым, если раздаёшь обычные VLESS-ссылки.')),
-                        E('div', {class: 'kedrtm-vpn-tls'}, [
-                            E('div', {class: 'kedrtm-vpn-card-header'}, [E('h4', {}, _('Сертификат подписок')), tlsStatus]),
-                            window.isSecureContext ? importForm : E('a', {href: https.href},
-                                _('Открой LuCI по HTTPS для загрузки сертификата и ключа.')),
-                            certificateFeedback
+                    E('div', {class: 'kedrtm-vpn-column'}, [
+                        power,
+                        E('section', {class: 'cbi-section kedrtm-vpn-card'}, [
+                            E('div', {class: 'kedrtm-vpn-card-header'}, E('h3', {}, _('HTTPS-подписки'))),
+                            E('div', {class: 'kedrtm-vpn-fields'}, [subscriptionHost.element, subscriptionPort.element]),
+                            E('p', {class: 'kedrtm-vpn-intro'}, _('Оставь домен пустым, если раздаёшь обычные VLESS-ссылки.')),
+                            E('div', {class: 'kedrtm-vpn-tls'}, [
+                                E('div', {class: 'kedrtm-vpn-card-header'}, [E('h4', {}, _('Сертификат подписок')), tlsStatus]),
+                                window.isSecureContext ? importForm : E('a', {href: https.href},
+                                    _('Открой LuCI по HTTPS для загрузки сертификата и ключа.')),
+                                certificateFeedback
+                            ])
                         ])
                     ])
                 ]),
-                E('div', {class: 'kedrtm-vpn-actions'}, [
-                    E('button', {type: 'submit', class: 'btn cbi-button-action'}, _('Сохранить настройки')),
-                    data.configured ? button(data.running ? _('Остановить VPN') : _('Запустить VPN'),
-                        () => apply(data.running ? 'stop' : 'start', '')) :
-                        E('small', {class: 'kedrtm-vpn-hint'}, _('Для запуска укажи и сохрани публичный адрес VPN.')),
-                    status
-                ])
+                data.configured ? '' : E('small', {class: 'kedrtm-vpn-hint'}, _('Для запуска укажи и сохрани публичный адрес VPN.')),
+                status
             ]);
+            for (const field of settingFields()) {
+                if (draft.has(field.name)) field.value = draft.get(field.name);
+            }
             const name = E('input', {class: 'cbi-input-text', type: 'text', placeholder: _('Имя пользователя'),
                 autocomplete: 'off', maxlength: 64, 'aria-label': _('Имя пользователя')});
             const form = E('form', {class: 'kedrtm-vpn-user-add', submit: event => {
@@ -297,6 +357,7 @@ return baseclass.extend({
             content.replaceChildren(settings, ...(data.configured ? [E('section', {class: 'cbi-section kedrtm-vpn-card'}, [
                 E('div', {class: 'kedrtm-vpn-card-header'}, E('h3', {}, _('Пользователи'))), form, list
             ])] : []));
+            updateControls();
         }
         function showError(error, feedback = status) {
             feedback.textContent = String(error.message || error);
@@ -305,6 +366,8 @@ return baseclass.extend({
         async function apply(method, value, {complete = draw, feedback = status, message = _('Сохранено')} = {}) {
             if (busy) return false;
             busy = true;
+            revision++;
+            updateControls();
             feedback.textContent = _('Применение…');
             feedback.classList.remove('error');
             try {
@@ -319,9 +382,19 @@ return baseclass.extend({
                 return false;
             } finally {
                 busy = false;
+                updateControls();
             }
         }
-        pane.refresh = () => { if (!busy) return read().then(checked).then(draw).catch(showError); };
+        pane.refresh = async () => {
+            if (busy) return;
+            const refresh = ++revision;
+            try {
+                const next = checked(await read());
+                if (refresh === revision && !busy) draw(next);
+            } catch (error) {
+                if (refresh === revision && !busy) showError(error);
+            }
+        };
         draw(checked(initial));
         return pane;
     }

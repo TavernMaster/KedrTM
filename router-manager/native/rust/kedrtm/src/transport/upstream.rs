@@ -4,7 +4,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-const LOCK: &str = include_str!("../../../vendor/xray/upstream.lock.json");
+const LOCK: &str = include_str!("../../../../../../modules/xray-rust/upstream.lock.json");
 
 #[derive(Deserialize)]
 struct UpstreamLock {

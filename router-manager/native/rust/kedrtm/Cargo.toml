@@ -37,6 +37,7 @@ bbolt-rs.workspace = true
 bytes.workspace = true
 flate2.workspace = true
 form_urlencoded.workspace = true
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 getrandom.workspace = true
 h2.workspace = true
 hex.workspace = true

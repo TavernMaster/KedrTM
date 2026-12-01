@@ -157,7 +157,7 @@ pub fn run(package: &Path, args: impl Iterator<Item = String>) -> Result<()> {
     inputs::add_archives(package, &mut payload)?;
     ui::add(&mut payload, manager, modular)?;
     let (dependencies, modules) = if modular {
-        let catalog = manager.join("native/rust/openwrt/defaults/module-catalog.json");
+        let catalog = manager.join("../modules/catalog.json");
         split(
             &mut payload,
             &catalog,
@@ -185,7 +185,7 @@ pub fn run(package: &Path, args: impl Iterator<Item = String>) -> Result<()> {
     let mut report = json!({
         "version": options.version, "architecture": options.architecture, "source_date_epoch": EPOCH,
         "payload_sha256": file_digest(&tar)?, "files": payload.files.len(), "license": LICENSE,
-        "dependencies": dependencies, "source_lock_sha256": file_digest(&package.join("inputs/sources.lock.json"))?,
+        "dependencies": dependencies, "source_lock_sha256": file_digest(&package.join("../../modules/sources.lock.json"))?,
         "native": receipt,
     });
     if !modules.is_empty() {
@@ -325,22 +325,23 @@ fn native(path: &Path) -> Result<Vec<u8>> {
 
 fn add_components(payload: &mut Payload, manager: &Path, options: &Options) -> Result<Value> {
     let workspace = manager.join("native/rust");
-    let pin_path = workspace.join("vendor/xray/upstream.lock.json");
-    let adapter_path = workspace.join("vendor/compat/compat-upstream.lock.json");
+    let modules = manager.join("../modules");
+    let xray_dir = modules.join("xray-rust");
+    let compat_dir = modules.join("compat");
+    let pin_path = xray_dir.join("upstream.lock.json");
+    let adapter_path = compat_dir.join("compat-upstream.lock.json");
     let pin: Upstream = read_json(&pin_path)?;
     let adapter: Upstream = read_json(&adapter_path)?;
     let xray_patch = pin
         .patch
         .as_deref()
-        .map(|name| safe_member(name).map(|name| workspace.join("vendor/xray").join(name)))
+        .map(|name| safe_member(name).map(|name| xray_dir.join(name)))
         .transpose()?;
     let patch_name = adapter
         .patch
         .as_deref()
         .ok_or_else(|| invalid("Missing compatibility patch name"))?;
-    let patch = workspace
-        .join("vendor/compat")
-        .join(safe_member(patch_name)?);
+    let patch = compat_dir.join(safe_member(patch_name)?);
     verify_upstream(&options.xray_source, &pin, xray_patch.as_deref())?;
     verify_upstream(&options.compat_source, &adapter, Some(&patch))?;
 
@@ -350,10 +351,11 @@ fn add_components(payload: &mut Payload, manager: &Path, options: &Options) -> R
         "Cargo.lock",
         "kedrtm/Cargo.toml",
         "kedrtm/src/capture/capture.nft",
-        "openwrt/defaults/module-catalog.json",
-        "vendor/xray/upstream.lock.json",
     ] {
         sources.insert(name.to_owned(), file_digest(&workspace.join(name))?);
+    }
+    for name in ["catalog.json", "xray-rust/upstream.lock.json"] {
+        sources.insert(format!("modules/{name}"), file_digest(&modules.join(name))?);
     }
     for (name, path) in file_tree(&workspace.join("kedrtm/src"), |name| name.ends_with(".rs"))? {
         sources.insert(format!("kedrtm/src/{name}"), file_digest(&path)?);
@@ -392,7 +394,7 @@ fn add_components(payload: &mut Payload, manager: &Path, options: &Options) -> R
     }
     {
         let (binary, source) = &options.telegram;
-        let telegram_dir = manager.join("../modules/telegram-proxy");
+        let telegram_dir = modules.join("telegram-proxy");
         let lock = telegram_dir.join("telegram-upstream.lock.json");
         let telegram: Upstream = read_json(&lock)?;
         let patch_name = telegram
@@ -417,7 +419,7 @@ fn add_components(payload: &mut Payload, manager: &Path, options: &Options) -> R
         binaries.push((TELEGRAM, binary));
     }
     if let Some((binary, source)) = &options.vpn {
-        let directory = workspace.join("vendor/vpn");
+        let directory = modules.join("vpn");
         let lock = directory.join("vpn-upstream.lock.json");
         let vpn: Upstream = read_json(&lock)?;
         let patch_name = vpn
@@ -455,7 +457,7 @@ fn add_components(payload: &mut Payload, manager: &Path, options: &Options) -> R
                 0o644,
             ),
         ] {
-            payload.source(&workspace.join("openwrt").join(from), to, mode)?;
+            payload.source(&directory.join(from), to, mode)?;
         }
         binaries.push((VPN, binary));
     }
@@ -573,10 +575,17 @@ struct Module {
     id: String,
     package: String,
     dependencies: Vec<String>,
+    requires_core: Option<String>,
 }
 
 fn owner(name: &str) -> Option<&'static str> {
     match name {
+        "usr/libexec/kedrtm/kedrtm-journal.init"
+        | "usr/libexec/rpcd/luci.kedrtm-journal"
+        | "usr/share/rpcd/acl.d/luci-app-kedrtm-journal.json" => Some("journal"),
+        name if name.starts_with("www/luci-static/resources/routermanager/journal/") => {
+            Some("journal")
+        }
         "usr/libexec/kedrtm/xray-lite"
         | "etc/init.d/kedrtm-vpn"
         | "etc/hotplug.d/iface/85-kedrtm-vpn"
@@ -608,6 +617,7 @@ fn split(
     version: &str,
     vpn: bool,
 ) -> Result<(Vec<&'static str>, BTreeMap<String, Value>)> {
+    let sources = catalog.parent().unwrap();
     let mut catalog: Vec<Module> = read_json(catalog)?;
     catalog.retain(|item| vpn || item.id != "vpn");
     let mut modules = BTreeMap::new();
@@ -652,9 +662,24 @@ fn split(
             0o644,
         )?;
         module.write(&release.join("payload.tar"))?;
+        for action in [
+            "pre-deinstall",
+            "post-install",
+            "post-upgrade",
+            "post-deinstall",
+        ] {
+            let source = sources.join(id).join("hooks").join(action);
+            if source.is_file() {
+                write_atomic(&release.join(action), &fs::read(source)?)?;
+            }
+        }
+        let mut dependencies = item.dependencies.clone();
+        if let Some(core) = &item.requires_core {
+            dependencies.push(format!("luci-app-kedrtm>={core}"));
+        }
         write_atomic(
             &release.join("dependencies"),
-            format!("{}\n", item.dependencies.join(" ")).as_bytes(),
+            format!("{}\n", dependencies.join(" ")).as_bytes(),
         )?;
         write_atomic(&release.join("license"), format!("{LICENSE}\n").as_bytes())?;
         let bytes: usize = module.files.values().map(|(data, _)| data.len()).sum();

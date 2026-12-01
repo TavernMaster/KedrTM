@@ -3,8 +3,8 @@
 'require rpc';
 'require ui';
 'require routermanager.operation_v2 as progressDialog';
-'require routermanager.method_editor_v23 as editor';
-'require routermanager.own_distribution_v75 as routingPage';
+'require routermanager.method_editor_v26 as editor';
+'require routermanager.own_distribution_v80 as routingPage';
 'require routermanager.proxy_card_v18 as proxyCard';
 'require routermanager.rule_icons_v9 as icons';
 'require routermanager.core_proxy_fields_v3 as coreProxy';
@@ -75,9 +75,22 @@ return baseclass.extend({
             try { localStorage.setItem(proxyOrderKey, JSON.stringify(order)); } catch (_) {}
         });
         root.tabActions = routing.actions;
-        root.refresh = () => { if (!routingLocked && !submitting && !pending.size) reload(); };
+        root.refresh = async () => {
+            if (!routingLocked && !submitting && !pending.size) return reload();
+            try {
+                const fresh = await read();
+                if (!root.isConnected || fresh.error) return;
+                policy.modules = fresh.modules;
+                const blocked = new Set(fresh.methods.filter(method => method.module_disabled).map(method => method.id));
+                for (const list of [policy.methods, routingData.methods]) {
+                    for (const method of list || []) method.module_disabled = blocked.has(method.id);
+                }
+                draw();
+            } catch (_) {}
+        };
         root.refreshPower = draw;
         function status(method, runtime) {
+            if (method.module_disabled) return {text: _('Модуль выключен'), detail: _('Модуль выключен')};
             if (coreProxy.isInline(method)) return {text: _('Профиль прокси сохранён')};
             if (method.managed || runtime.phase) {
                 const phase = runtime.phase || 'stopped';
@@ -197,7 +210,8 @@ return baseclass.extend({
             if (!pollTimer) pollTimer = setTimeout(poll, 200);
         }
         const addProxy = proxyCard.button('add', _('Добавить прокси'), () => {
-            editor.open({methods: policy.methods, coreProxyKinds: policy.core_proxy_kinds, revision: policy.revision, onSaved: updated});
+            editor.open({methods: policy.methods, coreProxyKinds: policy.core_proxy_kinds, modules: policy.modules,
+                revision: policy.revision, onSaved: updated});
         }, 'kedrtm-add-method kedrtm-add-proxy');
         const proxySection = E('section', {class: 'kedrtm-proxy-section', 'aria-labelledby': 'kedrtm-proxy-heading'}, [
             E('header', {class: 'kedrtm-section-header'}, [
@@ -208,7 +222,9 @@ return baseclass.extend({
         function unavailableMethods() {
             const unavailable = new Map();
             for (const method of policy.methods || []) {
-                if (method.enabled === false)
+                if (method.module_disabled)
+                    unavailable.set(method.id, _('Модуль выключен'));
+                else if (method.enabled === false)
                     unavailable.set(method.id, _('Прокси выключен'));
                 else if (method.managed && !coreProxy.isInline(method) && policy.runtime?.[method.id]?.running === false)
                     unavailable.set(method.id, _('Клиент прокси не запущен'));
@@ -318,7 +334,11 @@ return baseclass.extend({
                     latency: subscription ? null : E('span', {class: 'kedrtm-proxy-latency', 'data-proxy-latency': method.id})
                 });
                 card.dataset.methodId = method.id;
-                cards.appendChild(routing.bindProxyDrag(card, method.id));
+                if (method.module_disabled) {
+                    card.dataset.moduleInactive = 'true';
+                    card.inert = true;
+                }
+                cards.appendChild(method.module_disabled ? card : routing.bindProxyDrag(card, method.id));
             }
             addProxy.disabled = submitting || routingLocked;
             methodControls.replaceChildren(cards);

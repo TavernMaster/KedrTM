@@ -289,6 +289,7 @@ fn validate(base: &Payload, modules: &Payload) -> Result<Value> {
         }
     }
     ui::check(base, DEPENDENCIES)?;
+    ui::check(modules, DEPENDENCIES)?;
     let receipt = parse(&format!("{SOURCES}rust-build.json"))?;
     let components = receipt["components"]
         .as_object()

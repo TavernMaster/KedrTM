@@ -6,7 +6,12 @@ table inet kedrtm {
   meta mark & 0x40000000 != 0 notrack
  }
  chain zapret_intent {
+  jump zapret_store_profile
 @ZAPRET_INTENT@ }
+ chain zapret_store_profile {
+@ZAPRET_STORE_PROFILE@ }
+ chain zapret_load_profile {
+@ZAPRET_LOAD_PROFILE@ }
  chain output_intent { type route hook output priority -151; policy accept;
   meta mark & 0x40000000 != 0 return
   meta mark & 0x01000000 != 0 goto zapret_intent
@@ -34,7 +39,9 @@ table inet kedrtm {
   iifname @lan_devices ip saddr @lan4 oifname "@WAN@" ct mark set ct mark | 0x00800000
  }
  chain dpi_out { type filter hook postrouting priority 101; policy accept;
+  oifname "@WAN@" meta mark & 0x40000000 == 0 ct mark & 0x01000000 != 0 tcp dport { 80, 443, 8443 } jump zapret_load_profile
 @DPI_OUT@ }
  chain dpi_in { type filter hook prerouting priority -101; policy accept;
+  iifname "@WAN@" meta mark & 0x40000000 == 0 ct mark & 0x01000000 != 0 tcp sport { 80, 443, 8443 } jump zapret_load_profile
 @DPI_IN@ }
 }

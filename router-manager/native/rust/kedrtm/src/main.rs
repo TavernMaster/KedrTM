@@ -41,6 +41,7 @@ const USAGE: &str = "Usage:
   kedrtm-rust benchmark-rpc <controller.json> <benchmark_preview|benchmark_submit|benchmark_status|benchmark_lookup|benchmark_current|benchmark_cancel>
   kedrtm-rust probe-rpc <controller.json>
   kedrtm-rust journal-run <controller.json>
+  kedrtm-rust journal-enabled <controller.json>
   kedrtm-rust panel-run [--root PATH] [--base PATH]
   kedrtm-rust menu-policy [MENU_DIRECTORY BACKUP_ROOT]
   kedrtm-rust journal-rpc <controller.json> <list|call query>
@@ -195,6 +196,13 @@ fn main() -> ExitCode {
         [command, settings] if command == "journal-run" => {
             return finish(controller::journal_run(Path::new(settings)));
         }
+        [command, settings] if command == "journal-enabled" => {
+            return match controller::journal_enabled(Path::new(settings)) {
+                Ok(true) => ExitCode::SUCCESS,
+                Ok(false) => ExitCode::FAILURE,
+                Err(error) => finish(Err(error)),
+            };
+        }
         [command, args @ ..] if command == "panel-run" => {
             return finish(journal::standalone(args));
         }
@@ -261,7 +269,9 @@ fn main() -> ExitCode {
         [command, settings, fd] if command == "update-worker" => {
             return finish(controller::update_worker(
                 Path::new(settings),
-                fd.to_str().and_then(|value| value.parse().ok()).unwrap_or(-1),
+                fd.to_str()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(-1),
             ));
         }
         [command, settings, id, fd] if command == "module-worker" => {

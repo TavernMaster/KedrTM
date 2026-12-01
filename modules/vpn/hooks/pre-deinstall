@@ -1,0 +1,4 @@
+#!/bin/sh
+/etc/init.d/kedrtm-vpn disable
+/etc/init.d/kedrtm-vpn stop
+rm -f /var/run/kedrtm-sni/RealiTLScanner

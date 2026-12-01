@@ -8,9 +8,10 @@ use crate::{
     policy, process,
     routing::RuleSet,
     runtime,
-    transport::profiles::invalid,
+    transport::{profiles::invalid, zapret},
 };
-use plan::{Plan, Request, STRATEGIES};
+use futures_util::{StreamExt, stream};
+use plan::{DETAIL_LIMIT, Plan, Request};
 use probe::{Concrete, RESOLUTION_BUDGET};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,6 +30,7 @@ const REQUEST_MAX: u64 = 16 << 10;
 const RULE_LIMIT: u64 = 8 << 20;
 const CANCELLED: &str = "cancelled_or_state_changed";
 const WATCH: Duration = Duration::from_millis(100);
+const CONCURRENT_ADDRESSES: usize = 4;
 
 struct Registry<'a> {
     settings: &'a Settings,
@@ -117,52 +119,77 @@ impl<'a> Registry<'a> {
         Ok(jobs::optional::<Active>(&self.root.join("active.json"))?.map(|item| item.job))
     }
 
-    fn stamp(&self, id: &str, policy: &Value, revision: String) -> io::Result<(Evidence, Vec<u8>)> {
-        let entry = policy["catalogs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| entry["id"] == id)
-            .ok_or_else(|| invalid("Unknown benchmark catalog"))?;
+    fn stamp(
+        &self,
+        request: &Request,
+        policy: &Value,
+        revision: String,
+    ) -> io::Result<(Evidence, Vec<Vec<u8>>)> {
         let generation = activation::active_generation(self.settings, self.configuration)?;
-        let mut snapshot = None;
+        let mut snapshots = None;
         if let Some(id) = &generation {
             let path = self.settings.generation_path(id)?;
             let manifest = storage::read(&path.join("manifest.json"))?;
             let slots = catalog::read_generation_slots(&path, &manifest)?;
             if slots.revision == revision {
-                snapshot = slots.sources.get(entry["id"].as_str().unwrap()).cloned();
+                snapshots = Some(slots.sources);
             }
         }
-        let bytes = match snapshot {
-            Some(path) => policy::read_regular(&path, RULE_LIMIT)?,
-            None => generation::source(
-                self.settings,
-                entry,
-                &mut crate::catalog::Seeds::new(&self.settings.assets),
-            )?,
+        let mut sources = Vec::new();
+        let mut hashes = Vec::new();
+        let mut seeds = crate::catalog::Seeds::new(&self.settings.assets);
+        for id in request.catalogs() {
+            let entry = policy["catalogs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["id"] == id)
+                .ok_or_else(|| invalid("Unknown benchmark catalog"))?;
+            let bytes = match snapshots.as_ref().and_then(|sources| sources.get(id)) {
+                Some(path) => policy::read_regular(path, RULE_LIMIT)?,
+                None => generation::source(self.settings, entry, &mut seeds)?,
+            };
+            hashes.push((id, generation::hash(&bytes)));
+            sources.push(bytes);
+        }
+        let rule_revision = if hashes.len() == 1 {
+            hashes.remove(0).1
+        } else {
+            generation::hash(&serde_json::to_vec(&hashes)?)
         };
-        let rule_revision = generation::hash(&bytes);
         Ok((
             Evidence {
                 revision,
                 rule_revision,
                 generation,
             },
-            bytes,
+            sources,
         ))
     }
 
     fn inputs(&self, request: &Request) -> io::Result<Inputs> {
         request.validate()?;
         let (raw, policy) = policy::load_file(&self.settings.policy)?;
-        if !policy["methods"].as_array().unwrap().iter().any(|item| {
+        if super::modules::disabled(self.settings, "zapret")? || !policy["methods"].as_array().unwrap().iter().any(|item| {
             item["id"] == request.method && item["kind"] == "zapret" && item["managed"] == true
         }) {
             return Err(invalid("invalid_method"));
         }
-        let (evidence, source) = self.stamp(&request.catalog, &policy, generation::hash(&raw))?;
-        let source = catalog::decode(&source, Format::Auto)?;
+        let (evidence, sources) = self.stamp(request, &policy, generation::hash(&raw))?;
+        let source = if let [bytes] = sources.as_slice() {
+            catalog::decode(bytes, Format::Auto)?
+        } else {
+            let mut rules = Vec::new();
+            for bytes in sources {
+                let mut source = catalog::decode(&bytes, Format::Auto)?;
+                rules.append(
+                    source["rules"]
+                        .as_array_mut()
+                        .ok_or_else(|| invalid("Invalid benchmark rules"))?,
+                );
+            }
+            json!({"version":4,"rules":rules})
+        };
         let matcher = RuleSet::compile(&source).map_err(invalid)?;
         let plan = Plan::build(request, &source, &matcher)?;
         Ok(Inputs {
@@ -175,8 +202,10 @@ impl<'a> Registry<'a> {
 
     fn preview(&self, request: &Request) -> io::Result<Value> {
         let input = self.inputs(request)?;
-        Ok(json!({"plan":input.plan,"revision":input.evidence.revision,
-            "rule_revision":input.evidence.rule_revision,"routing_changed":false}))
+        Ok(
+            json!({"plan":input.plan.public()?,"revision":input.evidence.revision,
+            "rule_revision":input.evidence.rule_revision,"routing_changed":false}),
+        )
     }
 
     fn public(&self, id: &str) -> io::Result<Value> {
@@ -197,6 +226,9 @@ impl<'a> Registry<'a> {
             "phase",
             "strategy",
             "completed",
+            "tested",
+            "total",
+            "strategies_total",
             "result",
             "reason",
             "cleanup_required",
@@ -205,10 +237,15 @@ impl<'a> Registry<'a> {
                 result[key] = item.clone();
             }
         }
-        for key in ["method", "catalog", "revision"] {
+        for key in ["method", "catalog", "related_catalogs", "revision"] {
             if let Some(item) = request.get(key) {
                 result[key] = item.clone();
             }
+        }
+        if result.get("result").is_none()
+            && let Some(report) = read_report(&path, state["phase"] == "complete")?
+        {
+            result["result"] = report;
         }
         Ok(result)
     }
@@ -331,12 +368,11 @@ impl<'a> Registry<'a> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let result = runtime.block_on(session.run())?;
+        let completed = runtime.block_on(session.run())?;
         phase(
             directory,
             "complete",
-            json!({"completed":result["results"].as_array().unwrap().len(),
-            "result":result,"cleanup_required":false}),
+            json!({"completed":completed,"cleanup_required":false}),
         )
     }
 }
@@ -461,6 +497,39 @@ fn phase(path: &Path, phase: &str, mut fields: Value) -> io::Result<()> {
     storage::write_json(&path.join("status.json"), &fields)
 }
 
+fn row_path(path: &Path, index: usize) -> PathBuf {
+    path.join(format!("result-{index}.json"))
+}
+
+fn read_report(path: &Path, complete: bool) -> io::Result<Option<Value>> {
+    let Some(mut report) = jobs::optional::<Value>(&path.join("report.json"))? else {
+        return Ok(None);
+    };
+    let count = report["plan"]["strategies"].as_array().map_or(0, Vec::len);
+    let mut rows = Vec::new();
+    for index in 0..count {
+        let Some(row) = jobs::optional::<Value>(&row_path(path, index))? else {
+            break;
+        };
+        rows.push(row);
+    }
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    rows.sort_by_key(|row| std::cmp::Reverse(row["successes"].as_u64()));
+    let best = rows[0]["successes"].as_u64().unwrap_or_default();
+    let tie = complete && best > 0 && rows.get(1).is_some_and(|row| row["successes"] == best);
+    report["partial"] = json!(!complete);
+    report["winner"] = if complete && best > 0 && !tie {
+        rows[0]["strategy"].clone()
+    } else {
+        Value::Null
+    };
+    report["tie"] = json!(tie);
+    report["results"] = json!(rows);
+    Ok(Some(report))
+}
+
 struct Session<'a> {
     registry: &'a Registry<'a>,
     directory: &'a Path,
@@ -482,11 +551,7 @@ impl Session<'_> {
         let revision = generation::hash(&raw);
         if self.cancelled()
             || revision != self.input.evidence.revision
-            || self
-                .registry
-                .stamp(&self.request.catalog, &document, revision)?
-                .0
-                != self.input.evidence
+            || self.registry.stamp(&self.request, &document, revision)?.0 != self.input.evidence
         {
             return Err(invalid(CANCELLED));
         }
@@ -510,92 +575,145 @@ impl Session<'_> {
         }
     }
 
-    async fn run(&self) -> io::Result<Value> {
+    async fn run(&self) -> io::Result<usize> {
         queue::audit()?;
         let tls = TlsConnector::from(Arc::new(runtime::client_config()));
-        let until = Instant::now() + Duration::from_secs(self.request.budget);
+        let tls = &tls;
+        let total = self.input.plan.targets.len();
+        let strategies_total = self.input.plan.strategies.len();
+        let until = Instant::now() + Duration::from_secs(self.input.plan.budget);
+        let mut next_check = Instant::now();
         let mut concrete = Vec::new();
         let mut resolution = Vec::new();
-        for target in &self.input.plan.targets {
-            self.guard(until)?;
-            let deadline = until.min(Instant::now() + RESOLUTION_BUDGET);
-            let run = timeout_at(deadline, Concrete::resolve(&self.input.wan, target, &tls));
-            match self.watch(run, until).await? {
+        let mut resolutions = stream::iter(&self.input.plan.targets)
+            .map(|target| async move {
+                let deadline = until.min(Instant::now() + RESOLUTION_BUDGET);
+                let outcome =
+                    timeout_at(deadline, Concrete::resolve(&self.input.wan, target, tls)).await;
+                (target, outcome)
+            })
+            .buffered(CONCURRENT_ADDRESSES);
+        let mut resolved_count = 0;
+        while let Some((target, outcome)) = self.watch(resolutions.next(), until).await? {
+            resolved_count += 1;
+            if Instant::now() >= next_check {
+                self.guard(until)?;
+                phase(
+                    self.directory,
+                    "preparing",
+                    json!({"tested":resolved_count,"total":total}),
+                )?;
+                next_check = Instant::now() + Duration::from_secs(1);
+            }
+            match outcome {
                 Ok(Ok(target)) => concrete.push(target),
                 failed => {
                     if let Ok(Err(error)) = failed {
                         eprintln!("KedrTM benchmark resolver: {error}");
                     }
-                    resolution.push(json!({"host":target.host,"reason":"independent_dns_failed"}));
-                }
-            }
-        }
-        let mut results = Vec::new();
-        let mut winners = Vec::new();
-        let mut best = 0;
-        if !concrete.is_empty() {
-            for strategy in STRATEGIES {
-                self.guard(until)?;
-                phase(
-                    self.directory,
-                    "testing",
-                    json!({"strategy":strategy,"completed":results.len()}),
-                )?;
-                let mut queue = (strategy != "direct")
-                    .then(|| {
-                        queue::Strategy::start(
-                            self.directory,
-                            self.id,
-                            strategy,
-                            &self.input.wan,
-                            &concrete,
-                            until.into_std(),
-                        )
-                    })
-                    .transpose()?;
-                let mut samples = Vec::new();
-                for _ in 0..self.request.repeats {
-                    for target in &concrete {
-                        self.guard(until)?;
-                        let deadline =
-                            until.min(Instant::now() + Duration::from_secs(self.request.timeout));
-                        let sample =
-                            target.sample(&self.input.wan, &self.input.matcher, &tls, deadline);
-                        samples.push(self.watch(sample, until).await?);
+                    if resolution.len() < DETAIL_LIMIT {
+                        resolution
+                            .push(json!({"host":target.host,"reason":"independent_dns_failed"}));
                     }
                 }
-                let (packets, valid) = queue
-                    .as_mut()
-                    .map_or(Ok((0, true)), queue::Strategy::counts)?;
-                drop(queue);
-                queue::clean(self.directory, self.id)?;
-                let successes = if valid {
-                    samples
-                        .iter()
-                        .filter(|sample| sample["success"] == true)
-                        .count()
-                } else {
-                    0
-                };
-                if successes > best {
-                    best = successes;
-                    winners.clear();
-                }
-                if successes > 0 && successes == best {
-                    winners.push(strategy);
-                }
-                results.push(
-                    json!({"strategy":strategy,"samples":samples,"queue_packets":packets,
-                    "valid_measurement":valid,"successes":successes}),
-                );
             }
         }
+        let unresolved = total - concrete.len();
+        storage::create_json(
+            &self.directory.join("report.json"),
+            &json!({"measurement_version":2,"plan":self.input.plan.public()?,
+                "resolution":resolution,"unresolved":unresolved,"routing_changed":false,
+                "auto_apply":false,"voice_or_full_application_verified":false,"coverage_complete":false}),
+        )?;
+        for (completed, &strategy) in self.input.plan.strategies.iter().enumerate() {
+            self.guard(until)?;
+            phase(
+                self.directory,
+                "testing",
+                json!({"strategy":strategy,"completed":completed,"tested":unresolved,"total":total,
+                    "strategies_total":strategies_total}),
+            )?;
+            let result_path = row_path(self.directory, completed);
+            let tls_actions = zapret::tls_actions(strategy);
+            let queue = (strategy != "direct" && !concrete.is_empty())
+                .then(|| {
+                    queue::Strategy::start(
+                        self.directory,
+                        self.id,
+                        strategy,
+                        &self.input.wan,
+                        &concrete,
+                        until.into_std(),
+                    )
+                })
+                .transpose();
+            let mut queue = match queue {
+                Ok(queue) => queue,
+                Err(error) => {
+                    if matches!(
+                        error.to_string().as_str(),
+                        "foreign_queues" | "insufficient_memory" | "no_private_queue"
+                    ) {
+                        return Err(error);
+                    }
+                    eprintln!("KedrTM benchmark preset {strategy}: {error}");
+                    queue::clean(self.directory, self.id)?;
+                    storage::create_json(
+                        &result_path,
+                        &json!({"strategy":strategy,"samples":[],"queue_packets":0,
+                            "generated_packets":0,"tls_actions":tls_actions,
+                            "valid_measurement":false,"successes":0,"total":total}),
+                    )?;
+                    continue;
+                }
+            };
+            let mut samples = Vec::new();
+            let mut successes = 0;
+            let mut checks = stream::iter(concrete.iter().enumerate())
+                .map(|(index, target)| async move {
+                    let mut succeeded = false;
+                    let mut details = Vec::new();
+                    for _ in 0..self.request.repeats {
+                        let deadline =
+                            until.min(Instant::now() + Duration::from_secs(self.request.timeout));
+                        let sample = target
+                            .sample(&self.input.wan, &self.input.matcher, tls, deadline)
+                            .await;
+                        succeeded |= sample["success"] == true;
+                        if index < DETAIL_LIMIT {
+                            details.push(sample);
+                        }
+                    }
+                    (index, succeeded, details)
+                })
+                .buffered(CONCURRENT_ADDRESSES);
+            while let Some((index, succeeded, details)) = self.watch(checks.next(), until).await? {
+                if Instant::now() >= next_check {
+                    self.guard(until)?;
+                    phase(
+                        self.directory,
+                        "testing",
+                        json!({"strategy":strategy,"completed":completed,"tested":index + unresolved + 1,
+                            "total":total,"strategies_total":strategies_total}),
+                    )?;
+                    next_check = Instant::now() + Duration::from_secs(1);
+                }
+                successes += usize::from(succeeded);
+                samples.extend(details);
+            }
+            let (packets, generated, valid) = queue
+                .as_mut()
+                .map_or(Ok((0, 0, strategy == "direct")), queue::Strategy::counts)?;
+            drop(queue);
+            queue::clean(self.directory, self.id)?;
+            storage::create_json(
+                &result_path,
+                &json!({"strategy":strategy,"samples":samples,"queue_packets":packets,
+                    "generated_packets":generated,"tls_actions":tls_actions,
+                    "valid_measurement":valid,"successes":if valid { successes } else { 0 },"total":total}),
+            )?;
+        }
         self.guard(until)?;
-        Ok(
-            json!({"plan":self.input.plan,"resolution":resolution,"results":results,
-            "winner":(winners.len() == 1).then(|| winners[0]),"tie":winners.len() > 1,
-            "routing_changed":false,"auto_apply":false,
-            "voice_or_full_application_verified":false,"coverage_complete":false}),
-        )
+        Ok(strategies_total)
     }
 }

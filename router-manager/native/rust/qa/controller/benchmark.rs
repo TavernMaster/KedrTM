@@ -75,7 +75,7 @@ async fn head(
 ) -> io::Result<()> {
     let request = http::request(&mut peer).await?;
     ensure(
-        request.method == "HEAD"
+        request.method == "GET"
             && request.target == "/"
             && request.headers.get("host") == Some(&expected_host),
         || format!("Unexpected benchmark request for {}", request.target),
@@ -150,7 +150,12 @@ impl Listeners {
             .map_err(io::Error::other)?;
         let tls = TlsAcceptor::from(Arc::new(config));
         let mut aliases = Aliases::default();
-        for ip in [TARGET, DOH] {
+        for ip in [
+            TARGET,
+            DOH,
+            Ipv4Addr::new(93, 184, 216, 35),
+            Ipv4Addr::new(93, 184, 216, 36),
+        ] {
             let address = format!("{ip}/32");
             command("ip", &["-4", "addr", "add", &address, "dev", "lo"])?;
             aliases.0.push(address);
@@ -310,7 +315,7 @@ impl Benchmark<'_> {
     }
 
     fn finished(&self, job: &str, phase: &str) -> io::Result<Value> {
-        let state = wait(22, phase, || {
+        let state = wait(240, phase, || {
             let state = self.status(job)?;
             Ok((state["worker_active"] == false).then_some(state))
         })?;
@@ -328,9 +333,9 @@ impl Benchmark<'_> {
         Ok(state)
     }
 
-    fn in_queue(&self, job: &str) -> io::Result<()> {
-        wait(14, "private hostfakesplit queue", || {
-            Ok((owned(job)? && self.status(job)?["strategy"] == "hostfakesplit").then_some(()))
+    fn in_queue(&self, job: &str, strategy: &str) -> io::Result<()> {
+        wait(14, "private strategy queue", || {
+            Ok((owned(job)? && self.status(job)?["strategy"] == strategy).then_some(()))
         })
     }
 
@@ -366,6 +371,68 @@ fn rows(report: &Value) -> io::Result<&[Value]> {
     Ok(rows)
 }
 
+fn measure_rule(bench: &mut Benchmark<'_>, path: &Path, rules: &Value) -> io::Result<()> {
+    let mut expanded = rules.clone();
+    // The full-catalog run only has live TLS endpoints, so HTTP segmentation
+    // cannot satisfy the generated-packet assertion.
+    expanded["rules"][0] = json!({"domain":"wrong.fixture.example.net","port":8443});
+    expanded["rules"].as_array_mut().unwrap().extend([
+        json!({"ip_cidr":"93.184.216.35/32","port":80}),
+        json!({"ip_cidr":"93.184.216.36/32","port":80}),
+    ]);
+    write_json(path, &expanded)?;
+    let request = json!({"method":METHOD,"catalog":"local","count":4,"timeout":2,"repeats":1});
+    let checked = (|| {
+        let preview = bench.call("preview", &json!({"request":request.to_string()}), false)?;
+        ensure(
+            preview["plan"]["total_targets"] == 4 && preview["plan"]["target_count"] == 4,
+            || format!("Unexpected four-address plan: {preview}"),
+        )?;
+        let mut data = request;
+        data["revision"] = preview["revision"].clone();
+        data["rule_revision"] = preview["rule_revision"].clone();
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+        data["token"] = json!(hex::encode(bytes));
+        let job = bench.submit(&data)?;
+        let result = bench.finished(&job, "complete")?;
+        let result_rows = result["result"]["results"].as_array().unwrap();
+        ensure(
+            result["result"]["measurement_version"] == 2 && result_rows.len() == 71,
+            || "Expected 70 presets and DIRECT with measured packet processing".into(),
+        )?;
+        for row in result_rows {
+            ensure(
+                row["total"] == 4
+                    && row["successes"] == 1
+                    && row["valid_measurement"] == true
+                    && (row["generated_packets"].as_u64().unwrap_or_default() > 0)
+                        == (row["strategy"] != "direct"),
+                || format!("Wrong score for the four-address rule: {row}"),
+            )?;
+            if row["strategy"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("fake-")
+            {
+                ensure(
+                    row["tls_actions"]
+                        .as_array()
+                        .is_some_and(|actions| actions.len() == 2),
+                    || format!("Missing combined profile actions: {row}"),
+                )?;
+            }
+        }
+        ensure(!owned(&job)?, || "Test queue survived".into())?;
+        println!(
+            "All 70 presets and DIRECT reported 1/4. Each preset sent TLS packets and 50 combined two TLS actions."
+        );
+        Ok(())
+    })();
+    let restored = write_json(path, rules);
+    checked.and(restored)
+}
+
 fn measure(bench: &mut Benchmark<'_>, lab: &Listeners, policy: &Value) -> io::Result<()> {
     let data = bench.prepare()?;
     let job = bench.submit(&data)?;
@@ -390,6 +457,8 @@ fn measure(bench: &mut Benchmark<'_>, lab: &Listeners, policy: &Value) -> io::Re
             row["valid_measurement"] == true
                 && row["successes"] == 2
                 && (row["queue_packets"].as_u64().unwrap_or_default() > 0)
+                    == (row["strategy"] != "direct")
+                && (row["generated_packets"].as_u64().unwrap_or_default() > 0)
                     == (row["strategy"] != "direct")
                 && samples.as_array().is_some_and(|samples| samples.len() == 2)
                 && samples[0]["http_status"] == 204
@@ -428,18 +497,35 @@ fn measure(bench: &mut Benchmark<'_>, lab: &Listeners, policy: &Value) -> io::Re
     )?;
     println!("All six held HTTP responses observed the two-second timeout.");
 
-    reset(&lab.samples, Some(2));
+    reset(&lab.samples, Some(4));
     let job = bench.submit(&bench.prepare()?)?;
-    bench.in_queue(&job)?;
-    bench.cancel(&job)?;
+    bench.in_queue(&job, "multisplit")?;
+    let active = bench.status(&job)?;
+    let partial = &active["result"];
     ensure(
-        bench.finished(&job, "cancelled")?["cleanup_required"] == false && !owned(&job)?,
-        || "Cancellation left an owned private queue".into(),
+        active["worker_active"] == true
+            && partial["partial"] == true
+            && partial["results"].as_array().is_some_and(|rows| {
+                rows.len() == 2
+                    && rows[1]["strategy"] == "hostfakesplit"
+                    && rows[1]["valid_measurement"] == true
+                    && rows[1]["successes"] == 2
+            }),
+        || format!("Completed strategy not available while the next strategy runs: {active}"),
     )?;
+    bench.cancel(&job)?;
+    let stopped = bench.finished(&job, "cancelled")?;
+    ensure(
+        stopped["cleanup_required"] == false && stopped["result"] == *partial && !owned(&job)?,
+        || "Cancellation changed completed results or left an owned queue".into(),
+    )?;
+    println!(
+        "An active run published a choice and kept it after cancelling and cleaning its queue."
+    );
 
     reset(&lab.samples, Some(2));
     let job = bench.submit(&bench.prepare()?)?;
-    bench.in_queue(&job)?;
+    bench.in_queue(&job, "hostfakesplit")?;
     let pid = wait(14, "benchmark worker PID", || {
         worker(&bench.controller.wrapper, &job)
     })?;
@@ -549,7 +635,8 @@ pub(super) fn run(wrapper: &Path, root: &Path, certificates: &Path) -> io::Resul
     write_json(&rules_path, &rules)?;
     refused?;
     let lab = Listeners::start(certificates)?;
-    let result = measure(&mut bench, &lab, &policy);
+    let result = measure_rule(&mut bench, &rules_path, &rules)
+        .and_then(|_| measure(&mut bench, &lab, &policy));
     reset(&lab.samples, None);
     let cleanup = bench.cleanup();
     result.and(cleanup)

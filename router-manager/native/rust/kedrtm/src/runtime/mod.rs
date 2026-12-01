@@ -298,6 +298,7 @@ fn flow(state: &RuntimePlan, peer: SocketAddr, target: &Target, network: &str) -
 struct Route {
     method: String,
     resolver: Option<serde_json::Value>,
+    zapret_mark: Option<u32>,
 }
 
 fn route_after(state: &RuntimePlan, flow: &Flow, existing: Option<&str>) -> Option<Route> {
@@ -350,6 +351,11 @@ fn selected_route(
     Some(Route {
         method: method.to_owned(),
         resolver: decision.resolver.cloned(),
+        zapret_mark: if tcp {
+            decision.zapret_mark(method)
+        } else {
+            None
+        },
     })
 }
 
@@ -369,7 +375,7 @@ async fn dial(
     let original = target.ip();
     let target = tokio::time::timeout_at(deadline, restore_target(state, target)).await??;
     let flow = flow(state, peer, &target, "tcp");
-    let (method, resolver, observer, catalog) = {
+    let (method, resolver, observer, catalog, zapret_mark) = {
         let snapshot = state.committed();
         let decision = snapshot.plan.decide(&flow);
         let probes = decision
@@ -406,24 +412,30 @@ async fn dial(
                 }
             }
         };
+        let zapret_mark = method.as_deref().and_then(|id| decision.zapret_mark(id));
         (
             method,
             decision.resolver.cloned(),
             observer,
             decision.catalog.map(str::to_owned),
+            zapret_mark,
         )
     };
     let record = |method: &str| {
-        state.journal.as_ref().map(|journal| {
-            journal.start(
-                peer,
-                original,
-                &flow,
-                method,
-                catalog.as_deref(),
-                state.policy(),
-            )
-        })
+        state
+            .journal
+            .as_ref()
+            .and_then(crate::journal::Recorder::active)
+            .map(|journal| {
+                journal.start(
+                    peer,
+                    original,
+                    &flow,
+                    method,
+                    catalog.as_deref(),
+                    state.policy(),
+                )
+            })
     };
     let Some(method) = method else {
         let error = io::Error::new(io::ErrorKind::PermissionDenied, "TCP destination rejected");
@@ -435,7 +447,7 @@ async fn dial(
     let recorded = record(&method);
     let dial = tokio::time::timeout_at(
         deadline,
-        dial_method(state, &method, resolver.as_ref(), &target),
+        dial_method(state, &method, resolver.as_ref(), &target, zapret_mark),
     )
     .await;
     let outbound = dial.map_err(io::Error::from).and_then(|result| result);
@@ -474,9 +486,10 @@ async fn dial(
                 if candidate == method {
                     continue;
                 }
+                let zapret_mark = decision.zapret_mark(candidate);
                 let retry = tokio::time::timeout_at(
                     deadline,
-                    dial_method(state, candidate, decision.resolver, &target),
+                    dial_method(state, candidate, decision.resolver, &target, zapret_mark),
                 )
                 .await;
                 if let Ok(Ok(stream)) = retry {
@@ -492,6 +505,7 @@ async fn dial(
                         Route {
                             method: candidate.to_owned(),
                             resolver: decision.resolver.cloned(),
+                            zapret_mark,
                         },
                     ));
                 }
@@ -506,7 +520,11 @@ async fn dial(
         observer,
         recorded,
         flow,
-        Route { method, resolver },
+        Route {
+            method,
+            resolver,
+            zapret_mark,
+        },
     ))
 }
 
@@ -526,11 +544,12 @@ async fn dial_method(
     method: &str,
     resolver: Option<&serde_json::Value>,
     target: &Target,
+    zapret_mark: Option<u32>,
 ) -> io::Result<TcpStream> {
     let listener = state.listeners.get(method).copied();
     match target {
         Target::Address(address) | Target::Pinned(address, _) => {
-            dial_address(state, method, listener, *address).await
+            dial_address(state, method, listener, *address, zapret_mark).await
         }
         Target::Domain(domain, port) => {
             if let Some(listener) = listener
@@ -545,8 +564,14 @@ async fn dial_method(
                 .await
                 .map_err(|error| io::Error::new(error.kind(), ResolveError(error)))?;
             for address in addresses {
-                match dial_address(state, method, listener, SocketAddr::from((address, *port)))
-                    .await
+                match dial_address(
+                    state,
+                    method,
+                    listener,
+                    SocketAddr::from((address, *port)),
+                    zapret_mark,
+                )
+                .await
                 {
                     Ok(stream) => return Ok(stream),
                     Err(error) => last = error,
@@ -562,11 +587,12 @@ async fn dial_address(
     method: &str,
     listener: Option<u16>,
     address: SocketAddr,
+    zapret_mark: Option<u32>,
 ) -> io::Result<TcpStream> {
     if let Some(listener) = listener {
         socks::connect(listener, &Target::Address(address)).await
     } else {
-        Egress::from_policy(state.policy(), method)?
+        Egress::for_route(state.policy(), method, zapret_mark)?
             .tcp_async(address)
             .await
     }

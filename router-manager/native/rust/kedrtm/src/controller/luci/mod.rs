@@ -66,9 +66,10 @@ pub(super) fn list() -> Value {
     schema["vpn_action"] = json!({"action":"String","value":"String"});
     schema["methods_read"] = json!({});
     schema["modules_read"] = json!({});
+    schema["module_features"] = json!({});
     schema["module_action"] = json!({"module":"String","action":"String","version":"String"});
     schema["update_status"] = json!({});
-    schema["update_install"] = json!({"version":"String"});
+    schema["update_install"] = json!({"version":"String","modules":"String"});
     schema["core_limits_read"] = json!({});
     schema["core_limits_set"] = json!({"nofile":"Integer"});
     schema["proxy_ping"] = json!({"ids":"String"});
@@ -152,9 +153,22 @@ fn request(settings: &Settings, config: &Path, method: &str, raw: &[u8]) -> io::
         return modules::rpc(settings, config, method, &arguments);
     }
     match method {
+        "module_features" if arguments.is_empty() => return modules::availability(settings),
         "update_status" if arguments.is_empty() => return update::rpc(settings, config, None),
-        "update_install" if arguments.len() == 1 => {
-            return update::rpc(settings, config, Some(field(&arguments, "version")?));
+        "update_install"
+            if arguments.len() == 1
+                || arguments.len() == 2 && arguments.contains_key("modules") =>
+        {
+            let modules = if arguments.contains_key("modules") {
+                json_argument(&arguments, "modules")?
+            } else {
+                Default::default()
+            };
+            return update::rpc(
+                settings,
+                config,
+                Some((field(&arguments, "version")?, modules)),
+            );
         }
         "core_limits_read" if arguments.is_empty() => return core_settings::read(settings, config),
         "core_limits_set" if arguments.len() == 1 && arguments.contains_key("nofile") => {
@@ -216,6 +230,10 @@ fn request(settings: &Settings, config: &Path, method: &str, raw: &[u8]) -> io::
         }
         "method_action" if arguments.len() == 3 => {
             let id = field(&arguments, "id")?;
+            let action = field(&arguments, "action")?;
+            if action != "stop" && modules::disabled_methods(settings, &document)?.contains(id) {
+                return Err(invalid("The KedrTM module is switched off"));
+            }
             let method = document["methods"]
                 .as_array()
                 .unwrap()
@@ -227,7 +245,7 @@ fn request(settings: &Settings, config: &Path, method: &str, raw: &[u8]) -> io::
                 config,
                 method,
                 field(&arguments, "revision")?,
-                field(&arguments, "action")?,
+                action,
             )
         }
         "routing_read" if arguments.is_empty() => {
@@ -367,7 +385,8 @@ fn methods_snapshot(
     let mut methods = policy::public_methods(document);
     let runtime = method_states(settings, document, applied.as_deref(), &icons, &mut methods)?;
     Ok(json!({
-        "policy":{"revision":revision,"methods":methods,"runtime":runtime,"core_proxy_kinds":PROXY_KINDS},
+        "policy":{"revision":revision,"methods":methods,"runtime":runtime,
+            "core_proxy_kinds":PROXY_KINDS,"modules":modules::availability(settings)?},
         "routing":routing_snapshot(settings, document, revision, snapshot.status, &icons),
     }))
 }
@@ -411,6 +430,7 @@ fn read_policy(
     result["runtime_applied"] = json!(applied.is_some_and(|(observed, _)| observed == revision));
     result["runtime"] = Value::Object(runtime);
     result["core_proxy_kinds"] = json!(PROXY_KINDS);
+    result["modules"] = modules::availability(settings)?;
     Ok(result)
 }
 
@@ -427,6 +447,7 @@ fn method_states(
         .flatten()
         .map(|method| (method["id"].as_str().unwrap(), method))
         .collect::<HashMap<_, _>>();
+    let blocked = modules::disabled_methods(settings, document)?;
     document["methods"]
         .as_array()
         .unwrap()
@@ -441,6 +462,13 @@ fn method_states(
             }
             let id = method["id"].as_str().unwrap();
             let kind = method["kind"].as_str().unwrap();
+            if blocked.contains(id) {
+                safe["module_disabled"] = json!(true);
+                return Ok((
+                    id.to_owned(),
+                    json!({"phase":"stopped","running":false,"job_running":false}),
+                ));
+            }
             if transports::supported(method) {
                 return Ok((id.to_owned(), transports::status(settings, method)?));
             }
@@ -461,14 +489,16 @@ fn uninitialized(settings: &Settings, config: &Path, method: &str) -> io::Result
     match method {
         "read" => Ok(
             json!({"initialized":false,"revision":"","runtime_applied":false,
-            "methods":[],"catalogs":[],"assignments":[],"runtime":{},"core_proxy_kinds":PROXY_KINDS}),
+            "methods":[],"catalogs":[],"assignments":[],"runtime":{},"core_proxy_kinds":PROXY_KINDS,
+            "modules":modules::availability(settings)?}),
         ),
         "routing_read" => Ok(
             json!({"backend_mode":"own","core":core_snapshot(settings,config,None)?.status,
             "revision":"","methods":[],"categories":[],"default_method":"direct","devices":[]}),
         ),
         "methods_read" => Ok(json!({
-            "policy":{"revision":"","methods":[],"runtime":{},"core_proxy_kinds":PROXY_KINDS},
+            "policy":{"revision":"","methods":[],"runtime":{},"core_proxy_kinds":PROXY_KINDS,
+                "modules":modules::availability(settings)?},
             "routing":uninitialized(settings, config, "routing_read")?,
         })),
         _ => Err(invalid("KedrTM policy is not initialized")),

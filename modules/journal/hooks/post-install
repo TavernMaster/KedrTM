@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if /usr/libexec/kedrtm/kedrtm-rust journal-enabled /etc/kedrtm/controller.json; then
+    /etc/init.d/kedrtm-journal enable
+    /etc/init.d/kedrtm-journal start
+fi
+/etc/init.d/rpcd reload

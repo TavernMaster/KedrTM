@@ -66,10 +66,12 @@ pub(super) fn validate<'a>(
                     .filter(|queue| (210..=241).contains(queue))
                     .filter(|queue| queues.insert(*queue))
                     .ok_or("Methods share an NFQUEUE or use an invalid queue")?;
-                if row
-                    .get("strategy")
-                    .is_some_and(|value| value != "hostfakesplit" && value != "multisplit")
-                {
+                if row.get("strategy").is_some_and(|value| {
+                    value
+                        .as_str()
+                        .and_then(crate::transport::zapret::mark)
+                        .is_none()
+                }) {
                     return Err("Unknown zapret strategy");
                 }
             }

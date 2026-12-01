@@ -2,10 +2,10 @@
 'require baseclass';
 'require rpc';
 'require request';
-'require routerpanel.app_v3 as panel';
+'require routermanager.journal.app_v1 as panel';
 
 const query = rpc.declare({
-    object: 'luci.router-panel',
+    object: 'luci.kedrtm-journal',
     method: 'query',
     params: ['tab', 'params']
 });
@@ -15,7 +15,7 @@ const probeStatus = rpc.declare({
 
 return baseclass.extend({
     load: function() {
-        return request.get(L.resource('routerpanel/dashboard_v2.html'));
+        return request.get(L.resource('routermanager/journal/dashboard_v1.html'));
     },
     render: function(response, initialFilter) {
         const root = E('div', { 'class': 'router-panel' });
@@ -25,7 +25,7 @@ return baseclass.extend({
             controls.classList.add('kedrtm-journal-actions');
             root.tabActions = controls;
         }
-        const style = E('link', { rel: 'stylesheet', href: L.resource('routerpanel/style_v2.css') });
+        const style = E('link', { rel: 'stylesheet', href: L.resource('routermanager/journal/style_v1.css') });
         const failures = E('section', {class: 'kedrtm-journal-probe-failures'});
         root.prepend(style, failures);
         let filter, started = false;
