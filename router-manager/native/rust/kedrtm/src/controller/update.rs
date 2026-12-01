@@ -308,6 +308,31 @@ fn apk_text(args: &[&str]) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+fn verify_transaction(args: &[&str]) -> io::Result<()> {
+    let mut preview = vec!["--simulate"];
+    preview.extend_from_slice(args);
+    let output = openwrt::invoke_until(APK, &preview, Instant::now() + Duration::from_secs(10))?;
+    let plan = String::from_utf8_lossy(&output.stdout);
+    let mut changes = plan
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with('('));
+    if output.status.success()
+        && changes.next().is_some_and(|change| {
+            change
+                .strip_prefix("(1/1) Upgrading ")
+                .and_then(|row| row.split_ascii_whitespace().next())
+                == Some(PACKAGE)
+        })
+        && changes.next().is_none()
+    {
+        return Ok(());
+    }
+    io::stderr().write_all(&output.stdout)?;
+    io::stderr().write_all(&output.stderr)?;
+    Err(invalid("APK could not plan an upgrade limited to KedrTM"))
+}
+
 fn download_url(version: &str, name: &str) -> String {
     format!("https://github.com/{REPO}/releases/download/v{version}/{name}")
 }
@@ -397,12 +422,20 @@ async fn update(settings: &Settings, config: &Path, state: &mut State) -> io::Re
             "The installed KedrTM package changed before the update",
         ));
     }
+    let path = path
+        .to_str()
+        .ok_or_else(|| invalid("Invalid local APK path"))?;
+    let args = [
+        "--no-network",
+        "--allow-untrusted",
+        "--no-progress",
+        "add",
+        path,
+    ];
+    verify_transaction(&args)?;
     operating::require_terminal(settings, config)?;
     jobs::require_terminal(settings, config)?;
-    let status = Command::new(APK)
-        .args(["--no-network", "--allow-untrusted", "--no-progress", "add"])
-        .arg(&path)
-        .status()?;
+    let status = Command::new(APK).args(args).status()?;
     if !status.success()
         || Path::new(TRANSACTION).exists()
         || installed()?.as_deref() != Some(version)
