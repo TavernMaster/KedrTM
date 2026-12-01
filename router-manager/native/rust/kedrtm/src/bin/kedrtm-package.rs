@@ -15,7 +15,9 @@ const ROOT: &str = "/etc/kedrtm";
 const CONFIG: &str = "/etc/kedrtm/controller.json";
 const RECORD: &str = "/etc/kedrtm/package.json";
 const PENDING: &str = "/etc/kedrtm/rust-package-transaction.json";
+const COMMAND_FAILURE: &str = "/etc/kedrtm/.rust-package-command-error";
 const RUNTIME_FAILURE: &str = "/etc/kedrtm/.rust-package-runtime-error";
+const STDERR_LIMIT: usize = 16 << 10;
 const UNINSTALL_HELPER: &str = "/etc/kedrtm/.rust-package-uninstall";
 const JOURNAL_UPGRADE: &str = "/etc/kedrtm/.rust-journal-upgrade.json";
 const POLICY: &str = "/etc/kedrtm/policy.json";
@@ -114,6 +116,26 @@ fn policy_hash() -> io::Result<Option<String>> {
     Ok(read(POLICY, 8 << 20)?.as_deref().map(checksum))
 }
 
+fn capture(file: &mut File, limit: usize) -> io::Result<Vec<u8>> {
+    file.seek(SeekFrom::Start(0))?;
+    let mut buffer = Vec::new();
+    file.take(limit as u64).read_to_end(&mut buffer)?;
+    Ok(buffer)
+}
+
+fn with_stderr(mut message: String, stderr: &[u8]) -> String {
+    let detail = String::from_utf8_lossy(&stderr[..stderr.len().min(STDERR_LIMIT)]);
+    let detail = detail.trim_end();
+    if !detail.is_empty() {
+        message.push('\n');
+        message.push_str(detail);
+    }
+    if stderr.len() > STDERR_LIMIT {
+        message.push_str("\n[command stderr truncated]");
+    }
+    message
+}
+
 fn run(timeout: u32, program: &str, args: &[&str]) -> io::Result<Output> {
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
@@ -139,31 +161,49 @@ fn run(timeout: u32, program: &str, args: &[&str]) -> io::Result<Output> {
         // SAFETY: the child leads a new process group. Its positive PID fits in pid_t.
         unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
         let _ = child.wait();
+        if let Ok(detail) = capture(&mut stderr, STDERR_LIMIT + 1) {
+            return Err(io::Error::new(
+                error.kind(),
+                with_stderr(error.to_string(), &detail),
+            ));
+        }
         return Err(error);
-    };
-    let capture = |file: &mut File| -> io::Result<Vec<u8>> {
-        file.seek(SeekFrom::Start(0))?;
-        let mut buffer = Vec::new();
-        file.take(8 << 20).read_to_end(&mut buffer)?;
-        Ok(buffer)
     };
     Ok(Output {
         status,
-        stdout: capture(&mut stdout)?,
-        stderr: capture(&mut stderr)?,
+        stdout: capture(&mut stdout, 8 << 20)?,
+        stderr: capture(&mut stderr, STDERR_LIMIT + 1)?,
     })
 }
 
 fn command(timeout: u32, program: &str, args: &[&str]) -> io::Result<Vec<u8>> {
-    let output = run(timeout, program, args)?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "Package command failed: {program} {} ({})",
-            args.first().unwrap_or(&""),
-            output.status
-        )));
-    }
-    Ok(output.stdout)
+    command_with_log(timeout, program, args, COMMAND_FAILURE)
+}
+
+fn command_with_log(timeout: u32, program: &str, args: &[&str], path: &str) -> io::Result<Vec<u8>> {
+    let operation = match args {
+        ["core-runtime", _, action, ..] if program == MAIN => format!(" core-runtime {action}"),
+        [action, ..] => format!(" {action}"),
+        [] => String::new(),
+    };
+    let prefix = format!("Package command failed: {program}{operation}");
+    let (kind, diagnostic) = match run(timeout, program, args) {
+        Ok(output) if output.status.success() => return Ok(output.stdout),
+        Ok(output) => (
+            io::ErrorKind::Other,
+            with_stderr(format!("{prefix} ({})", output.status), &output.stderr),
+        ),
+        Err(error) => (error.kind(), format!("{prefix}: {error}")),
+    };
+    Err(saved_command_error(path, kind, diagnostic))
+}
+
+fn saved_command_error(path: &str, kind: io::ErrorKind, diagnostic: String) -> io::Error {
+    let location = match atomic(path, diagnostic.as_bytes(), 0o600) {
+        Ok(()) => format!("Details saved in {path}"),
+        Err(error) => format!("Could not save details in {path}: {error}"),
+    };
+    io::Error::new(kind, format!("{diagnostic}\n{location}"))
 }
 
 fn rpc(object: &str, method: &str, arguments: &str) -> io::Result<Value> {
@@ -367,7 +407,13 @@ fn quiesce(prior: Option<&Value>) -> io::Result<()> {
 }
 
 fn remove_legacy_firewall() -> io::Result<()> {
-    let get = run(15, "uci", &["-q", "get", "firewall.kedrtm_core.path"])?;
+    let get = run(15, "uci", &["-q", "get", "firewall.kedrtm_core.path"]).map_err(|error| {
+        saved_command_error(
+            COMMAND_FAILURE,
+            error.kind(),
+            format!("Package command failed: uci get firewall.kedrtm_core.path: {error}"),
+        )
+    })?;
     if !get.status.success() {
         return Ok(());
     }
@@ -556,22 +602,15 @@ fn clear_ui_cache() -> io::Result<()> {
 }
 
 fn restore_active() -> io::Result<()> {
-    let outcome = match run(255, MAIN, &["core-runtime", CONFIG, "restore-active"]) {
-        Ok(output) if output.status.success() => return Ok(()),
-        Ok(output) => {
-            let detail =
-                String::from_utf8_lossy(&output.stderr[..output.stderr.len().min(16 << 10)]);
-            format!(
-                "core-runtime restore-active exited with {}\n{detail}",
-                output.status
-            )
-        }
-        Err(error) => format!("core-runtime restore-active: {error}\n"),
+    let Err(error) = command_with_log(
+        255,
+        MAIN,
+        &["core-runtime", CONFIG, "restore-active"],
+        RUNTIME_FAILURE,
+    ) else {
+        return Ok(());
     };
-    let diagnostic = match atomic(RUNTIME_FAILURE, outcome.as_bytes(), 0o600) {
-        Ok(()) => format!("KedrTM runtime restore failed. Details in {RUNTIME_FAILURE}"),
-        Err(error) => format!("KedrTM runtime restore failed. Could not save details: {error}"),
-    };
+    let diagnostic = format!("KedrTM runtime restore failed: {error}");
     if let Err(error) = command(135, MAIN, &["core-runtime", CONFIG, "stop-all"]) {
         return Err(io::Error::other(format!(
             "{diagnostic}. Cleanup failed: {error}"
@@ -659,5 +698,58 @@ fn main() {
     if let Err(error) = dispatch() {
         eprintln!("kedrtm-package: {error}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_failed_command_preserves_stderr_privately_after_a_successful_retry() -> io::Result<()> {
+        let work = tempfile::tempdir()?;
+        let log = work.path().join("command-error");
+        let path = log.to_str().unwrap();
+        let error = command_with_log(
+            3,
+            "/bin/sh",
+            &[
+                "-c",
+                "printf 'private stdout'; printf 'Another KedrTM policy edit is running\\n' >&2; exit 1",
+            ],
+            path,
+        )
+        .unwrap_err();
+        let saved = fs::read_to_string(&log)?;
+        assert!(saved.contains("exit status: 1"));
+        assert!(saved.ends_with("Another KedrTM policy edit is running"));
+        assert!(error.to_string().contains(&saved));
+        assert!(!saved.contains("private stdout"));
+        assert_eq!(fs::metadata(&log)?.permissions().mode() & 0o777, 0o600);
+
+        let output = command_with_log(3, "/bin/sh", &["-c", "printf 'ready'"], path)?;
+        assert_eq!(output, b"ready");
+        assert_eq!(fs::read_to_string(log)?, saved);
+        Ok(())
+    }
+
+    #[test]
+    fn a_timed_out_command_preserves_stderr_already_written() -> io::Result<()> {
+        let work = tempfile::tempdir()?;
+        let log = work.path().join("command-error");
+        let error = command_with_log(
+            1,
+            "/bin/sh",
+            &["-c", "printf 'waiting for a lock\\n' >&2; exec sleep 30"],
+            log.to_str().unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        let saved = fs::read_to_string(log)?;
+        assert!(saved.contains("timed out"));
+        assert!(saved.ends_with("waiting for a lock"));
+        assert!(error.to_string().contains(&saved));
+        Ok(())
     }
 }

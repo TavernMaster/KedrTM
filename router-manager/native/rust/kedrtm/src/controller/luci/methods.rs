@@ -3,8 +3,13 @@ use crate::{
     catalog::{self, storage},
     controller::{Settings, generation, transports},
     policy,
-    profiles::{SavedProfile, awg, credential, invalid},
-    xray_config,
+    transport::{
+        profiles::{
+            SavedProfile, awg, credential, invalid,
+            subscription::{self, Subscription},
+        },
+        xray_config,
+    },
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -12,7 +17,7 @@ use std::fs::{self, File};
 use std::io;
 use std::net::{Ipv4Addr, TcpListener, UdpSocket};
 
-const SECRET_FIELDS: [&str; 7] = [
+const SECRET_FIELDS: [&str; 9] = [
     "uuid",
     "password",
     "private_key",
@@ -20,6 +25,8 @@ const SECRET_FIELDS: [&str; 7] = [
     "shadow_password",
     "reality_public_key",
     "reality_short_id",
+    "vless_encryption",
+    "xhttp_extra",
 ];
 const SETTINGS_MAX: usize = 70_000;
 
@@ -50,6 +57,10 @@ pub(super) fn rpc(
         }
         "method_profile_read" if arguments.len() == 1 => {
             let method = existing.ok_or_else(|| invalid("Proxy not found"))?;
+            if method["kind"] == subscription::KIND {
+                let profile = Subscription::open(&settings.vault, method)?;
+                return Ok(json!({"subscription":profile.public(),"revision":revision}));
+            }
             if method["kind"] == "amnezia" {
                 return Ok(
                     json!({"profile":open_awg(settings,method)?.public()?,"revision":revision}),
@@ -76,6 +87,9 @@ pub(super) fn rpc(
             {
                 return Err(invalid("Invalid proxy settings request"));
             }
+            if !preview && field(arguments, "revision")? != revision {
+                return Err(invalid("Policy changed; reload before saving"));
+            }
             let input = json_argument::<Map<String, Value>>(arguments, "settings")?;
             let mut candidate = document.clone();
             let proposal = build(settings, document, existing, input)?;
@@ -100,9 +114,6 @@ pub(super) fn rpc(
                 return Ok(
                     json!({"method":row,"base_revision":revision,"saved":false,"activated":false}),
                 );
-            }
-            if field(arguments, "revision")? != revision {
-                return Err(invalid("Policy changed; reload before saving"));
             }
             let lock = policy::acquire_lock(&settings.policy_lock, None)?;
             let (observed, _) = policy::load_file(&settings.policy)?;
@@ -295,6 +306,7 @@ fn build(
         return Err(invalid("Create a new instance to change its proxy kind"));
     }
     let per_kind = match kind.as_str() {
+        subscription::KIND => "url refresh servers dns",
         name if PROXY_KINDS.contains(&name) => "proxy dns",
         "amnezia" => "profile dns",
         "warp" => "license mtu sni bootstrap_method dns",
@@ -334,6 +346,33 @@ fn build(
     }
     let methods = document["methods"].as_array().unwrap();
     let credential = match kind.as_str() {
+        subscription::KIND => {
+            let old = existing
+                .map(|method| Subscription::open(&settings.vault, method))
+                .transpose()?;
+            let mut next = old.clone();
+            if let Some(edits) = input.remove("servers") {
+                next.as_mut()
+                    .ok_or_else(bad)?
+                    .edit(serde_json::from_value(edits).map_err(|_| bad())?)?;
+            }
+            let refresh = input
+                .get("refresh")
+                .map_or(Some(false), Value::as_bool)
+                .ok_or_else(bad)?;
+            let address = input
+                .get("url")
+                .map(|url| url.as_str().ok_or_else(bad))
+                .transpose()?;
+            if address.is_some() || refresh || next.is_none() {
+                next = Some(Subscription::download(address, next.as_ref())?);
+            }
+            let next = next.unwrap();
+            next.validate()?;
+            view["enabled"] = json!(true);
+            view["autostart"] = json!(false);
+            (old.as_ref() != Some(&next)).then(|| json!(next))
+        }
         name if PROXY_KINDS.contains(&name) => {
             let old = existing.map(|old| open_proxy(settings, old)).transpose()?;
             let mut fields = input
@@ -343,6 +382,13 @@ fn build(
             if let Some(old) = &old {
                 for key in SECRET_FIELDS {
                     let reality = matches!(key, "reality_public_key" | "reality_short_id");
+                    if key == "xhttp_extra"
+                        && fields
+                            .get("transport")
+                            .is_none_or(|transport| transport != "xhttp")
+                    {
+                        continue;
+                    }
                     if (!reality
                         || fields
                             .get("transport_security")

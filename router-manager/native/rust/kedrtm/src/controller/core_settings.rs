@@ -1,5 +1,5 @@
 use super::{Settings, activation, service};
-use crate::{catalog::storage, policy, profiles::invalid};
+use crate::{catalog::storage, policy, transport::profiles::invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -94,7 +94,7 @@ fn running_core(
     settings: &Settings,
     config: &Path,
 ) -> io::Result<Option<crate::process::ProcessId>> {
-    let Some(generation) = activation::active_generation(settings, config)? else {
+    let Some(generation) = activation::worker_generation(settings, config)? else {
         return Ok(None);
     };
     Ok(service::owner(settings, &generation)?

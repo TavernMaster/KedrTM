@@ -90,9 +90,13 @@ pub(super) enum Outcome {
 
 pub(in crate::runtime) async fn run(state: Arc<RuntimePlan>) -> io::Result<()> {
     let mut timer = time::interval(INTERVAL);
+    let mut policy = state.policy_changes();
     timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
-        timer.tick().await;
+        tokio::select! {
+            _ = timer.tick() => (),
+            _ = policy.changed() => (),
+        }
         let active = state
             .current()
             .probes
@@ -200,7 +204,12 @@ async fn measure_group(state: Arc<RuntimePlan>, group: Arc<Targets>) -> io::Resu
             observed.tested = selected.to_vec();
             observed.measurements = samples;
         }
+        let route_changed = observed.selection.route_changed(&selection, group.balance);
         observed.selection = selection;
+        drop(observed);
+        if route_changed {
+            group.changes.send_replace(());
+        }
     });
     Ok(())
 }

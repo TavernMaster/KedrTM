@@ -1,24 +1,19 @@
 mod capture;
-mod carrier;
 mod catalog;
-mod compat;
 mod controller;
-mod egress;
 mod journal;
 mod policy;
 mod process;
-mod profiles;
 mod routing;
 mod runtime;
-mod ss192;
-mod supervisor;
-mod upstream;
-mod xray_config;
+mod transport;
 
 use std::env;
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
+
+use transport::{carrier, egress, ss192, supervisor, upstream, xray_config};
 
 const USAGE: &str = "Usage:
   kedrtm-rust policy-validate
@@ -263,10 +258,23 @@ fn main() -> ExitCode {
                 fd.to_str().and_then(|fd| fd.parse().ok()).unwrap_or(-1),
             ));
         }
+        [command, settings, fd] if command == "update-worker" => {
+            return finish(controller::update_worker(
+                Path::new(settings),
+                fd.to_str().and_then(|value| value.parse().ok()).unwrap_or(-1),
+            ));
+        }
         [command, settings, id, fd] if command == "module-worker" => {
             return finish(controller::module_worker(
                 Path::new(settings),
                 id.to_str().unwrap_or_default(),
+                fd.to_str().and_then(|fd| fd.parse().ok()).unwrap_or(-1),
+            ));
+        }
+        [command, id, domains, fd] if command == "sni-worker" => {
+            return finish(controller::sni_worker(
+                id.to_str().unwrap_or_default(),
+                domains.to_str().unwrap_or_default(),
                 fd.to_str().and_then(|fd| fd.parse().ok()).unwrap_or(-1),
             ));
         }

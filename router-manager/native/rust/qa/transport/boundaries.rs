@@ -1,11 +1,11 @@
 use super::{
     catalog_wire::{encode, sha},
     client::{self, DEST, GENERATION, Lab, SLOW, STICKY},
-    client_fixture::{Flow, Mode, Pause, client_tls, refused, send},
+    client_fixture::{Flow, Mode, Pause, client_tls, refused, send, udp_echo},
     dns, ensure,
     fixtures::{Fixture, HOST, read_json, write_json},
     probe,
-    runtime::{Runtime, config, replace},
+    runtime::{Runtime, config, destination, echo_stream, exchange, replace, socks},
 };
 use serde_json::{Value, json};
 use std::{
@@ -112,28 +112,37 @@ async fn concurrent(fixture: &Fixture, wrapper: &Path) -> io::Result<()> {
     fs::create_dir(&root)?;
     let upstream = probe::resolver().await?;
     let lan = PausedDns::start().await?;
+    let udp = udp_echo().await?;
+    let tcp = TcpListener::bind(udp).await?;
+    tokio::spawn(async move {
+        while let Ok((peer, _)) = tcp.accept().await {
+            tokio::spawn(echo_stream(peer, b'T'));
+        }
+    });
+    let unavailable = fixture.port()?;
     let first = root.join("local.json");
     let second = root.join("later.json");
-    let initial = rules("real.test");
+    let initial = rules("initial.fixture.test");
     let retained = rules("keep.test");
     fs::write(&first, &initial)?;
     fs::write(&second, &retained)?;
-    let mut baseline: Value = serde_json::from_str(include_str!("../baseline-r103.json"))?;
+    let mut baseline: Value = serde_json::from_str(include_str!("../fixtures/baseline-r103.json"))?;
     let policy = &mut baseline["policy"];
     policy["network"]["wan"] = json!("lo");
     policy["network"]["dns"]["upstream"] =
         json!({"type":"udp","server":upstream.address.ip(),"server_port":upstream.address.port()});
-    policy["methods"] = json!([]);
+    policy["methods"] = json!([{"id":"unavailable","kind":"socks","managed":true,
+        "credential_ref":format!("c_{}","1".repeat(32))}]);
     policy["catalogs"] = json!([
         {"id":"local","path":first,"format":"source","fakeip":false},
         {"id":"later","path":second,"format":"source","fakeip":false},
     ]);
-    policy["assignments"] = json!([{"catalog":"local","method":"direct"}]);
+    policy["assignments"] = json!([{"catalog":"local","method":"unavailable"}]);
     let path = config(
         &root,
         CATALOG_GENERATION,
         policy,
-        &json!({}),
+        &json!({"unavailable":unavailable}),
         &json!({"local":first,"later":second}),
         &json!({"local":sha(&initial),"later":sha(&retained)}),
     )?;
@@ -148,7 +157,14 @@ async fn concurrent(fixture: &Fixture, wrapper: &Path) -> io::Result<()> {
         .dns
         .ok_or_else(|| io::Error::other("Runtime did not start DNS"))?;
     lan.target.set(dns).unwrap();
-    let next_first = rules("first.test");
+    let endpoint = ("127.0.0.1", udp.port());
+    let mut stream = socks(runtime.socks, endpoint.0, endpoint.1)?;
+    exchange(&mut stream, b'T', b"before catalog change")?;
+    let established = Flow::start(runtime.socks)?;
+    established.send(endpoint, b"before catalog change")?;
+    let next_first = encode(&json!({"version":3,"rules":[
+        {"domain_suffix":"first.test"},{"port":udp.port()}
+    ]}));
     let next_second = rules("second.test");
     replace(&first, &next_first)?;
     let a = {
@@ -157,6 +173,12 @@ async fn concurrent(fixture: &Fixture, wrapper: &Path) -> io::Result<()> {
         tokio::spawn(async move { runtime.reload(CATALOG_GENERATION, "local", &bytes).await })
     };
     lan.pause.wait(3).await?;
+    established.send(endpoint, b"active flow during check")?;
+    Flow::start(runtime.socks)?.send(endpoint, b"new flow during check")?;
+    let mut during = socks(runtime.socks, endpoint.0, endpoint.1).map_err(|error| {
+        io::Error::other(format!("New TCP connection during DNS check: {error}"))
+    })?;
+    exchange(&mut during, b'T', b"new TCP during check")?;
     replace(&second, &next_second)?;
     let b = {
         let runtime = Arc::clone(&runtime);
@@ -186,8 +208,131 @@ async fn concurrent(fixture: &Fixture, wrapper: &Path) -> io::Result<()> {
             && body["catalogs"] == json!({"local":sha(&next_first),"later":sha(&next_second)}),
         || format!("Concurrent publication lost a committed catalog: {body}"),
     )?;
+    exchange(
+        &mut stream,
+        b'T',
+        b"established TCP keeps its catalog route",
+    )?;
+    ensure(
+        socks(runtime.socks, endpoint.0, endpoint.1)
+            .is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused),
+        || "A new TCP connection used the old route after catalog validation finished".into(),
+    )?;
+    established
+        .socket
+        .set_read_timeout(Some(Duration::from_millis(350)))?;
+    let outcome = established.send(endpoint, b"committed alternative route");
+    ensure(
+        outcome.is_err_and(|error| {
+            matches!(
+                error.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            )
+        }),
+        || "UDP used the old route after catalog validation finished".into(),
+    )?;
     println!(
-        "Concurrent publication committed both hashes in order and checked each of four DNS paths."
+        "Concurrent publication checked all DNS paths and moved UDP and new TCP only after validation."
+    );
+    Ok(())
+}
+
+async fn superseded_udp(fixture: &Fixture, wrapper: &Path) -> io::Result<()> {
+    let root = fixture.root().join("udp-handoff");
+    fs::create_dir(&root)?;
+    let echo = udp_echo().await?;
+    let stalled = TcpListener::bind((HOST, 0)).await?;
+    let port = stalled.local_addr()?.port();
+    let slot = root.join("udp.json");
+    let contents = encode(&json!({"version":3,"rules":[{"port":echo.port()}]}));
+    fs::write(&slot, &contents)?;
+    let mut policy = json!({
+        "version":1,"network":{"wan":"lo","lan_devices":["test_lan"],"lan_ipv4":["192.0.2.0/24"]},
+        "methods":[{"id":"stalled","kind":"socks","managed":true,"credential_ref":format!("c_{}","1".repeat(32))}],
+        "catalogs":[{"id":"udp","path":slot,"format":"source"}],
+        "assignments":[{"catalog":"udp","network":"udp","method":"direct"}]
+    });
+    let write = |root: &Path, generation: &str, policy: &Value| {
+        config(
+            root,
+            generation,
+            policy,
+            &json!({"stalled":port}),
+            &json!({"udp":slot}),
+            &json!({"udp":sha(&contents)}),
+        )
+    };
+    let generations = ["1".repeat(32), "2".repeat(32), "3".repeat(32)];
+    let initial = write(&root, &generations[0], &policy)?;
+    let runtime = Runtime::start(fixture, wrapper, &initial, "udp-handoff", None)?;
+    let endpoint = ("127.0.0.1", echo.port());
+    let existing = Flow::start(runtime.socks)?;
+    existing.send(endpoint, b"established")?;
+    let fresh = Flow::start(runtime.socks)?;
+    let prefix = [&[0, 0, 0][..], &destination(endpoint.0, endpoint.1)?].concat();
+    let publish = |index: usize, config: Value| {
+        let runtime = &runtime;
+        let generations = &generations;
+        async move {
+            let body = json!({"from":generations[index-1],"config":config});
+            let (status, reply) = runtime
+                .call("/kedrtm/policy/apply", Some(&body), true)
+                .await?;
+            ensure(
+                status == 200 && reply["generation"] == generations[index],
+                || format!("UDP handoff policy did not apply: {status} {reply}"),
+            )
+        }
+    };
+    policy["assignments"][0]["method"] = json!("stalled");
+    let next = root.join("pending");
+    fs::create_dir(&next)?;
+    publish(1, read_json(&write(&next, &generations[1], &policy)?)?).await?;
+    let (_stalled_existing, _) =
+        tokio::time::timeout(Duration::from_secs(2), stalled.accept()).await??;
+    for (flow, payload) in [(&existing, b'A'), (&fresh, b'B')] {
+        for sequence in 0..20 {
+            flow.socket
+                .send(&[prefix.as_slice(), &[payload, sequence]].concat())?;
+        }
+    }
+    let (_stalled_fresh, _) =
+        tokio::time::timeout(Duration::from_secs(2), stalled.accept()).await??;
+    policy["assignments"][0]["method"] = json!("direct");
+    let next = root.join("restored");
+    fs::create_dir(&next)?;
+    publish(2, read_json(&write(&next, &generations[2], &policy)?)?).await?;
+    tokio::task::spawn_blocking(move || -> io::Result<()> {
+        for (flow, marker) in [(existing, b'A'), (fresh, b'B')] {
+            flow.socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+            let mut seen = [false; 20];
+            for _ in 0..seen.len() {
+                let mut reply = [0; 64];
+                let length = flow.socket.recv(&mut reply).map_err(|error| {
+                    io::Error::other(format!(
+                        "Queued UDP flow {} waited on the obsolete SOCKS handshake: {error}",
+                        char::from(marker)
+                    ))
+                })?;
+                let received = &reply[..length];
+                ensure(
+                    received.starts_with(&prefix)
+                        && received.len() == prefix.len() + 3
+                        && received[prefix.len()..prefix.len() + 2] == [b'U', marker],
+                    || format!("Wrong UDP reply after supersession: {received:?}"),
+                )?;
+                let sequence = usize::from(received[length - 1]);
+                ensure(sequence < seen.len() && !seen[sequence], || {
+                    format!("Unexpected UDP sequence: {sequence}")
+                })?;
+                seen[sequence] = true;
+            }
+        }
+        Ok(())
+    })
+    .await??;
+    println!(
+        "Forty queued datagrams survived a superseded SOCKS handshake on existing and new UDP sessions."
     );
     Ok(())
 }
@@ -307,6 +452,7 @@ async fn retired(fixture: &Fixture, lab: &mut Lab) -> io::Result<()> {
 
 pub(super) async fn verify(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io::Result<()> {
     concurrent(fixture, wrapper).await?;
+    superseded_udp(fixture, wrapper).await?;
     let mut lab = client::start(fixture, wrapper, xray, true).await?;
     retired(fixture, &mut lab).await
 }

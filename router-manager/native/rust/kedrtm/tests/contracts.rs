@@ -14,7 +14,10 @@ use std::sync::OnceLock;
 fn controller_contract() -> &'static Value {
     static FIXTURE: OnceLock<Value> = OnceLock::new();
     FIXTURE.get_or_init(|| {
-        serde_json::from_str(include_str!("../../qa/controller-r103-contract.json")).unwrap()
+        serde_json::from_str(include_str!(
+            "../../qa/fixtures/controller-r103-contract.json"
+        ))
+        .unwrap()
     })
 }
 

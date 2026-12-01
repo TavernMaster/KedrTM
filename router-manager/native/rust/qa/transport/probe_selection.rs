@@ -1,5 +1,6 @@
 use super::{
     catalog_wire::encode,
+    client_fixture::Flow,
     ensure,
     fixtures::{Fixture, HOST},
     http,
@@ -12,10 +13,12 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io,
+    net::SocketAddr,
     path::Path,
     sync::{Arc, RwLock},
     time::Duration,
 };
+use tokio::net::{TcpListener, UdpSocket};
 use tokio_rustls::LazyConfigAcceptor;
 
 const GENERATION: &str = "99999999999999999999999999999999";
@@ -76,6 +79,18 @@ fn domains(names: &[String]) -> Value {
     Value::Array(names.iter().map(|name| json!({"domain":name})).collect())
 }
 
+async fn udp_path(address: SocketAddr, marker: u8) -> io::Result<()> {
+    let socket = UdpSocket::bind(address).await?;
+    tokio::spawn(async move {
+        let mut packet = [0; 1024];
+        packet[0] = marker;
+        while let Ok((size, peer)) = socket.recv_from(&mut packet[1..]).await {
+            let _ = socket.send_to(&packet[..size + 1], peer).await;
+        }
+    });
+    Ok(())
+}
+
 async fn selected(runtime: &Runtime, catalog: &str, expected: Value) -> io::Result<Value> {
     let state = probe::wait(runtime, GENERATION, 25, |groups| {
         groups.get(catalog).is_some_and(|group| {
@@ -126,14 +141,20 @@ pub(super) async fn verify(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io
         ),
     ])));
     let _direct = path(443, "direct", b'D', Arc::clone(&cert), &delays)?;
+    let udp_port = fixture.port()?;
+    udp_path(SocketAddr::from((HOST, udp_port)), b'D').await?;
     let mut servers = Vec::new();
     let mut paths = Vec::new();
     for (name, marker) in METHODS.into_iter().zip([b'A', b'B', b'C']) {
         let endpoint = path(0, name, marker, Arc::clone(&cert), &delays)?;
+        udp_path(endpoint.address, marker).await?;
         paths.push((name.to_owned(), PathKind::Redirect(endpoint.address)));
         servers.push(endpoint);
     }
-    let (_xray, listeners) = Transport::start_paths(fixture, wrapper, xray, &paths)?;
+    let (_xray, mut listeners) = Transport::start_paths(fixture, wrapper, xray, &paths)?;
+    let dead_port = fixture.port()?;
+    let voice_port = fixture.port()?;
+    listeners.insert("dead".to_owned(), dead_port);
     let resolver = probe::resolver().await?;
     let config = probe::settings(
         root,
@@ -143,6 +164,9 @@ pub(super) async fn verify(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io
         vec![
             Catalog::new("rank", domains(&initial), "first").failover(&METHODS, false),
             Catalog::new("closed", domains(&closed), "first").failover(&METHODS, true),
+            Catalog::new("voice", json!([{"port":voice_port}]), "dead")
+                .network("udp")
+                .failover(&["dead", "second"], true),
         ],
         &[],
         &[],
@@ -187,6 +211,8 @@ pub(super) async fn verify(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io
         || "KillSwitch accepted real TCP".into(),
     )?;
     println!("The third proxy won by TLS latency and KillSwitch rejected a real TCP connection.");
+    let udp = Flow::start(runtime.socks)?;
+    udp.send_via((&initial[0], udp_port), b"old catalog", b'C')?;
 
     let raw = encode(&json!({"version":3,"rules":domains(&new)}));
     replace(&root.join("rank.json"), &raw)?;
@@ -197,6 +223,27 @@ pub(super) async fn verify(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io
     )?;
     let mut open = socks(runtime.socks, &new[0], 443)?;
     exchange(&mut open, b'C', b"retained")?;
+    udp.send_via((&initial[0], udp_port), b"removed from catalog", b'D')?;
+    udp.send_via((&new[0], udp_port), b"retained probe route", b'C')?;
+    let voice = Flow::start(runtime.socks)?;
+    let destination = ("192.0.2.98", voice_port);
+    voice.send_via(destination, b"fallback from refused transport", b'B')?;
+    let stalled = TcpListener::bind((HOST, dead_port)).await?;
+    let unrelated_edit = encode(&json!({"version":3,"rules":[
+        {"domain_suffix":"closed.test"},{"domain":"other.fixture.test"}
+    ]}));
+    replace(&root.join("closed.json"), &unrelated_edit)?;
+    let (status, receipt) = runtime
+        .reload(GENERATION, "closed", &unrelated_edit)
+        .await?;
+    ensure(status == 200, || {
+        format!("Unrelated UDP edit did not publish: {receipt}")
+    })?;
+    voice.send_via(
+        destination,
+        b"unrelated policy left fallback in place",
+        b'B',
+    )?;
     let direct = selected(&runtime, "rank", json!("direct")).await?;
     ensure(
         methods(&direct)?
@@ -206,6 +253,8 @@ pub(super) async fn verify(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io
     )?;
     exchange(&mut socks(runtime.socks, &new[0], 443)?, b'D', b"better")?;
     exchange(&mut open, b'C', b"open TCP stays on its route")?;
+    udp.send_via((&new[0], udp_port), b"probe moved UDP to direct", b'D')?;
+    voice.send_via(destination, b"unrelated probe left fallback in place", b'B')?;
     println!("Catalog reload preserved the reserve. DIRECT won after it confirmed two targets.");
     delays.write().unwrap().insert(
         "first",
@@ -213,6 +262,14 @@ pub(super) async fn verify(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io
     );
     selected(&runtime, "rank", json!("first")).await?;
     exchange(&mut socks(runtime.socks, &new[0], 443)?, b'A', b"recovered")?;
-    println!("Confirmed rounds restored the primary proxy and its TCP path.");
+    udp.send_via((&new[0], udp_port), b"probe restored primary", b'A')?;
+    voice.send_via(destination, b"fallback survives another probe change", b'B')?;
+    ensure(
+        tokio::time::timeout(Duration::from_millis(80), stalled.accept())
+            .await
+            .is_err(),
+        || "An unrelated probe transition retried a stalled UDP proxy".into(),
+    )?;
+    println!("Probe changes moved their UDP session and left the unrelated UDP fallback in place.");
     Ok(())
 }

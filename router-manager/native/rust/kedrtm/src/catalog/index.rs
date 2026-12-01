@@ -1,6 +1,6 @@
 use super::digest::sha256;
 use crate::policy;
-use crate::profiles::invalid;
+use crate::transport::profiles::invalid;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, json};
@@ -197,33 +197,55 @@ pub(super) fn editor_count(assets: &Path) -> io::Result<usize> {
 }
 
 pub(crate) fn seed(assets: &Path, item: &Value) -> io::Result<Option<Vec<u8>>> {
-    let raw = match policy::read_regular(&assets.join("index.json"), INDEX_LIMIT) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let catalog: Inventory =
-        serde_json::from_slice(&raw).map_err(|_| invalid("Invalid catalog inventory"))?;
-    let id = item["id"]
-        .as_str()
-        .filter(|id| identifier(id))
-        .ok_or_else(|| invalid("Invalid catalog inventory ID"))?;
-    let Some(seed) = catalog.catalogs.iter().find(|seed| {
-        seed.id == id && seed.url.as_deref() == item["url"].as_str() && seed.url.is_some()
-    }) else {
-        return Ok(None);
-    };
-    if catalog.version != 1 || seed.seed_file.as_deref() != Some(&format!("seeds/{id}.srs")) {
-        return Err(invalid("Invalid catalog seed path"));
+    Seeds::new(assets).get(item)
+}
+
+pub(crate) struct Seeds<'a> {
+    assets: &'a Path,
+    inventory: Option<Inventory>,
+}
+
+impl<'a> Seeds<'a> {
+    pub(crate) fn new(assets: &'a Path) -> Self {
+        Self {
+            assets,
+            inventory: None,
+        }
     }
-    let bytes = policy::read_regular(
-        &assets.join(seed.seed_file.as_ref().unwrap()),
-        super::BINARY_LIMIT,
-    )?;
-    if seed.seed_sha256.as_deref() != Some(&sha256(&bytes)) {
-        return Err(invalid("Catalog seed checksum mismatch"));
+
+    pub(crate) fn get(&mut self, item: &Value) -> io::Result<Option<Vec<u8>>> {
+        let catalog = match &self.inventory {
+            Some(catalog) => catalog,
+            None => {
+                let raw = match policy::read_regular(&self.assets.join("index.json"), INDEX_LIMIT) {
+                    Ok(raw) => raw,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                self.inventory.insert(
+                    serde_json::from_slice(&raw).map_err(|_| invalid("Invalid catalog inventory"))?,
+                )
+            }
+        };
+        let id = item["id"]
+            .as_str()
+            .filter(|id| identifier(id))
+            .ok_or_else(|| invalid("Invalid catalog inventory ID"))?;
+        let Some(seed) = catalog.catalogs.iter().find(|seed| {
+            seed.id == id && seed.url.as_deref() == item["url"].as_str() && seed.url.is_some()
+        }) else {
+            return Ok(None);
+        };
+        let path = format!("seeds/{id}.srs");
+        if catalog.version != 1 || seed.seed_file.as_deref() != Some(path.as_str()) {
+            return Err(invalid("Invalid catalog seed path"));
+        }
+        let bytes = policy::read_regular(&self.assets.join(path), super::BINARY_LIMIT)?;
+        if seed.seed_sha256.as_deref() != Some(&sha256(&bytes)) {
+            return Err(invalid("Catalog seed checksum mismatch"));
+        }
+        Ok(Some(bytes))
     }
-    Ok(Some(bytes))
 }
 
 fn load(assets: &Path, requested: Option<&str>) -> io::Result<Value> {

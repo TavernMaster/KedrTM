@@ -1,0 +1,4356 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index b6650bf..4d09ff8 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -114,6 +114,17 @@ version = "1.0.100"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "a23eb6b1614318a8071c9b2521f36b424b2c83db5eb3a0fead4a6c0809af6e61"
+ 
++[[package]]
++name = "async-trait"
++version = "0.1.92"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 3.0.10",
++]
++
+ [[package]]
+ name = "atomic-waker"
+ version = "1.1.2"
+@@ -140,9 +151,9 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+ 
+ [[package]]
+ name = "bitflags"
+-version = "2.10.0"
++version = "2.13.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "812e12b5285cc515a9c72a5c1d3b6d46a19dac5acfef5265968c166106e31dd3"
++checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+ 
+ [[package]]
+ name = "block-buffer"
+@@ -155,9 +166,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "bumpalo"
+-version = "3.19.1"
++version = "3.20.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5dd9dc738b7a8311c7ade152424974d8115f2cdad61e8dab8dac9f2362298510"
++checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+ 
+ [[package]]
+ name = "bytes"
+@@ -255,7 +266,7 @@ dependencies = [
+  "heck",
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.114",
+ ]
+ 
+ [[package]]
+@@ -315,6 +326,12 @@ dependencies = [
+  "itertools",
+ ]
+ 
++[[package]]
++name = "critical-section"
++version = "1.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
++
+ [[package]]
+ name = "crossbeam-deque"
+ version = "0.8.6"
+@@ -353,7 +370,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
+ dependencies = [
+  "generic-array",
+- "rand_core",
++ "rand_core 0.6.4",
+  "typenum",
+ ]
+ 
+@@ -389,7 +406,7 @@ checksum = "f46882e17999c6cc590af592290432be3bce0428cb0d5f8b6715e4dc7b383eb3"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.114",
+ ]
+ 
+ [[package]]
+@@ -405,6 +422,12 @@ dependencies = [
+  "parking_lot_core",
+ ]
+ 
++[[package]]
++name = "data-encoding"
++version = "2.11.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
++
+ [[package]]
+ name = "deranged"
+ version = "0.5.5"
+@@ -425,12 +448,35 @@ dependencies = [
+  "subtle",
+ ]
+ 
++[[package]]
++name = "displaydoc"
++version = "0.2.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 3.0.10",
++]
++
+ [[package]]
+ name = "either"
+ version = "1.15.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
+ 
++[[package]]
++name = "enum-as-inner"
++version = "0.6.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a1e6a265c649f3f5979b601d26f1d05ada116434c87741c9493cb56218f76cbc"
++dependencies = [
++ "heck",
++ "proc-macro2",
++ "quote",
++ "syn 2.0.114",
++]
++
+ [[package]]
+ name = "equivalent"
+ version = "1.0.2"
+@@ -471,6 +517,15 @@ version = "0.1.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
+ 
++[[package]]
++name = "form_urlencoded"
++version = "1.2.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
++dependencies = [
++ "percent-encoding",
++]
++
+ [[package]]
+ name = "futures"
+ version = "0.3.31"
+@@ -527,7 +582,7 @@ checksum = "162ee34ebcb7c64a8abebc059ce0fee27c2262618d7b60ed8faf72fef13c3650"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.114",
+ ]
+ 
+ [[package]]
+@@ -674,6 +729,30 @@ version = "0.4.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+ 
++[[package]]
++name = "hickory-proto"
++version = "0.25.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f8a6fe56c0038198998a6f217ca4e7ef3a5e51f46163bd6dd60b5c71ca6c6502"
++dependencies = [
++ "async-trait",
++ "cfg-if",
++ "data-encoding",
++ "enum-as-inner",
++ "futures-channel",
++ "futures-io",
++ "futures-util",
++ "idna",
++ "ipnet",
++ "once_cell",
++ "rand 0.9.5",
++ "ring",
++ "thiserror 2.0.21",
++ "tinyvec",
++ "tracing",
++ "url",
++]
++
+ [[package]]
+ name = "hkdf"
+ version = "0.12.4"
+@@ -712,6 +791,19 @@ dependencies = [
+  "http",
+ ]
+ 
++[[package]]
++name = "http-body-util"
++version = "0.1.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "23169fe34a5fbcdd3f3862e78fb9b6fccd5f02a6dc6f732547005d45631ce71c"
++dependencies = [
++ "bytes",
++ "futures-core",
++ "http",
++ "http-body",
++ "pin-project-lite",
++]
++
+ [[package]]
+ name = "httparse"
+ version = "1.10.1"
+@@ -759,6 +851,111 @@ dependencies = [
+  "http-body",
+  "hyper",
+  "pin-project-lite",
++ "tokio",
++]
++
++[[package]]
++name = "icu_collections"
++version = "2.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd"
++dependencies = [
++ "displaydoc",
++ "potential_utf",
++ "utf8_iter",
++ "yoke",
++ "zerofrom",
++ "zerovec",
++]
++
++[[package]]
++name = "icu_locale_core"
++version = "2.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0"
++dependencies = [
++ "displaydoc",
++ "litemap",
++ "tinystr",
++ "writeable",
++ "zerovec",
++]
++
++[[package]]
++name = "icu_normalizer"
++version = "2.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "404a3b8c486f205c87fe7f23ab6894d84a4ad76d6e4671ae1981ba7def87c599"
++dependencies = [
++ "icu_collections",
++ "icu_normalizer_data",
++ "icu_properties",
++ "icu_provider",
++ "smallvec",
++ "zerovec",
++]
++
++[[package]]
++name = "icu_normalizer_data"
++version = "2.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc"
++
++[[package]]
++name = "icu_properties"
++version = "2.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2ea83d991c56158f7cf898bf86436c1dfe7c07ee82fe88951f2695c9f37a379f"
++dependencies = [
++ "displaydoc",
++ "icu_collections",
++ "icu_locale_core",
++ "icu_properties_data",
++ "icu_provider",
++ "zerotrie",
++ "zerovec",
++]
++
++[[package]]
++name = "icu_properties_data"
++version = "2.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b98f29af82d02b163fe50161388350e743bb3107cc8e8c2f7314cb505faddfcf"
++
++[[package]]
++name = "icu_provider"
++version = "2.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514"
++dependencies = [
++ "displaydoc",
++ "icu_locale_core",
++ "writeable",
++ "yoke",
++ "zerofrom",
++ "zerotrie",
++ "zerovec",
++]
++
++[[package]]
++name = "idna"
++version = "1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de"
++dependencies = [
++ "idna_adapter",
++ "smallvec",
++ "utf8_iter",
++]
++
++[[package]]
++name = "idna_adapter"
++version = "1.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
++dependencies = [
++ "icu_normalizer",
++ "icu_properties",
+ ]
+ 
+ [[package]]
+@@ -780,6 +977,12 @@ dependencies = [
+  "generic-array",
+ ]
+ 
++[[package]]
++name = "ipnet"
++version = "2.12.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
++
+ [[package]]
+ name = "is-terminal"
+ version = "0.4.17"
+@@ -834,6 +1037,12 @@ version = "0.2.180"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "bcc35a38544a891a5f7c865aca548a982ccb3b8650a5b06d0fd33a10283c56fc"
+ 
++[[package]]
++name = "litemap"
++version = "0.8.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
++
+ [[package]]
+ name = "lock_api"
+ version = "0.4.14"
+@@ -913,6 +1122,10 @@ name = "once_cell"
+ version = "1.21.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "42f5e15c9953c5e4ccceeb2e7382a716482c34515315f7b03532b8b4e8393d2d"
++dependencies = [
++ "critical-section",
++ "portable-atomic",
++]
+ 
+ [[package]]
+ name = "once_cell_polyfill"
+@@ -965,6 +1178,12 @@ dependencies = [
+  "serde_core",
+ ]
+ 
++[[package]]
++name = "percent-encoding"
++version = "2.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
++
+ [[package]]
+ name = "pin-project-lite"
+ version = "0.2.16"
+@@ -1017,6 +1236,21 @@ dependencies = [
+  "universal-hash",
+ ]
+ 
++[[package]]
++name = "portable-atomic"
++version = "1.15.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
++
++[[package]]
++name = "potential_utf"
++version = "0.1.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
++dependencies = [
++ "zerovec",
++]
++
+ [[package]]
+ name = "powerfmt"
+ version = "0.2.0"
+@@ -1043,9 +1277,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "quote"
+-version = "1.0.43"
++version = "1.0.47"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "dc74d9a594b72ae6656596548f56f667211f8a97b3d4c3d467150794690dc40a"
++checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
+ dependencies = [
+  "proc-macro2",
+ ]
+@@ -1063,8 +1297,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "34af8d1a0e25924bc5b7c43c079c942339d8f0a8b57c39049bef581b46327404"
+ dependencies = [
+  "libc",
+- "rand_chacha",
+- "rand_core",
++ "rand_chacha 0.3.1",
++ "rand_core 0.6.4",
++]
++
++[[package]]
++name = "rand"
++version = "0.9.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41"
++dependencies = [
++ "rand_chacha 0.9.0",
++ "rand_core 0.9.5",
+ ]
+ 
+ [[package]]
+@@ -1074,7 +1318,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88"
+ dependencies = [
+  "ppv-lite86",
+- "rand_core",
++ "rand_core 0.6.4",
++]
++
++[[package]]
++name = "rand_chacha"
++version = "0.9.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb"
++dependencies = [
++ "ppv-lite86",
++ "rand_core 0.9.5",
+ ]
+ 
+ [[package]]
+@@ -1086,6 +1340,15 @@ dependencies = [
+  "getrandom 0.2.16",
+ ]
+ 
++[[package]]
++name = "rand_core"
++version = "0.9.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
++dependencies = [
++ "getrandom 0.3.4",
++]
++
+ [[package]]
+ name = "rayon"
+ version = "1.11.0"
+@@ -1274,7 +1537,7 @@ checksum = "d540f220d3187173da220f885ab66608367b6574e925011a9353e4badda91d79"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.114",
+ ]
+ 
+ [[package]]
+@@ -1367,6 +1630,12 @@ dependencies = [
+  "windows-sys 0.60.2",
+ ]
+ 
++[[package]]
++name = "stable_deref_trait"
++version = "1.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
++
+ [[package]]
+ name = "strsim"
+ version = "0.11.1"
+@@ -1390,13 +1659,44 @@ dependencies = [
+  "unicode-ident",
+ ]
+ 
++[[package]]
++name = "syn"
++version = "3.0.10"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "unicode-ident",
++]
++
++[[package]]
++name = "synstructure"
++version = "0.14.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 3.0.10",
++]
++
+ [[package]]
+ name = "thiserror"
+ version = "1.0.69"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
+ dependencies = [
+- "thiserror-impl",
++ "thiserror-impl 1.0.69",
++]
++
++[[package]]
++name = "thiserror"
++version = "2.0.21"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
++dependencies = [
++ "thiserror-impl 2.0.21",
+ ]
+ 
+ [[package]]
+@@ -1407,7 +1707,18 @@ checksum = "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.114",
++]
++
++[[package]]
++name = "thiserror-impl"
++version = "2.0.21"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 3.0.10",
+ ]
+ 
+ [[package]]
+@@ -1458,6 +1769,16 @@ version = "0.1.6"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "40868e7c1d2f0b8d73e4a8c7f0ff63af4f6d19be117e90bd73eb1d62cf831c6b"
+ 
++[[package]]
++name = "tinystr"
++version = "0.8.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
++dependencies = [
++ "displaydoc",
++ "zerovec",
++]
++
+ [[package]]
+ name = "tinytemplate"
+ version = "1.2.1"
+@@ -1468,6 +1789,12 @@ dependencies = [
+  "serde_json",
+ ]
+ 
++[[package]]
++name = "tinyvec"
++version = "1.13.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
++
+ [[package]]
+ name = "tokio"
+ version = "1.49.0"
+@@ -1493,7 +1820,7 @@ checksum = "af407857209536a95c8e56f8231ef2c2e2aff839b22e07a1ffcbc617e9db9fa5"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.114",
+ ]
+ 
+ [[package]]
+@@ -1602,7 +1929,7 @@ checksum = "7490cfa5ec963746568740651ac6781f701c9c5ea257c58e057f3ba8cf69e8da"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.114",
+ ]
+ 
+ [[package]]
+@@ -1678,12 +2005,39 @@ version = "0.9.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+ 
++[[package]]
++name = "url"
++version = "2.5.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
++dependencies = [
++ "form_urlencoded",
++ "idna",
++ "percent-encoding",
++ "serde",
++]
++
++[[package]]
++name = "utf8_iter"
++version = "1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "af3bd9d3e571c26fcce9d033b87ea5ab061b8d2ffe9b7a5675d810d68f03edf0"
++dependencies = [
++ "utf_types",
++]
++
+ [[package]]
+ name = "utf8parse"
+ version = "0.2.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
+ 
++[[package]]
++name = "utf_types"
++version = "1.0.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
++
+ [[package]]
+ name = "uuid"
+ version = "1.19.0"
+@@ -1774,7 +2128,7 @@ dependencies = [
+  "bumpalo",
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.114",
+  "wasm-bindgen-shared",
+ ]
+ 
+@@ -1983,6 +2337,12 @@ version = "0.46.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f17a85883d4e6d00e8a97c586de764dabcc06133f7f1d55dce5cdc070ad7fe59"
+ 
++[[package]]
++name = "writeable"
++version = "0.6.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
++
+ [[package]]
+ name = "x25519-dalek"
+ version = "2.0.1"
+@@ -1990,7 +2350,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "c7e468321c81fb07fa7f4c636c3972b9100f0346e5b6a9f2bd0603a52f7ed277"
+ dependencies = [
+  "curve25519-dalek",
+- "rand_core",
++ "rand_core 0.6.4",
+  "serde",
+  "zeroize",
+ ]
+@@ -2009,13 +2369,15 @@ dependencies = [
+  "futures",
+  "h2",
+  "hex",
++ "hickory-proto",
+  "hkdf",
++ "http-body-util",
+  "hyper",
+  "hyper-util",
+  "libc",
+  "lru",
+  "once_cell",
+- "rand",
++ "rand 0.8.5",
+  "rcgen",
+  "ring",
+  "rustls",
+@@ -2026,7 +2388,7 @@ dependencies = [
+  "sha2",
+  "socket2 0.5.10",
+  "subtle",
+- "thiserror",
++ "thiserror 1.0.69",
+  "tikv-jemallocator",
+  "tokio",
+  "tokio-rustls",
+@@ -2048,6 +2410,29 @@ dependencies = [
+  "time",
+ ]
+ 
++[[package]]
++name = "yoke"
++version = "0.8.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3"
++dependencies = [
++ "stable_deref_trait",
++ "yoke-derive",
++ "zerofrom",
++]
++
++[[package]]
++name = "yoke-derive"
++version = "0.8.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 3.0.10",
++ "synstructure",
++]
++
+ [[package]]
+ name = "zerocopy"
+ version = "0.8.33"
+@@ -2065,7 +2450,28 @@ checksum = "2c7962b26b0a8685668b671ee4b54d007a67d4eaf05fda79ac0ecf41e32270f1"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.114",
++]
++
++[[package]]
++name = "zerofrom"
++version = "0.1.8"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272"
++dependencies = [
++ "zerofrom-derive",
++]
++
++[[package]]
++name = "zerofrom-derive"
++version = "0.1.8"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 3.0.10",
++ "synstructure",
+ ]
+ 
+ [[package]]
+@@ -2085,7 +2491,40 @@ checksum = "85a5b4158499876c763cb03bc4e49185d3cccbabb15b33c627f7884f43db852e"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.114",
++]
++
++[[package]]
++name = "zerotrie"
++version = "0.2.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4ea269c3bd32f0a32c321907a2ae912ba6f4649bb0fc764a15627e99a7095a3f"
++dependencies = [
++ "displaydoc",
++ "yoke",
++ "zerofrom",
++]
++
++[[package]]
++name = "zerovec"
++version = "0.11.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40"
++dependencies = [
++ "yoke",
++ "zerofrom",
++ "zerovec-derive",
++]
++
++[[package]]
++name = "zerovec-derive"
++version = "0.11.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 3.0.10",
+ ]
+ 
+ [[package]]
+diff --git a/Cargo.toml b/Cargo.toml
+index 717f47b..59d4a2c 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -21,8 +21,10 @@ rustls-pki-types = "1"
+ 
+ # HTTP/2
+ h2 = "0.4"
++hickory-proto = { version = "=0.25.2", default-features = false, features = ["std"] }
++http-body-util = "0.1"
+ hyper = { version = "1.0", features = ["full"] }
+-hyper-util = "0.1"
++hyper-util = { version = "0.1", features = ["tokio"] }
+ 
+ # 加密
+ ring = "0.17"
+diff --git a/src/config/mod.rs b/src/config/mod.rs
+index 6954983..52a05f3 100644
+--- a/src/config/mod.rs
++++ b/src/config/mod.rs
+@@ -122,6 +122,7 @@ impl Default for SockOpt {
+ #[derive(Debug, Clone, Serialize, Deserialize)]
+ #[serde(rename_all = "lowercase")]
+ pub enum Network {
++    Xhttp,
+     Tcp,
+     Http,
+     Ws,
+diff --git a/src/config/validator.rs b/src/config/validator.rs
+index 42dc246..77fc94f 100644
+--- a/src/config/validator.rs
++++ b/src/config/validator.rs
+@@ -109,6 +109,7 @@ mod tests {
+                 listen: "0.0.0.0".to_string(),
+                 port: 443,
+                 settings: InboundSettings {
++                    sniffing: Default::default(),
+                     clients: vec![Client {
+                         id: "b831381d-6324-4d53-ad4f-8cda48b30811".to_string(),
+                         flow: "".to_string(),
+@@ -117,6 +118,7 @@ mod tests {
+                     decryption: "none".to_string(),
+                 },
+                 stream_settings: StreamSettings {
++                    sockopt: Default::default(),
+                     network: Network::Tcp,
+                     security: Security::Reality,
+                     reality_settings: Some(RealitySettings {
+@@ -149,6 +151,7 @@ mod tests {
+                 listen: "0.0.0.0".to_string(),
+                 port: 443,
+                 settings: InboundSettings {
++                    sniffing: Default::default(),
+                     clients: vec![Client {
+                         id: "invalid-uuid".to_string(),
+                         flow: "".to_string(),
+@@ -157,6 +160,7 @@ mod tests {
+                     decryption: "none".to_string(),
+                 },
+                 stream_settings: StreamSettings {
++                    sockopt: Default::default(),
+                     network: Network::Tcp,
+                     security: Security::None,
+                     reality_settings: None,
+diff --git a/src/datagram.rs b/src/datagram.rs
+new file mode 100644
+index 0000000..a9edcd8
+--- /dev/null
++++ b/src/datagram.rs
+@@ -0,0 +1,178 @@
++use crate::protocol::vless::Address;
++use anyhow::{anyhow, bail, Result};
++use std::{
++    io,
++    net::{IpAddr, SocketAddr},
++    time::Duration,
++};
++use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
++use tokio::net::{lookup_host, UdpSocket};
++use tokio::sync::Semaphore;
++use tokio::time::timeout;
++
++pub(crate) const IDLE: Duration = Duration::from_secs(300);
++pub(crate) const MAX_UDP: usize = 65535;
++pub(crate) static ASSOCIATIONS: Semaphore = Semaphore::const_new(32);
++
++pub(crate) async fn resolve(address: &Address, public_only: bool) -> Result<Vec<SocketAddr>> {
++    let addresses: Vec<_> = match address {
++        Address::Ipv4(ip, port) => vec![SocketAddr::from((*ip, *port))],
++        Address::Ipv6(ip, port) => vec![SocketAddr::from((*ip, *port))],
++        Address::Domain(domain, port) if !domain.is_empty() => timeout(
++            Duration::from_secs(10),
++            lookup_host((domain.as_str(), *port)),
++        )
++        .await??
++        .collect(),
++        _ => bail!("Invalid destination"),
++    };
++    let has_fake_ip = public_only && addresses.iter().any(|address| fake_ip(address.ip()));
++    let mut addresses: Vec<_> = addresses
++        .into_iter()
++        .filter(|addr| addr.port() != 0 && (!public_only || public(addr.ip())))
++        .collect();
++    if addresses.is_empty() && has_fake_ip {
++        if let Address::Domain(domain, port) = address {
++            addresses = crate::dns::resolve(domain, *port)
++                .await?
++                .into_iter()
++                .filter(|address| address.port() != 0 && public(address.ip()))
++                .collect();
++        }
++    }
++    if addresses.is_empty() {
++        bail!("Destination is not permitted");
++    }
++    Ok(addresses)
++}
++
++fn fake_ip(ip: IpAddr) -> bool {
++    match ip {
++        IpAddr::V4(ip) => matches!(ip.octets(), [198, 18 | 19, _, _]),
++        IpAddr::V6(ip) => ip.to_ipv4_mapped().is_some_and(|ip| fake_ip(ip.into())),
++    }
++}
++
++fn public(ip: IpAddr) -> bool {
++    match ip {
++        IpAddr::V4(ip) => {
++            let [a, b, c, _] = ip.octets();
++            !matches!(
++                (a, b, c),
++                (0 | 10 | 127 | 224..=255, _, _)
++                    | (100, 64..=127, _)
++                    | (169, 254, _)
++                    | (172, 16..=31, _)
++                    | (192, 0, 0 | 2)
++                    | (192, 88, 99)
++                    | (192, 168, _)
++                    | (198, 18 | 19, _)
++                    | (198, 51, 100)
++                    | (203, 0, 113)
++            )
++        }
++        IpAddr::V6(ip) => {
++            if let Some(ip) = ip.to_ipv4_mapped() {
++                return public(IpAddr::V4(ip));
++            }
++            let [a, b, ..] = ip.segments();
++            a & 0xe000 == 0x2000
++                && a != 0x2002
++                && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
++                && a != 0x3fff
++        }
++    }
++}
++
++pub(crate) async fn socket(address: SocketAddr) -> io::Result<UdpSocket> {
++    UdpSocket::bind(if address.is_ipv4() {
++        "0.0.0.0:0"
++    } else {
++        "[::]:0"
++    })
++    .await
++}
++
++pub(crate) async fn read_frame(
++    reader: &mut (impl AsyncRead + Unpin),
++    buffer: &mut Vec<u8>,
++) -> io::Result<bool> {
++    let mut size = [0; 2];
++    if reader.read(&mut size[..1]).await? == 0 {
++        return Ok(false);
++    }
++    reader.read_exact(&mut size[1..]).await?;
++    buffer.resize(usize::from(u16::from_be_bytes(size)), 0);
++    reader.read_exact(buffer).await?;
++    Ok(true)
++}
++
++pub(crate) async fn write_frame(
++    writer: &mut (impl AsyncWrite + Unpin),
++    data: &[u8],
++) -> io::Result<()> {
++    let len = u16::try_from(data.len()).map_err(io::Error::other)?;
++    writer.write_all(&len.to_be_bytes()).await?;
++    writer.write_all(data).await?;
++    writer.flush().await
++}
++
++pub(crate) async fn serve(
++    stream: impl AsyncRead + AsyncWrite + Unpin,
++    address: Address,
++    public_only: bool,
++) -> Result<()> {
++    let _permit = ASSOCIATIONS.try_acquire()?;
++    let peer = resolve(&address, public_only).await?[0];
++    let socket = socket(peer).await?;
++    socket.connect(peer).await?;
++    let (mut reader, mut writer) = tokio::io::split(stream);
++    let upload = async {
++        let mut data = Vec::new();
++        while timeout(IDLE, read_frame(&mut reader, &mut data)).await?? {
++            if socket.send(&data).await? != data.len() {
++                return Err(anyhow!("Incomplete UDP send"));
++            }
++        }
++        Ok(())
++    };
++    let download = async {
++        let mut data = vec![0; MAX_UDP];
++        loop {
++            let size = timeout(IDLE, socket.recv(&mut data)).await??;
++            timeout(IDLE, write_frame(&mut writer, &data[..size])).await??;
++        }
++    };
++    tokio::select! { result = upload => result, result = download => result }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[tokio::test]
++    async fn datagrams_reassemble_large_and_empty_frames() {
++        let (mut write, mut read) = tokio::io::duplex(64);
++        let packet = vec![123; 20001];
++        let expected = packet.clone();
++        let send = tokio::spawn(async move {
++            write_frame(&mut write, b"").await.unwrap();
++            write_frame(&mut write, &packet).await.unwrap();
++        });
++        let mut data = Vec::new();
++        assert!(read_frame(&mut read, &mut data).await.unwrap());
++        assert!(data.is_empty());
++        assert!(read_frame(&mut read, &mut data).await.unwrap());
++        assert_eq!(data, expected);
++        assert!(!read_frame(&mut read, &mut data).await.unwrap());
++        send.await.unwrap();
++    }
++
++    #[test]
++    fn public_destinations_exclude_mapped_private_ips() {
++        assert!(!public("::ffff:192.168.1.1".parse().unwrap()));
++        assert!(!public("fd00::1".parse().unwrap()));
++        assert!(public("2606:4700:4700::1111".parse().unwrap()));
++        assert!(public("1.1.1.1".parse().unwrap()));
++    }
++}
+diff --git a/src/dns.rs b/src/dns.rs
+new file mode 100644
+index 0000000..3228a4c
+--- /dev/null
++++ b/src/dns.rs
+@@ -0,0 +1,131 @@
++use anyhow::{ensure, Result};
++use bytes::Bytes;
++use hickory_proto::{
++    op::{Message, MessageType, Query, ResponseCode},
++    rr::{Name, RData, RecordType},
++};
++use http_body_util::{BodyExt, Full};
++use hyper::{client::conn::http1, Request};
++use hyper_util::rt::TokioIo;
++use once_cell::sync::Lazy;
++use rustls::{ClientConfig, RootCertStore};
++use rustls_pki_types::ServerName;
++use std::{
++    fs::File,
++    io::BufReader,
++    net::{IpAddr, SocketAddr},
++    sync::Arc,
++    time::Duration,
++};
++use tokio::{net::TcpStream, sync::Semaphore, time::timeout};
++use tokio_rustls::TlsConnector;
++
++const MAX_RESPONSE: usize = 16 * 1024;
++const TIMEOUT: Duration = Duration::from_secs(4);
++const RESOLVER: &str = "1.1.1.1";
++static QUERIES: Semaphore = Semaphore::const_new(16);
++
++static TLS: Lazy<Result<TlsConnector>> = Lazy::new(|| {
++    let mut roots = RootCertStore::empty();
++    let path = "/etc/ssl/certs/ca-certificates.crt";
++    let certs = rustls_pemfile::certs(&mut BufReader::new(File::open(path)?))
++        .collect::<std::io::Result<Vec<_>>>()?;
++    let (loaded, _) = roots.add_parsable_certificates(certs);
++    ensure!(loaded != 0, "No CA certificates for VPN DNS");
++    let config = ClientConfig::builder()
++        .with_root_certificates(roots)
++        .with_no_client_auth();
++    Ok(TlsConnector::from(Arc::new(config)))
++});
++
++pub(crate) async fn resolve(domain: &str, port: u16) -> Result<Vec<SocketAddr>> {
++    let name = Name::from_ascii(format!("{}.", domain.trim_end_matches('.')))?;
++    let (v4, v6) = tokio::join!(
++        timeout(TIMEOUT, query(name.clone(), RecordType::A)),
++        timeout(TIMEOUT, query(name, RecordType::AAAA)),
++    );
++    let mut addresses = Vec::new();
++    for result in [v4, v6] {
++        if let Ok(Ok(response)) = result {
++            addresses.extend(response.into_iter().map(|address| SocketAddr::new(address, port)));
++        }
++    }
++    ensure!(!addresses.is_empty(), "No address from the VPN DNS resolver");
++    Ok(addresses)
++}
++
++async fn query(name: Name, record_type: RecordType) -> Result<Vec<IpAddr>> {
++    let _permit = QUERIES.acquire().await?;
++    let connector = TLS.as_ref().map_err(|error| anyhow::anyhow!("{error}"))?;
++    let socket = TcpStream::connect((RESOLVER, 443)).await?;
++    let stream = connector.connect(ServerName::try_from(RESOLVER)?, socket).await?;
++    let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
++    let task = tokio::spawn(connection);
++    let _abort = AbortOnDrop(task);
++
++    let mut message = Message::new();
++    message.set_recursion_desired(true).add_query(Query::query(name, record_type));
++    let request = Request::post("/dns-query")
++        .header("host", RESOLVER)
++        .header("content-type", "application/dns-message")
++        .header("accept", "application/dns-message")
++        .body(Full::new(Bytes::from(message.to_vec()?)))?;
++    let response = sender.send_request(request).await?;
++    ensure!(response.status().is_success(), "VPN DNS HTTP error: {}", response.status());
++    let mut wire = Vec::new();
++    let mut body = response.into_body();
++    while let Some(frame) = body.frame().await {
++        if let Ok(data) = frame?.into_data() {
++            ensure!(wire.len() + data.len() <= MAX_RESPONSE, "VPN DNS response too large");
++            wire.extend_from_slice(&data);
++        }
++    }
++    decode(&message, &wire)
++}
++
++struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
++
++impl<T> Drop for AbortOnDrop<T> {
++    fn drop(&mut self) {
++        self.0.abort();
++    }
++}
++
++fn decode(request: &Message, wire: &[u8]) -> Result<Vec<IpAddr>> {
++    let reply = Message::from_vec(wire)?;
++    ensure!(reply.id() == request.id() && reply.queries() == request.queries()
++        && reply.message_type() == MessageType::Response && reply.op_code() == request.op_code()
++        && !reply.truncated() && reply.response_code() == ResponseCode::NoError,
++        "Invalid VPN DNS response");
++    let record_type = request.queries()[0].query_type();
++    Ok(reply
++        .answers()
++        .iter()
++        .filter(|record| record.record_type() == record_type)
++        .filter_map(|record| match record.data() {
++            RData::A(ip) => Some(ip.0.into()),
++            RData::AAAA(ip) => Some(ip.0.into()),
++            _ => None,
++        })
++        .collect())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use hickory_proto::rr::{rdata::A, Record};
++    use std::net::Ipv4Addr;
++
++    #[test]
++    fn matches_answers_to_the_dns_question() {
++        let name = Name::from_ascii("public.example.").unwrap();
++        let mut request = Message::new();
++        request.set_id(42).add_query(Query::query(name.clone(), RecordType::A));
++        let address = Ipv4Addr::new(1, 2, 3, 4);
++        let mut reply = request.clone();
++        reply.set_message_type(MessageType::Response).add_answer(Record::from_rdata(name, 60, RData::A(A(address))));
++        assert_eq!(decode(&request, &reply.to_vec().unwrap()).unwrap(), [IpAddr::V4(address)]);
++        reply.set_id(43);
++        assert!(decode(&request, &reply.to_vec().unwrap()).is_err());
++    }
++}
+diff --git a/src/handler.rs b/src/handler.rs
+index eeaacac..18d8f9c 100644
+--- a/src/handler.rs
++++ b/src/handler.rs
+@@ -1,270 +1,85 @@
+-use anyhow::Result;
+-use tracing::{info, error, debug};
+-use crate::server::AsyncStream;
+-use crate::protocol::vless::{VlessCodec, Command, VlessResponse};
+ use crate::network::ConnectionManager;
++use crate::protocol::vless::{Address, Command, VlessCodec, VlessResponse};
++use crate::server::AsyncStream;
++use crate::{datagram, kedrtm_egress};
++use anyhow::{bail, Result};
++use std::time::Duration;
++use tokio::io::{AsyncReadExt, AsyncWriteExt};
++use tokio::net::TcpStream;
++use tokio::time::timeout;
+ 
+-/// 处理 VLESS 会话核心逻辑
+ pub async fn serve_vless(
+     mut stream: Box<dyn AsyncStream>,
+     codec: VlessCodec,
+     connection_manager: ConnectionManager,
+     sniffing_enabled: bool,
+     tcp_no_delay: bool,
++    public_only: bool,
+ ) -> Result<()> {
+-    // 读取 VLESS 请求（带超时，支持多次读取）
+-    // Optimize: 增大缓冲区至 16KB 以减少系统调用，提升高吞吐场景性能
+-    let mut buf = bytes::BytesMut::with_capacity(16384);
+-    use tokio::io::AsyncReadExt;
+-    use tokio::time::{timeout, Duration};
+-    
+-    // 第一次读取，5秒超时
+-    let read_result = timeout(Duration::from_secs(30), stream.read_buf(&mut buf)).await;
+-    
+-    match read_result {
+-        Ok(Ok(0)) => {
+-            info!("客户端在发送VLESS请求前关闭了连接");
+-            return Ok(());
+-        },
+-        Ok(Ok(n)) => {
+-            debug!("📦 读取了 {} 字节的 VLESS 数据", n);
+-        },
+-        Ok(Err(e)) => return Err(e.into()),
+-        Err(_) => {
+-            error!("读取 VLESS 请求超时");
+-            return Err(anyhow::anyhow!("Read timeout"));
+-        }
+-    }
+-
+-    let request = match codec.decode_request(&mut buf) {
+-        Ok(req) => req,
+-        Err(e) => {
+-            // 检查是否是 HTTP 探测请求
+-            let buf_slice = &buf[..];
+-            let is_http_probe = buf_slice.windows(4).any(|w| 
+-                w == b"GET " || w == b"POST"
+-            ) || buf_slice.windows(4).any(|w| w == b"HEAD");
+-            
+-            if is_http_probe {
+-                let peek_len = buf.len().min(64);
+-                let peek = String::from_utf8_lossy(&buf[..peek_len]).replace("\r", "\\r").replace("\n", "\\n");
+-                info!("🔍 检测到 HTTP 探测请求 ({} bytes): \"{}\"", buf.len(), peek);
+-                use tokio::io::AsyncWriteExt;
+-                let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\n\r\n").await;
+-                return Ok(());
+-            }
+-            
+-            let bytes_read = buf.len();
+-            let hex_dump = hex::encode(&buf[..bytes_read.min(128)]);
+-            error!("❌ VLESS 解码失败: {}. Bytes: {} Hex: {}", e, bytes_read, hex_dump);
+-            return Err(e);
+-        }
+-    };
+-    info!("📨 VLESS 请求: {:?} -> {}", request.command, request.address.to_string());
+-
+-    // 发送 VLESS 响应
+-    let response = VlessResponse::new();
+-    let response_bytes = codec.encode_response(&response)?;
+-    
+-    use tokio::io::AsyncWriteExt;
+-    stream.write_all(&response_bytes).await?;
+-    stream.flush().await?; // 确保响应已发送
+-
+-    // 根据命令类型处理
+-    match request.command {
+-        Command::Tcp => {
+-            let mut target_address = request.address.to_string();
+-            let mut initial_data = Vec::new();
+-
+-            // --- 🌟 SNIFFING START ---
+-            if !buf.is_empty() {
+-                initial_data.extend_from_slice(&buf);
+-                buf.clear(); 
+-            }
+-
+-            if sniffing_enabled {
+-                // 如果没有初始数据，尝试再次通过超时读取
+-                if initial_data.is_empty() {
+-                    let mut temp_buf = vec![0u8; 16384];
+-                    if let Ok(Ok(n)) = timeout(Duration::from_millis(500), stream.read(&mut temp_buf)).await {
+-                         if n > 0 {
+-                             initial_data.extend_from_slice(&temp_buf[..n]);
+-                             debug!("Sniffing: 读取了额外的 {} 字节", n);
+-                         }
+-                    }
+-                }
+-
+-                if !initial_data.is_empty() {
+-                    if let Some(sni) = crate::protocol::sniffer::sniff_tls_sni(&initial_data) {
+-                        info!("👃 Sniffed SNI: {} (Override: {})", sni, target_address);
+-                        // 判断是否需要覆盖目标地址
+-                        // 这里不再做 dest_override 过滤，简单起见总是覆盖
+-                        // 实际应根据配置判断
+-                         target_address = format!("{}:443", sni);
+-                    }
+-                }
+-            }
+-            // --- SNIFFING END ---
+-
+-            info!("🔗 连接目标: {}", target_address);
+-            
+-            // 连接远程服务器
+-            let mut remote_stream = match tokio::time::timeout(
+-                std::time::Duration::from_secs(10),
+-                tokio::net::TcpStream::connect(&target_address)
+-            ).await {
+-                Ok(Ok(s)) => s,
+-                Ok(Err(e)) => {
+-                    error!("无法连接到目标 {}: {}", target_address, e);
+-                    return Err(e.into());
+-                }
+-                Err(_) => {
+-                    error!("连接目标超时: {}", target_address);
+-                    return Err(anyhow::anyhow!("Connection timeout"));
+-                }
+-            };
+-            
+-            // TCP No Delay
+-            if tcp_no_delay {
+-                if let Err(e) = remote_stream.set_nodelay(true) {
+-                    error!("Remote: 设置 TCP_NODELAY 失败: {}", e);
+-                }
+-            }
+-
+-            // 发送初始数据
+-            if !initial_data.is_empty() {
+-                remote_stream.write_all(&initial_data).await?;
+-            }
+-
+-            // 开始双向转发
+-            connection_manager
+-                .handle_connection(stream, remote_stream)
+-                .await?;
+-        }
+-        Command::Udp => {
+-            info!("📡 UDP 请求: {}", request.address.to_string());
+-            
+-            // Optimize: Create UDP socket with large buffers for QUIC/Video
+-            let std_socket = match std::net::UdpSocket::bind("0.0.0.0:0") {
+-                Ok(s) => s,
+-                Err(e) => {
+-                    error!("无法绑定 UDP socket: {}", e);
+-                    return Err(e.into());
+-                }
+-            };
+-            
+-            // Set socket buffers to 4MB to handle video bursts
+-            let socket = socket2::Socket::from(std_socket);
+-            let _ = socket.set_recv_buffer_size(4 * 1024 * 1024);
+-            let _ = socket.set_send_buffer_size(4 * 1024 * 1024);
+-            
+-            // Convert back to Tokio socket
+-            let udp_socket = tokio::net::UdpSocket::from_std(socket.into())?;
+-            
+-            // 解析目标地址
+-            let target_addr = request.address.to_string();
+-            let initial_target: std::net::SocketAddr = match tokio::net::lookup_host(&target_addr).await {
+-                Ok(mut addrs) => {
+-                    if let Some(addr) = addrs.next() {
+-                        info!("🔗 UDP 初始目标: {}", addr);
+-                        addr
+-                    } else {
+-                        error!("无法解析 UDP 目标地址: {}", target_addr);
+-                        return Err(anyhow::anyhow!("DNS resolution failed"));
+-                    }
+-                }
+-                Err(e) => {
+-                    error!("DNS 解析失败: {}", e);
+-                    return Err(e.into());
+-                }
+-            };
+-            
+-            // UDP 会话超时 (5分钟)
+-            let session_timeout = Duration::from_secs(300);
+-            
+-            let udp_socket = std::sync::Arc::new(udp_socket);
+-            let udp_socket_recv = udp_socket.clone();
+-            
+-            // 发送初始 UDP 数据
+-            if !buf.is_empty() {
+-               if buf.len() >= 2 {
+-                    let len = ((buf[0] as usize) << 8) | (buf[1] as usize);
+-                    if buf.len() >= 2 + len {
+-                        let payload = &buf[2..2+len];
+-                        if let Err(e) = udp_socket.send_to(payload, initial_target).await {
+-                            error!("UDP 发送失败: {}", e);
+-                        } else {
+-                            debug!("UDP 发送了 {} 字节 (初始数据)", len);
+-                        }
+-                    }
+-                }
+-            }
+-            
+-            let (mut stream_read, mut stream_write) = tokio::io::split(stream);
+-            let initial_target_clone = initial_target;
+-            
+-            // 客户端 -> UDP
+-            let send_task = async {
+-                let mut read_buf = vec![0u8; 16384]; // 优化：16KB Buffer
+-                let mut last_activity = tokio::time::Instant::now();
+-                
+-                loop {
+-                    let read_timeout = session_timeout.saturating_sub(last_activity.elapsed());
+-                    let mut len_buf = [0u8; 2];
+-                    match timeout(read_timeout, stream_read.read_exact(&mut len_buf)).await {
+-                        Ok(Ok(_)) => {
+-                            last_activity = tokio::time::Instant::now();
+-                            let len = ((len_buf[0] as usize) << 8) | (len_buf[1] as usize);
+-                            if len == 0 || len > read_buf.len() {
+-                                break;
+-                            }
+-                            match stream_read.read_exact(&mut read_buf[..len]).await {
+-                                Ok(_) => {
+-                                    if let Err(_) = udp_socket.send_to(&read_buf[..len], initial_target_clone).await {
+-                                        break;
+-                                    }
+-                                }
+-                                Err(_) => break,
++    let (request, use_kedrtm, mut authorized) =
++        timeout(Duration::from_secs(30), codec.read_request(&mut stream)).await??;
++    let use_kedrtm = public_only && use_kedrtm;
++    let relay = async {
++        stream
++            .write_all(&codec.encode_response(&VlessResponse::new())?)
++            .await?;
++        stream.flush().await?;
++        match request.command {
++            Command::Tcp => {
++                let mut address = request.address;
++                let mut initial = [0; 16 << 10];
++                let mut count = 0;
++                let mut hint = None;
++                if sniffing_enabled && !public_only
++                    || use_kedrtm
++                        && address.port() == 443
++                        && !matches!(address, Address::Domain(..))
++                {
++                    if let Ok(Ok(read)) =
++                        timeout(Duration::from_millis(500), stream.read(&mut initial)).await
++                    {
++                        count = read;
++                        if let Some(name) =
++                            crate::protocol::sniffer::sniff_tls_sni(&initial[..read])
++                        {
++                            if use_kedrtm {
++                                hint = Some(name);
++                            } else {
++                                address = Address::Domain(name, 443);
+                             }
+                         }
+-                        Ok(Err(_)) | Err(_) => break,
+                     }
+                 }
+-            };
+-            
+-            // UDP -> 客户端
+-            let recv_task = async {
+-                let mut recv_buf = vec![0u8; 16384]; // 优化：16KB Buffer
+-                let mut last_activity = tokio::time::Instant::now();
+-                loop {
+-                    let recv_timeout = session_timeout.saturating_sub(last_activity.elapsed());
+-                    match timeout(recv_timeout, udp_socket_recv.recv_from(&mut recv_buf)).await {
+-                        Ok(Ok((n, _))) => {
+-                            if n == 0 { break; }
+-                            last_activity = tokio::time::Instant::now();
+-                            let len_bytes = [(n >> 8) as u8, (n & 0xff) as u8];
+-                            let mut frame = Vec::with_capacity(2 + n);
+-                            frame.extend_from_slice(&len_bytes);
+-                            frame.extend_from_slice(&recv_buf[..n]);
+-                            if stream_write.write_all(&frame).await.is_err() { break; }
+-                            if stream_write.flush().await.is_err() { break; }
+-                        }
+-                        Ok(Err(_)) | Err(_) => break,
+-                    }
++                if use_kedrtm {
++                    let mut remote = kedrtm_egress::connect_tcp(&address, hint.as_deref()).await?;
++                    remote.write_all(&initial[..count]).await?;
++                    return tokio::io::copy_bidirectional(&mut stream, &mut remote)
++                        .await
++                        .map(|_| ())
++                        .map_err(Into::into);
+                 }
+-            };
+-            
+-            tokio::select! {
+-                _ = send_task => {}
+-                _ = recv_task => {}
++                let destinations = datagram::resolve(&address, public_only).await?;
++                let mut remote = timeout(
++                    Duration::from_secs(10),
++                    TcpStream::connect(destinations.as_slice()),
++                )
++                .await??;
++                if tcp_no_delay {
++                    remote.set_nodelay(true)?;
++                }
++                remote.write_all(&initial[..count]).await?;
++                connection_manager.handle_connection(stream, remote).await
++            }
++            Command::Udp if use_kedrtm => kedrtm_egress::serve_udp(stream, request.address).await,
++            Command::Udp => datagram::serve(stream, request.address, public_only).await,
++            Command::Mux => {
++                crate::mux::serve_with_egress(stream, public_only, tcp_no_delay, use_kedrtm).await
+             }
+-            info!("📡 UDP 会话结束");
+-        }
+-        Command::Mux => {
+-            use tracing::warn;
+-            warn!("Mux 暂不支持");
+         }
++    };
++    tokio::select! {
++        biased;
++        _ = authorized.changed() => bail!("VLESS account access changed"),
++        result = relay => result,
+     }
+-
+-    Ok(())
+ }
+diff --git a/src/kedrtm_egress.rs b/src/kedrtm_egress.rs
+new file mode 100644
+index 0000000..da85917
+--- /dev/null
++++ b/src/kedrtm_egress.rs
+@@ -0,0 +1,177 @@
++use crate::{datagram, protocol::vless::Address};
++use anyhow::{bail, Result};
++use bytes::{BufMut, Bytes, BytesMut};
++use futures::{SinkExt, StreamExt};
++use std::{
++    io,
++    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
++    time::Duration,
++};
++use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
++use tokio::net::{
++    unix::{OwnedReadHalf, OwnedWriteHalf},
++    UnixStream,
++};
++use tokio::time::timeout;
++use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
++
++const PATH: &str = "/var/run/kedrtm-vpn-egress.sock";
++const CONNECT: Duration = Duration::from_secs(10);
++const LIMIT: usize = 65535 + 272;
++
++pub(crate) struct Target {
++    header: Bytes,
++}
++
++impl Target {
++    pub(crate) async fn resolve(address: &Address) -> Result<Self> {
++        let peer = datagram::resolve(address, true).await?[0];
++        Ok(Self::new(peer, address, None))
++    }
++
++    fn new(peer: SocketAddr, address: &Address, hint: Option<&str>) -> Self {
++        let mut header = BytesMut::with_capacity(32);
++        match peer.ip() {
++            IpAddr::V4(ip) => {
++                header.put_u8(1);
++                header.extend_from_slice(&ip.octets());
++            }
++            IpAddr::V6(ip) => {
++                header.put_u8(4);
++                header.extend_from_slice(&ip.octets());
++            }
++        }
++        header.put_u16(peer.port());
++        let name = match address {
++            Address::Domain(name, _) => name.as_str(),
++            _ => hint.unwrap_or_default(),
++        }
++        .trim_end_matches('.');
++        let name = if name.len() <= 253
++            && name
++                .bytes()
++                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
++        {
++            name.to_ascii_lowercase()
++        } else {
++            String::new()
++        };
++        header.put_u8(name.len() as u8);
++        header.extend_from_slice(name.as_bytes());
++        Self {
++            header: header.freeze(),
++        }
++    }
++}
++
++pub(crate) async fn connect_tcp(address: &Address, hint: Option<&str>) -> Result<UnixStream> {
++    let peers = datagram::resolve(address, true).await?;
++    timeout(CONNECT, async {
++        let mut last = anyhow::anyhow!("No KedrTM egress destination");
++        for peer in peers {
++            let target = Target::new(peer, address, hint);
++            match open(1, Some(&target)).await {
++                Ok(stream) => return Ok(stream),
++                Err(error) => last = error,
++            }
++        }
++        Err(last)
++    })
++    .await?
++}
++
++async fn open(command: u8, target: Option<&Target>) -> Result<UnixStream> {
++    let mut stream = UnixStream::connect(PATH).await?;
++    stream.write_u8(command).await?;
++    if let Some(target) = target {
++        stream.write_u32(target.header.len() as u32).await?;
++        stream.write_all(&target.header).await?;
++    }
++    if stream.read_u8().await? != 0 {
++        bail!("KedrTM rejected the egress connection");
++    }
++    Ok(stream)
++}
++
++fn codec() -> LengthDelimitedCodec {
++    LengthDelimitedCodec::builder()
++        .max_frame_length(LIMIT)
++        .new_codec()
++}
++
++pub(crate) struct Sender(FramedWrite<OwnedWriteHalf, LengthDelimitedCodec>);
++pub(crate) struct Receiver(FramedRead<OwnedReadHalf, LengthDelimitedCodec>);
++
++pub(crate) async fn datagrams() -> Result<(Sender, Receiver)> {
++    let stream = timeout(CONNECT, open(2, None)).await??;
++    let (reader, writer) = stream.into_split();
++    Ok((
++        Sender(FramedWrite::new(writer, codec())),
++        Receiver(FramedRead::new(reader, codec())),
++    ))
++}
++
++impl Sender {
++    pub(crate) async fn send(&mut self, target: &Target, data: &[u8]) -> io::Result<()> {
++        let mut frame = BytesMut::with_capacity(target.header.len() + data.len());
++        frame.extend_from_slice(&target.header);
++        frame.extend_from_slice(data);
++        self.0.send(frame.freeze()).await
++    }
++}
++
++impl Receiver {
++    pub(crate) async fn recv(&mut self) -> Result<(Address, Bytes)> {
++        let mut frame = self
++            .0
++            .next()
++            .await
++            .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))??;
++        let length = match frame.first() {
++            Some(1) => 7,
++            Some(4) => 19,
++            _ => bail!("Invalid KedrTM datagram address"),
++        };
++        if frame.len() < length {
++            bail!("Truncated KedrTM datagram address");
++        }
++        let header = frame.split_to(length);
++        let port = u16::from_be_bytes([header[length - 2], header[length - 1]]);
++        let address = if length == 7 {
++            Address::Ipv4(
++                Ipv4Addr::from(<[u8; 4]>::try_from(&header[1..5]).unwrap()),
++                port,
++            )
++        } else {
++            Address::Ipv6(
++                Ipv6Addr::from(<[u8; 16]>::try_from(&header[1..17]).unwrap()),
++                port,
++            )
++        };
++        Ok((address, frame.freeze()))
++    }
++}
++
++pub(crate) async fn serve_udp(
++    stream: impl AsyncRead + AsyncWrite + Unpin,
++    address: Address,
++) -> Result<()> {
++    let _permit = datagram::ASSOCIATIONS.try_acquire()?;
++    let target = Target::resolve(&address).await?;
++    let (mut sender, mut receiver) = datagrams().await?;
++    let (mut reader, mut writer) = tokio::io::split(stream);
++    let upload = async {
++        let mut data = Vec::new();
++        while timeout(datagram::IDLE, datagram::read_frame(&mut reader, &mut data)).await?? {
++            timeout(datagram::IDLE, sender.send(&target, &data)).await??;
++        }
++        Ok(())
++    };
++    let download = async {
++        loop {
++            let (_, data) = timeout(datagram::IDLE, receiver.recv()).await??;
++            timeout(datagram::IDLE, datagram::write_frame(&mut writer, &data)).await??;
++        }
++    };
++    tokio::select! { result = upload => result, result = download => result }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 52e47f4..225a8ad 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -8,3 +8,8 @@ pub mod utils;
+ 
+ pub use config::Config;
+ pub use server::Server;
++
++mod datagram;
++mod dns;
++mod kedrtm_egress;
++mod mux;
+diff --git a/src/main.rs b/src/main.rs
+index 53bbecd..c11a3fc 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -10,6 +10,11 @@ mod server;
+ mod transport;
+ mod utils;
+ mod handler;
++mod datagram;
++mod dns;
++mod kedrtm_egress;
++mod mux;
++mod subscription;
+ 
+ use crate::config::Config;
+ use crate::server::Server;
+@@ -28,6 +33,32 @@ struct Args {
+     /// 日志级别
+     #[arg(short, long, default_value = "info")]
+     log_level: String,
++
++    /// Reload this JSON array of authorized UUIDs without reopening the listener.
++    #[arg(long)]
++    users_file: Option<std::path::PathBuf>,
++
++    /// Allow proxy targets with public IP addresses only.
++    #[arg(long)]
++    public_only: bool,
++
++    #[arg(long, requires = "public_only")]
++    lan_fallback: Option<std::net::SocketAddr>,
++
++    #[arg(long, requires = "lan_fallback")]
++    listen_port: Option<u16>,
++
++    /// Serve user subscriptions over HTTPS on this separate TCP port.
++    #[arg(long, requires = "users_file")]
++    subscription_port: Option<u16>,
++
++    /// Validate the configuration and the initial users file without listening.
++    #[arg(long)]
++    check: bool,
++
++    /// Generate a REALITY key pair as JSON.
++    #[arg(long)]
++    keypair: bool,
+ }
+ 
+ #[tokio::main]
+@@ -49,6 +80,16 @@ async fn main() -> Result<()> {
+     }
+ 
+     let args = Args::parse();
++    if args.keypair {
++        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
++        let secret = x25519_dalek::StaticSecret::random_from_rng(rand::rngs::OsRng);
++        let public = x25519_dalek::PublicKey::from(&secret);
++        println!("{}", serde_json::json!({
++            "private": URL_SAFE_NO_PAD.encode(secret.to_bytes()),
++            "public": URL_SAFE_NO_PAD.encode(public.as_bytes()),
++        }));
++        return Ok(());
++    }
+ 
+     // 初始化日志
+     let log_level_str = std::env::var("RUST_LOG")
+@@ -73,15 +114,31 @@ async fn main() -> Result<()> {
+     info!("📄 Loading config from: {}", args.config);
+ 
+     // 1. Load config
+-    let config = Config::load(&args.config)?;
++    let mut config = Config::load(&args.config)?;
++    if let Some(port) = args.listen_port {
++        anyhow::ensure!(port >= 1024 && config.inbounds.len() == 1, "Invalid shared VPN listener");
++        config.inbounds[0].port = port;
++    }
+     info!("✅ Configuration loaded successfully");
+ 
+     // 2. Initialize and run server
+-    let server = Server::new(config)?;
++    let subscriptions = args.subscription_port.map(|port| {
++        subscription::Service::new(port, args.users_file.clone().expect("required argument"))
++    }).transpose()?;
++    let server = Server::new(config)?.with_access(args.users_file, args.public_only)
++        .with_lan_fallback(args.lan_fallback);
++    if args.check {
++        server.check_access().await?;
++        return Ok(());
++    }
+     info!("🌐 Server initialized");
+ 
+     // 运行服务器
+-    server.run().await?;
++    if let Some(subscriptions) = subscriptions {
++        tokio::try_join!(server.run(), subscriptions.run())?;
++    } else {
++        server.run().await?;
++    }
+ 
+     Ok(())
+ }
+diff --git a/src/mux.rs b/src/mux.rs
+new file mode 100644
+index 0000000..4522c6f
+--- /dev/null
++++ b/src/mux.rs
+@@ -0,0 +1,543 @@
++use crate::{datagram, kedrtm_egress, protocol::vless::Address, server::AsyncStream};
++use anyhow::{bail, Result};
++use bytes::{Buf, BufMut, BytesMut};
++use std::{
++    collections::{HashMap, VecDeque},
++    io,
++    net::SocketAddr,
++    time::Duration,
++};
++use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
++use tokio::net::{TcpStream, UdpSocket};
++use tokio::sync::{mpsc, Notify, Semaphore};
++use tokio::task::JoinHandle;
++use tokio::time::timeout;
++
++const MAX_HEADER: usize = 512;
++const MAX_FLOWS: usize = 32;
++const STALL: Duration = Duration::from_secs(10);
++const TCP_CHUNK: usize = 8 << 10;
++static TCP_FLOWS: Semaphore = Semaphore::const_new(64);
++const NEW: u8 = 1;
++const KEEP: u8 = 2;
++const END: u8 = 3;
++const KEEPALIVE: u8 = 4;
++const DATA: u8 = 1;
++const ERROR: u8 = 2;
++
++#[derive(Clone)]
++enum Destination {
++    Tcp(Address),
++    Udp(Address),
++}
++
++struct Frame {
++    id: u16,
++    kind: u8,
++    error: bool,
++    peer: Option<Destination>,
++    payload: Option<Vec<u8>>,
++}
++
++struct Flow {
++    sender: mpsc::Sender<Frame>,
++    task: JoinHandle<()>,
++}
++
++impl Drop for Flow {
++    fn drop(&mut self) {
++        self.task.abort();
++    }
++}
++
++#[cfg(test)]
++async fn serve(
++    stream: impl AsyncRead + AsyncWrite + Unpin,
++    public_only: bool,
++    tcp_no_delay: bool,
++) -> Result<()> {
++    serve_with_egress(stream, public_only, tcp_no_delay, false).await
++}
++
++pub(crate) async fn serve_with_egress(
++    stream: impl AsyncRead + AsyncWrite + Unpin,
++    public_only: bool,
++    tcp_no_delay: bool,
++    use_kedrtm: bool,
++) -> Result<()> {
++    let (mut read, mut write) = tokio::io::split(stream);
++    let (sender, mut receiver) = mpsc::channel::<Frame>(8);
++    let activity = Notify::new();
++    let up = async {
++        let mut flows: HashMap<u16, Flow> = HashMap::new();
++        while let Some(frame) = read_frame(&mut read).await? {
++            activity.notify_one();
++            flows.retain(|_, flow| !flow.task.is_finished());
++            match frame.kind {
++                NEW => {
++                    let Some(peer) = frame.peer.clone() else {
++                        bail!("Missing Mux destination")
++                    };
++                    let id = frame.id;
++                    if flows.remove(&id).is_some() || flows.len() >= MAX_FLOWS {
++                        send_end(&sender, id, true).await;
++                        continue;
++                    }
++                    let slots = match &peer {
++                        Destination::Tcp(_) => &TCP_FLOWS,
++                        Destination::Udp(_) => &datagram::ASSOCIATIONS,
++                    };
++                    let Ok(permit) = slots.try_acquire() else {
++                        send_end(&sender, id, true).await;
++                        continue;
++                    };
++                    let (queue, incoming) = mpsc::channel(4);
++                    queue.try_send(frame)?;
++                    let outbound = sender.clone();
++                    let task = tokio::spawn(async move {
++                        let _permit = permit;
++                        let result = match peer {
++                            Destination::Tcp(peer) => {
++                                tcp_flow(
++                                    peer,
++                                    incoming,
++                                    &outbound,
++                                    id,
++                                    public_only,
++                                    tcp_no_delay,
++                                    use_kedrtm,
++                                )
++                                .await
++                            }
++                            Destination::Udp(peer) if use_kedrtm => {
++                                routed_association(peer, incoming, &outbound, id).await
++                            }
++                            Destination::Udp(peer) => {
++                                association(peer, incoming, &outbound, id, public_only).await
++                            }
++                        };
++                        if let Err(error) = &result {
++                            tracing::debug!("Mux flow ended: {error}");
++                        }
++                        send_end(&outbound, id, result.is_err()).await;
++                    });
++                    flows.insert(
++                        id,
++                        Flow {
++                            sender: queue,
++                            task,
++                        },
++                    );
++                }
++                KEEP if frame.payload.is_some() => {
++                    let id = frame.id;
++                    match flows.get(&id) {
++                        Some(flow) => {
++                            if timeout(STALL, flow.sender.send(frame)).await.is_err() {
++                                flows.remove(&id);
++                                send_end(&sender, id, true).await;
++                            }
++                        }
++                        None => send_end(&sender, id, false).await,
++                    }
++                }
++                END => {
++                    flows.remove(&frame.id);
++                }
++                KEEP | KEEPALIVE => (),
++                _ => unreachable!(),
++            }
++        }
++        Ok::<(), anyhow::Error>(())
++    };
++    let down = async {
++        while let Some(frame) = receiver.recv().await {
++            timeout(datagram::IDLE, write_frame(&mut write, frame)).await??;
++            activity.notify_one();
++        }
++        Ok(())
++    };
++    tokio::select! { result = up => result, result = down => result, result = idle(&activity) => result }
++}
++
++async fn idle(activity: &Notify) -> Result<()> {
++    loop {
++        timeout(datagram::IDLE, activity.notified()).await?;
++    }
++}
++
++async fn send_end(sender: &mpsc::Sender<Frame>, id: u16, error: bool) {
++    let _ = sender
++        .send(Frame {
++            id,
++            kind: END,
++            error,
++            peer: None,
++            payload: None,
++        })
++        .await;
++}
++
++async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<Option<Frame>> {
++    let mut size = [0; 2];
++    if reader.read(&mut size[..1]).await? == 0 {
++        return Ok(None);
++    }
++    reader.read_exact(&mut size[1..]).await?;
++    let size = usize::from(u16::from_be_bytes(size));
++    if !(4..=MAX_HEADER).contains(&size) {
++        bail!("Invalid Mux header size");
++    }
++    let mut metadata = [0; MAX_HEADER];
++    reader.read_exact(&mut metadata[..size]).await?;
++    let mut header = BytesMut::from(&metadata[..size]);
++    let id = header.get_u16();
++    let kind = header.get_u8();
++    let flags = header.get_u8();
++    if !matches!(kind, NEW | KEEP | END | KEEPALIVE)
++        || flags & !(DATA | ERROR) != 0
++        || flags & ERROR != 0 && kind != END
++    {
++        bail!("Invalid Mux header");
++    }
++    let peer = if matches!(kind, NEW | KEEP) && !header.is_empty() {
++        let network = header.get_u8();
++        if header.get(2) == Some(&0) {
++            bail!("Invalid Mux address type");
++        }
++        let peer = Address::decode(&mut header)?;
++        match network {
++            1 if kind == NEW && header.is_empty() => Some(Destination::Tcp(peer)),
++            2 if header.is_empty() || kind == NEW && header.len() == 8 => {
++                Some(Destination::Udp(peer))
++            }
++            _ => bail!("Invalid Mux destination metadata"),
++        }
++    } else {
++        None
++    };
++    if kind == NEW && peer.is_none() || matches!(kind, END | KEEPALIVE) && !header.is_empty() {
++        bail!("Invalid Mux metadata");
++    }
++    let payload = if flags & DATA != 0 {
++        let mut data = Vec::new();
++        if !datagram::read_frame(reader, &mut data).await? {
++            bail!("Missing Mux payload");
++        }
++        Some(data)
++    } else {
++        None
++    };
++    Ok(Some(Frame {
++        id,
++        kind,
++        error: flags & ERROR != 0,
++        peer,
++        payload,
++    }))
++}
++
++async fn write_frame(writer: &mut (impl AsyncWrite + Unpin), frame: Frame) -> Result<()> {
++    let mut header = BytesMut::with_capacity(32);
++    header.put_u16(frame.id);
++    header.put_u8(frame.kind);
++    header.put_u8(u8::from(frame.payload.is_some()) | if frame.error { ERROR } else { 0 });
++    match frame.peer {
++        Some(Destination::Tcp(peer)) => {
++            header.put_u8(1);
++            peer.encode(&mut header);
++        }
++        Some(Destination::Udp(peer)) => {
++            header.put_u8(2);
++            peer.encode(&mut header);
++        }
++        None => (),
++    }
++    writer
++        .write_all(&(header.len() as u16).to_be_bytes())
++        .await?;
++    writer.write_all(&header).await?;
++    if let Some(data) = frame.payload {
++        datagram::write_frame(writer, &data).await?;
++    } else {
++        writer.flush().await?;
++    }
++    Ok(())
++}
++
++async fn tcp_flow(
++    peer: Address,
++    mut incoming: mpsc::Receiver<Frame>,
++    outgoing: &mpsc::Sender<Frame>,
++    id: u16,
++    public_only: bool,
++    tcp_no_delay: bool,
++    use_kedrtm: bool,
++) -> Result<()> {
++    let mut initial = VecDeque::new();
++    let socket: Box<dyn AsyncStream> = if use_kedrtm {
++        let hint = if peer.port() == 443 && !matches!(peer, Address::Domain(..)) {
++            timeout(Duration::from_millis(500), async {
++                for _ in 0..2 {
++                    let Some(frame) = incoming.recv().await else {
++                        break;
++                    };
++                    let hint = frame
++                        .payload
++                        .as_deref()
++                        .and_then(crate::protocol::sniffer::sniff_tls_sni);
++                    initial.push_back(frame);
++                    if hint.is_some() {
++                        return hint;
++                    }
++                }
++                None
++            })
++            .await
++            .ok()
++            .flatten()
++        } else {
++            None
++        };
++        Box::new(kedrtm_egress::connect_tcp(&peer, hint.as_deref()).await?)
++    } else {
++        let destinations = datagram::resolve(&peer, public_only).await?;
++        let socket = timeout(STALL, TcpStream::connect(destinations.as_slice())).await??;
++        if tcp_no_delay {
++            socket.set_nodelay(true)?;
++        }
++        Box::new(socket)
++    };
++    let (mut reader, mut writer) = tokio::io::split(socket);
++    let activity = Notify::new();
++    let upload = async {
++        while let Some(frame) = match initial.pop_front() {
++            Some(frame) => Some(frame),
++            None => incoming.recv().await,
++        } {
++            if frame.kind == KEEP && frame.peer.is_some() {
++                bail!("Unexpected destination on a TCP Mux flow");
++            }
++            if let Some(data) = frame.payload {
++                timeout(STALL, writer.write_all(&data)).await??;
++                activity.notify_one();
++            }
++        }
++        Ok(())
++    };
++    let download = async {
++        let mut buffer = [0; TCP_CHUNK];
++        loop {
++            let count = reader.read(&mut buffer).await?;
++            if count == 0 {
++                return Ok(());
++            }
++            outgoing
++                .send(Frame {
++                    id,
++                    kind: KEEP,
++                    error: false,
++                    peer: None,
++                    payload: Some(buffer[..count].to_vec()),
++                })
++                .await?;
++            activity.notify_one();
++        }
++    };
++    tokio::select! {
++        result = upload => result,
++        result = download => result,
++        result = idle(&activity) => result,
++    }
++}
++
++async fn routed_association(
++    mut peer: Address,
++    mut incoming: mpsc::Receiver<Frame>,
++    outgoing: &mpsc::Sender<Frame>,
++    id: u16,
++) -> Result<()> {
++    let mut target = kedrtm_egress::Target::resolve(&peer).await?;
++    let (mut sender, mut receiver) = kedrtm_egress::datagrams().await?;
++    let activity = Notify::new();
++    let upload = async {
++        while let Some(frame) = incoming.recv().await {
++            match frame.peer {
++                Some(Destination::Udp(next)) if next != peer => {
++                    target = kedrtm_egress::Target::resolve(&next).await?;
++                    peer = next;
++                }
++                _ => (),
++            }
++            if let Some(data) = frame.payload {
++                timeout(STALL, sender.send(&target, &data)).await??;
++                activity.notify_one();
++            }
++        }
++        Ok(())
++    };
++    let download = async {
++        loop {
++            let (peer, data) = receiver.recv().await?;
++            outgoing
++                .send(Frame {
++                    id,
++                    kind: KEEP,
++                    error: false,
++                    peer: Some(Destination::Udp(peer)),
++                    payload: Some(data.to_vec()),
++                })
++                .await?;
++            activity.notify_one();
++        }
++    };
++    tokio::select! { result = upload => result, result = download => result, result = idle(&activity) => result }
++}
++
++async fn receive(socket: Option<&UdpSocket>, buffer: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
++    match socket {
++        Some(socket) => socket.recv_from(buffer).await,
++        None => std::future::pending().await,
++    }
++}
++
++async fn association(
++    peer: Address,
++    mut incoming: mpsc::Receiver<Frame>,
++    outgoing: &mpsc::Sender<Frame>,
++    id: u16,
++    public_only: bool,
++) -> Result<()> {
++    let mut target = datagram::resolve(&peer, public_only).await?[0];
++    let mut v4 = None;
++    let mut v6 = None;
++    let mut read4 = vec![0; datagram::MAX_UDP];
++    let mut read6 = Vec::new();
++    let mut contacts = VecDeque::new();
++    loop {
++        let event = async {
++            tokio::select! {
++                frame = incoming.recv() => Ok::<_, io::Error>((frame, None)),
++                received = receive(v4.as_ref(), &mut read4) => {
++                    let (count, from) = received?;
++                    Ok((None, Some((from, read4[..count].to_vec()))))
++                }
++                received = receive(v6.as_ref(), &mut read6) => {
++                    let (count, from) = received?;
++                    Ok((None, Some((from, read6[..count].to_vec()))))
++                }
++            }
++        };
++        let (frame, received) = timeout(datagram::IDLE, event).await??;
++        if let Some((from, data)) = received {
++            if contacts.contains(&from) {
++                let peer = match from {
++                    SocketAddr::V4(addr) => Address::Ipv4(*addr.ip(), addr.port()),
++                    SocketAddr::V6(addr) => Address::Ipv6(*addr.ip(), addr.port()),
++                };
++                outgoing
++                    .send(Frame {
++                        id,
++                        kind: KEEP,
++                        error: false,
++                        peer: Some(Destination::Udp(peer)),
++                        payload: Some(data),
++                    })
++                    .await?;
++            }
++            continue;
++        }
++        let Some(frame) = frame else { return Ok(()) };
++        if let Some(Destination::Udp(peer)) = frame.peer {
++            target = datagram::resolve(&peer, public_only).await?[0];
++        }
++        if let Some(data) = frame.payload {
++            let slot = if target.is_ipv4() { &mut v4 } else { &mut v6 };
++            if slot.is_none() {
++                *slot = Some(datagram::socket(target).await?);
++                if target.is_ipv6() {
++                    read6.resize(datagram::MAX_UDP, 0);
++                }
++            }
++            let socket = slot.as_ref().unwrap();
++            if socket.send_to(&data, target).await? != data.len() {
++                bail!("Incomplete XUDP datagram send");
++            }
++            contacts.retain(|existing| *existing != target);
++            if contacts.len() == 32 {
++                contacts.pop_front();
++            }
++            contacts.push_back(target);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::net::Ipv4Addr;
++    use tokio::net::TcpListener;
++
++    #[tokio::test]
++    async fn tcp_flows_use_separate_ids_and_close_cleanly() {
++        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
++        let peer = Destination::Tcp(Address::Ipv4(
++            Ipv4Addr::LOCALHOST,
++            listener.local_addr().unwrap().port(),
++        ));
++        let echo = tokio::spawn(async move {
++            let serve = |mut socket: TcpStream| async move {
++                let mut data = [0; 5];
++                socket.read_exact(&mut data).await.unwrap();
++                socket.write_all(&data).await.unwrap();
++            };
++            let (first, _) = listener.accept().await.unwrap();
++            let (second, _) = listener.accept().await.unwrap();
++            tokio::join!(serve(first), serve(second));
++        });
++        let (mut client, server) = tokio::io::duplex(2048);
++        let mux = tokio::spawn(serve(server, false, true));
++        for (id, kind, peer, data) in [
++            (4, NEW, Some(peer.clone()), Some(b"first")),
++            (7, NEW, Some(peer), None),
++            (7, KEEP, None, Some(b"later")),
++        ] {
++            write_frame(
++                &mut client,
++                Frame {
++                    id,
++                    kind,
++                    error: false,
++                    peer,
++                    payload: data.map(|data| data.to_vec()),
++                },
++            )
++            .await
++            .unwrap();
++        }
++        let mut replies = HashMap::<u16, Vec<u8>>::new();
++        let mut closed = Vec::new();
++        while closed.len() < 2 {
++            let frame = timeout(Duration::from_secs(3), read_frame(&mut client))
++                .await
++                .unwrap()
++                .unwrap()
++                .unwrap();
++            assert!(!frame.error && frame.peer.is_none());
++            if frame.kind == KEEP {
++                replies
++                    .entry(frame.id)
++                    .or_default()
++                    .extend(frame.payload.unwrap());
++            } else {
++                assert_eq!(frame.kind, END);
++                closed.push(frame.id);
++            }
++        }
++        assert_eq!(replies[&4], b"first");
++        assert_eq!(replies[&7], b"later");
++        drop(client);
++        mux.await.unwrap().unwrap();
++        echo.await.unwrap();
++    }
++}
+diff --git a/src/protocol/vless/codec.rs b/src/protocol/vless/codec.rs
+index ea88373..b082afc 100644
+--- a/src/protocol/vless/codec.rs
++++ b/src/protocol/vless/codec.rs
+@@ -1,83 +1,273 @@
+-use anyhow::Result;
++use super::{Address, Command, VlessRequest, VlessResponse};
++use anyhow::{anyhow, bail, Result};
+ use bytes::BytesMut;
++use std::{
++    collections::HashMap,
++    path::Path,
++    sync::{Arc, RwLock},
++    time::Duration,
++};
++use tokio::io::{AsyncRead, AsyncReadExt};
++use tokio::sync::watch;
+ use uuid::Uuid;
+ 
+-use super::{VlessRequest, VlessResponse};
++const MAX_USERS: usize = 256;
++const MAX_FILE: u64 = 128 << 10;
++
++#[derive(serde::Deserialize)]
++#[serde(untagged)]
++enum UserFile {
++    List(Vec<Uuid>),
++    State { users: Vec<User> },
++}
++
++#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
++pub(crate) struct User {
++    id: Uuid,
++    #[serde(default)]
++    use_kedrtm: bool,
++}
++
++type Access = (bool, watch::Sender<()>);
+ 
+-/// VLESS 协议编解码器
+ #[derive(Clone)]
+ pub struct VlessCodec {
+-    /// 允许的客户端 UUID 列表
+-    allowed_uuids: Vec<Uuid>,
++    users: Arc<RwLock<HashMap<Uuid, Access>>>,
+ }
+ 
+ impl VlessCodec {
+-    /// 创建新的编解码器
+     pub fn new(allowed_uuids: Vec<Uuid>) -> Self {
+-        Self { allowed_uuids }
++        Self::from_users(
++            allowed_uuids
++                .into_iter()
++                .map(|id| User {
++                    id,
++                    use_kedrtm: false,
++                })
++                .collect(),
++        )
++    }
++
++    pub(crate) fn from_users(users: Vec<User>) -> Self {
++        let this = Self {
++            users: Arc::new(RwLock::new(HashMap::new())),
++        };
++        this.replace_users(users);
++        this
++    }
++
++    pub fn replace(&self, users: Vec<Uuid>) {
++        self.replace_users(
++            users
++                .into_iter()
++                .map(|id| User {
++                    id,
++                    use_kedrtm: false,
++                })
++                .collect(),
++        );
++    }
++
++    fn replace_users(&self, users: Vec<User>) {
++        let mut current = self.users.write().unwrap();
++        let mut replacement = HashMap::with_capacity(users.len());
++        for User { id, use_kedrtm } in users {
++            replacement.insert(
++                id,
++                current
++                    .remove(&id)
++                    .filter(|(existing, _)| *existing == use_kedrtm)
++                    .unwrap_or_else(|| (use_kedrtm, watch::channel(()).0)),
++            );
++        }
++        *current = replacement;
++    }
++
++    pub(crate) async fn open(path: &Path) -> Result<Vec<User>> {
++        let mut bytes = Vec::new();
++        tokio::fs::File::open(path)
++            .await?
++            .take(MAX_FILE + 1)
++            .read_to_end(&mut bytes)
++            .await?;
++        if bytes.len() as u64 > MAX_FILE {
++            bail!("VLESS users file is too large");
++        }
++        let mut users = match serde_json::from_slice(&bytes)? {
++            UserFile::List(users) => users
++                .into_iter()
++                .map(|id| User {
++                    id,
++                    use_kedrtm: false,
++                })
++                .collect(),
++            UserFile::State { users } => users,
++        };
++        users.sort_unstable_by_key(|user| user.id);
++        if users.len() > MAX_USERS || users.windows(2).any(|ids| ids[0].id == ids[1].id) {
++            bail!("Invalid VLESS users list");
++        }
++        Ok(users)
++    }
++
++    pub(crate) async fn follow(self, path: std::path::PathBuf, mut previous: Vec<User>) {
++        let mut interval = tokio::time::interval(Duration::from_millis(750));
++        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
++        loop {
++            interval.tick().await;
++            match Self::open(&path).await {
++                Ok(users) if users != previous => {
++                    self.replace_users(users.clone());
++                    previous = users;
++                }
++                Ok(_) => (),
++                Err(_) => {
++                    // Invalid or inaccessible state must not retain a revoked account.
++                    if !previous.is_empty() {
++                        self.replace(Vec::new());
++                        previous.clear();
++                    }
++                }
++            }
++        }
++    }
++
++    pub async fn read_request(
++        &self,
++        stream: &mut (impl AsyncRead + Unpin),
++    ) -> Result<(VlessRequest, bool, watch::Receiver<()>)> {
++        let version = stream.read_u8().await?;
++        if version != 0 {
++            bail!("Invalid VLESS version");
++        }
++        let mut id = [0; 16];
++        stream.read_exact(&mut id).await?;
++        let uuid = Uuid::from_bytes(id);
++        let (use_kedrtm, authorized) = self
++            .users
++            .read()
++            .unwrap()
++            .get(&uuid)
++            .map(|(use_kedrtm, lifetime)| (*use_kedrtm, lifetime.subscribe()))
++            .ok_or_else(|| anyhow!("Unauthorized VLESS user"))?;
++        let addon_length = stream.read_u8().await?;
++        if addon_length != 0 {
++            bail!("Unsupported VLESS addon");
++        }
++        let command = Command::from_u8(stream.read_u8().await?)?;
++        let address = if command == Command::Mux {
++            Address::Domain("v1.mux.cool".to_owned(), 0)
++        } else {
++            read_address(stream).await?
++        };
++        Ok((
++            VlessRequest {
++                version,
++                uuid,
++                command,
++                address,
++                addon_length,
++            },
++            use_kedrtm,
++            authorized,
++        ))
+     }
+ 
+-    /// 解码 VLESS 请求
+     pub fn decode_request(&self, buf: &mut BytesMut) -> Result<VlessRequest> {
+-        VlessRequest::decode(buf, &self.allowed_uuids)
++        let users: Vec<_> = self.users.read().unwrap().keys().copied().collect();
++        VlessRequest::decode(buf, &users)
+     }
+ 
+-    /// 编码 VLESS 响应
+     pub fn encode_response(&self, response: &VlessResponse) -> Result<BytesMut> {
+         response.encode()
+     }
+ 
+-    /// 验证 UUID 是否在允许列表中
+     pub fn validate_uuid(&self, uuid: &Uuid) -> bool {
+-        self.allowed_uuids.contains(uuid)
++        self.users.read().unwrap().contains_key(uuid)
+     }
+ 
+-    /// 添加允许的 UUID
+     pub fn add_uuid(&mut self, uuid: Uuid) {
+-        if !self.allowed_uuids.contains(&uuid) {
+-            self.allowed_uuids.push(uuid);
+-        }
++        self.users
++            .write()
++            .unwrap()
++            .entry(uuid)
++            .or_insert_with(|| (false, watch::channel(()).0));
+     }
+ 
+-    /// 移除允许的 UUID
+     pub fn remove_uuid(&mut self, uuid: &Uuid) -> bool {
+-        if let Some(pos) = self.allowed_uuids.iter().position(|u| u == uuid) {
+-            self.allowed_uuids.remove(pos);
+-            true
+-        } else {
+-            false
+-        }
++        self.users.write().unwrap().remove(uuid).is_some()
+     }
+ }
+ 
++async fn read_address(stream: &mut (impl AsyncRead + Unpin)) -> Result<Address> {
++    let mut header = [0; 4];
++    stream.read_exact(&mut header[..3]).await?;
++    let mut used = 3;
++    let len = match header[2] {
++        1 => 4,
++        2 => {
++            header[3] = stream.read_u8().await?;
++            used += 1;
++            usize::from(header[3])
++        }
++        3 => 16,
++        _ => bail!("Invalid VLESS address type"),
++    };
++    let mut address = [0; 255];
++    stream.read_exact(&mut address[..len]).await?;
++    let mut bytes = BytesMut::from(&header[..used]);
++    bytes.extend_from_slice(&address[..len]);
++    Address::decode(&mut bytes)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use tokio::io::{duplex, AsyncWriteExt};
+ 
+-    #[test]
+-    fn test_uuid_validation() {
+-        let uuid1 = Uuid::parse_str("b831381d-6324-4d53-ad4f-8cda48b30811").unwrap();
+-        let uuid2 = Uuid::parse_str("a831381d-6324-4d53-ad4f-8cda48b30812").unwrap();
+-
+-        let codec = VlessCodec::new(vec![uuid1]);
+-
+-        assert!(codec.validate_uuid(&uuid1));
+-        assert!(!codec.validate_uuid(&uuid2));
++    #[tokio::test]
++    async fn fragmented_request_and_live_revocation_preserve_other_users() {
++        let revoked = Uuid::from_u128(1);
++        let retained = Uuid::from_u128(2);
++        let codec = VlessCodec::new(vec![revoked, retained]);
++        let (mut writer, mut reader) = duplex(4);
++        let mut header = vec![0];
++        header.extend(revoked.as_bytes());
++        header.extend([0, 3]); // Mux has no port/address in the VLESS header.
++        header.extend(b"next frame");
++        let send = tokio::spawn(async move { writer.write_all(&header).await.unwrap() });
++        let (request, use_kedrtm, mut live) = codec.read_request(&mut reader).await.unwrap();
++        assert!(!use_kedrtm);
++        assert_eq!(request.uuid, revoked);
++        let mut payload = [0; 10];
++        reader.read_exact(&mut payload).await.unwrap();
++        assert_eq!(&payload, b"next frame");
++        send.await.unwrap();
++        let keep = codec.users.read().unwrap()[&retained].1.subscribe();
++        codec.replace(vec![retained]);
++        assert!(live.changed().await.is_err());
++        assert!(!keep.has_changed().unwrap());
+     }
+ 
+     #[test]
+-    fn test_add_remove_uuid() {
+-        let uuid1 = Uuid::parse_str("b831381d-6324-4d53-ad4f-8cda48b30811").unwrap();
+-        let uuid2 = Uuid::parse_str("a831381d-6324-4d53-ad4f-8cda48b30812").unwrap();
+-
+-        let mut codec = VlessCodec::new(vec![uuid1]);
+-
+-        // 添加新 UUID
+-        codec.add_uuid(uuid2);
+-        assert!(codec.validate_uuid(&uuid2));
+-
+-        // 移除 UUID
+-        assert!(codec.remove_uuid(&uuid2));
+-        assert!(!codec.validate_uuid(&uuid2));
++    fn toggling_egress_reopens_only_the_selected_user() {
++        let first = Uuid::from_u128(1);
++        let second = Uuid::from_u128(2);
++        let codec = VlessCodec::new(vec![first, second]);
++        let old = codec.users.read().unwrap()[&first].1.subscribe();
++        let other = codec.users.read().unwrap()[&second].1.subscribe();
++        codec.replace_users(vec![
++            User {
++                id: first,
++                use_kedrtm: true,
++            },
++            User {
++                id: second,
++                use_kedrtm: false,
++            },
++        ]);
++        assert!(old.has_changed().is_err());
++        assert!(!other.has_changed().unwrap());
++        assert!(codec.users.read().unwrap()[&first].0);
+     }
+ }
+diff --git a/src/server.rs b/src/server.rs
+index 5b90d5e..4f89b28 100644
+--- a/src/server.rs
++++ b/src/server.rs
+@@ -21,6 +21,9 @@ impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> AsyncStream
+ pub struct Server {
+     config: Config,
+     connection_manager: ConnectionManager,
++    users_file: Option<std::path::PathBuf>,
++    public_only: bool,
++    lan_fallback: Option<std::net::SocketAddr>,
+ }
+ 
+ impl Server {
+@@ -29,36 +32,57 @@ impl Server {
+         Ok(Self {
+             config,
+             connection_manager: ConnectionManager::new(),
++            users_file: None,
++            public_only: false,
++            lan_fallback: None,
+         })
+     }
+ 
+     /// 运行服务器
++    pub fn with_access(mut self, users_file: Option<std::path::PathBuf>, public_only: bool) -> Self {
++        self.users_file = users_file;
++        self.public_only = public_only;
++        self
++    }
++
++    pub async fn check_access(&self) -> Result<()> {
++        if let Some(path) = &self.users_file {
++            VlessCodec::open(path).await?;
++        }
++        Ok(())
++    }
++
++    pub fn with_lan_fallback(mut self, target: Option<std::net::SocketAddr>) -> Self {
++        self.lan_fallback = target;
++        self
++    }
++
+     pub async fn run(self) -> Result<()> {
+-        let mut handles = vec![];
++        self.check_access().await?;
++        let mut handles = tokio::task::JoinSet::new();
+ 
+         // 为每个入站配置启动监听器
+         for inbound in self.config.inbounds.clone() {
+             let connection_manager = self.connection_manager.clone();
+             
+-            let handle = tokio::spawn(async move {
+-                if let Err(e) = Self::run_inbound(inbound, connection_manager).await {
+-                    error!("入站处理失败: {}", e);
+-                }
+-            });
+-
+-            handles.push(handle);
++            let users_file = self.users_file.clone();
++            let public_only = self.public_only;
++            handles.spawn(Self::run_inbound(inbound, connection_manager, users_file, public_only, self.lan_fallback));
+         }
+ 
+         // 等待所有任务完成
+-        for handle in handles {
+-            handle.await?;
++        while let Some(result) = handles.join_next().await {
++            result??;
+         }
+ 
+         Ok(())
+     }
+ 
+     /// 运行单个入站配置
+-    async fn run_inbound(inbound: Inbound, connection_manager: ConnectionManager) -> Result<()> {
++    async fn run_inbound(
++        inbound: Inbound, connection_manager: ConnectionManager,
++        users_file: Option<std::path::PathBuf>, public_only: bool, lan_fallback: Option<std::net::SocketAddr>,
++    ) -> Result<()> {
+         let addr = format!("{}:{}", inbound.listen, inbound.port);
+         let sockopt = &inbound.stream_settings.sockopt;
+         
+@@ -77,8 +101,6 @@ impl Server {
+         
+         // 设置 SO_REUSEADDR
+         socket.set_reuse_address(true)?;
+-        #[cfg(unix)]
+-        socket.set_reuse_port(true).ok();
+ 
+         // =================================================================================
+         // 核心修复: 启用 TCP KeepAlive 以清理半开连接
+@@ -130,7 +152,14 @@ impl Server {
+             .filter_map(|c| Uuid::parse_str(&c.id).ok())
+             .collect();
+ 
+-        let codec = VlessCodec::new(uuids);
++        let codec = if let Some(path) = users_file {
++            let users = VlessCodec::open(&path).await?;
++            let codec = VlessCodec::from_users(users.clone());
++            tokio::spawn(codec.clone().follow(path, users));
++            codec
++        } else {
++            VlessCodec::new(uuids)
++        };
+ 
+         // 创建 Reality 服务器 (如果启用)
+         let reality_server = if matches!(inbound.stream_settings.security, Security::Reality) {
+@@ -143,7 +172,7 @@ impl Server {
+                     short_ids: reality_settings.short_ids.clone(),
+                     fingerprint: reality_settings.fingerprint.clone(),
+                 };
+-                Some(RealityServer::new(reality_config)?)
++                Some(RealityServer::new(reality_config)?.with_lan_fallback(lan_fallback))
+             } else {
+                 None
+             }
+@@ -178,7 +207,7 @@ impl Server {
+         };
+ 
+         // 连接数限制 (防止 OOM)
+-        const MAX_CONNECTIONS: usize = 10000;
++        const MAX_CONNECTIONS: usize = 32;
+         let connection_semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
+         
+         info!("🔒 最大并发连接数: {}", MAX_CONNECTIONS);
+@@ -221,7 +250,7 @@ impl Server {
+                         let _permit = permit;
+                         
+                         if let Err(e) =
+-                            Self::handle_client(stream, codec, reality_server, _xhttp_server, connection_manager, sniffing_enabled, tcp_no_delay, accept_proxy_protocol)
++                            Self::handle_client(stream, codec, reality_server, _xhttp_server, connection_manager, sniffing_enabled, tcp_no_delay, accept_proxy_protocol, public_only)
+                                 .await
+                         {
+                             error!("客户端处理失败: {}", e);
+@@ -254,6 +283,7 @@ impl Server {
+         sniffing_enabled: bool,
+         tcp_no_delay: bool,
+         accept_proxy_protocol: bool,
++        public_only: bool,
+     ) -> Result<()> {
+         // 如果启用 Proxy Protocol，先解析获取真实客户端 IP
+         let (stream, _real_client_addr): (Box<dyn AsyncStream>, Option<std::net::SocketAddr>) = if accept_proxy_protocol {
+@@ -302,7 +332,9 @@ impl Server {
+         // 如果配置了 Reality，执行握手
+         let stream: Box<dyn AsyncStream> = if let Some(reality) = reality_server {
+             // Accept generic S
+-            let tls_stream = reality.accept(stream).await?;
++            let Some(tls_stream) = reality.accept(stream).await? else {
++                return Ok(());
++            };
+             Box::new(tls_stream)
+         } else {
+             stream
+@@ -316,7 +348,7 @@ impl Server {
+             let codec = codec_clone.clone();
+             let connection_manager = connection_manager_clone.clone();
+             async move {
+-                serve_vless(stream, codec, connection_manager, sniffing_enabled, tcp_no_delay).await
++                serve_vless(stream, codec, connection_manager, sniffing_enabled, tcp_no_delay, public_only).await
+             }
+         };
+ 
+diff --git a/src/subscription.rs b/src/subscription.rs
+new file mode 100644
+index 0000000..b95d326
+--- /dev/null
++++ b/src/subscription.rs
+@@ -0,0 +1,215 @@
++use anyhow::{anyhow, Result};
++use base64::{engine::general_purpose::STANDARD, Engine};
++use bytes::Bytes;
++use hyper::body::{Body, Frame, Incoming, SizeHint};
++use hyper::server::conn::http1;
++use hyper::service::service_fn;
++use hyper::{Method, Request, Response, StatusCode};
++use hyper_util::rt::TokioIo;
++use serde::Deserialize;
++use std::{
++    convert::Infallible,
++    fs::{File, Metadata},
++    io::{self, BufRead, BufReader, Read},
++    path::{Path, PathBuf},
++    pin::Pin,
++    sync::Arc,
++    task::{Context, Poll},
++    time::Duration,
++};
++use subtle::ConstantTimeEq;
++use tokio::{io::AsyncReadExt, net::TcpListener, sync::Semaphore, time::timeout};
++use tokio_rustls::TlsAcceptor;
++
++const MAX_STATE: u64 = 128 << 10;
++const MAX_BUNDLE: u64 = 32 << 10;
++
++type BundleVersion = (u64, std::time::SystemTime, u64);
++
++fn version(metadata: &Metadata) -> io::Result<BundleVersion> {
++    #[cfg(unix)]
++    let inode = std::os::unix::fs::MetadataExt::ino(metadata);
++    #[cfg(not(unix))]
++    let inode = 0;
++    Ok((inode, metadata.modified()?, metadata.len()))
++}
++
++fn acceptor(mut chain: impl BufRead, mut key: impl BufRead) -> Result<TlsAcceptor> {
++    let certs = rustls_pemfile::certs(&mut chain).collect::<Result<Vec<_>, _>>()?;
++    if certs.is_empty() {
++        return Err(anyhow!("Missing HTTPS certificate"));
++    }
++    let key = rustls_pemfile::private_key(&mut key)?
++        .ok_or_else(|| anyhow!("Missing HTTPS private key"))?;
++    let mut config = rustls::ServerConfig::builder()
++        .with_no_client_auth()
++        .with_single_cert(certs, key)?;
++    config.alpn_protocols.push(b"http/1.1".to_vec());
++    Ok(TlsAcceptor::from(Arc::new(config)))
++}
++
++fn load_bundle(file: File) -> Result<TlsAcceptor> {
++    let mut pem = Vec::new();
++    file.take(MAX_BUNDLE + 1).read_to_end(&mut pem)?;
++    if pem.len() as u64 > MAX_BUNDLE {
++        return Err(anyhow!("HTTPS certificate and key exceed 32 KiB"));
++    }
++    acceptor(pem.as_slice(), pem.as_slice())
++}
++
++pub struct Service {
++    port: u16,
++    path: PathBuf,
++    acceptor: TlsAcceptor,
++    bundle: PathBuf,
++    bundle_version: Option<BundleVersion>,
++}
++
++impl Service {
++    pub fn new(port: u16, path: PathBuf) -> Result<Self> {
++        let parent = path
++            .parent()
++            .ok_or_else(|| anyhow!("Missing subscription directory"))?;
++        let bundle = parent.join("tls.pem");
++        let (acceptor, bundle_version) = match File::open(&bundle) {
++            Ok(file) => {
++                let version = version(&file.metadata()?)?;
++                (load_bundle(file)?, Some(version))
++            }
++            Err(error) if error.kind() == io::ErrorKind::NotFound => (
++                acceptor(
++                    BufReader::new(File::open(parent.join("certificate.pem"))?),
++                    BufReader::new(File::open(parent.join("key.pem"))?),
++                )?,
++                None,
++            ),
++            Err(error) => return Err(error.into()),
++        };
++        Ok(Self {
++            port,
++            path,
++            acceptor,
++            bundle,
++            bundle_version,
++        })
++    }
++
++    async fn refresh_certificate(&mut self) {
++        let Ok(metadata) = tokio::fs::metadata(&self.bundle).await else { return };
++        let Ok(seen) = version(&metadata) else { return };
++        if self.bundle_version == Some(seen) {
++            return;
++        }
++        self.bundle_version = Some(seen);
++        let bundle = self.bundle.clone();
++        match tokio::task::spawn_blocking(move || load_bundle(File::open(bundle)?)).await {
++            Ok(Ok(acceptor)) => self.acceptor = acceptor,
++            _ => tracing::warn!("Unable to reload the HTTPS subscription certificate"),
++        }
++    }
++
++    pub async fn run(mut self) -> Result<()> {
++        let listener = TcpListener::bind(("::", self.port)).await?;
++        let limit = Semaphore::new(8);
++        let limit = Arc::new(limit);
++        let path = Arc::new(self.path.clone());
++        loop {
++            let permit = limit.clone().acquire_owned().await?;
++            let (socket, _) = listener.accept().await?;
++            self.refresh_certificate().await;
++            let acceptor = self.acceptor.clone();
++            let path = path.clone();
++            tokio::spawn(async move {
++                let _permit = permit;
++                let request = async {
++                    let stream = acceptor.accept(socket).await?;
++                    http1::Builder::new()
++                        .keep_alive(false)
++                        .max_buf_size(8192)
++                        .serve_connection(
++                            TokioIo::new(stream),
++                            service_fn(move |request| {
++                                let path = path.clone();
++                                async move { Ok::<_, Infallible>(answer(&path, request).await) }
++                            }),
++                        )
++                        .await?;
++                    Ok::<_, anyhow::Error>(())
++                };
++                let _ = timeout(Duration::from_secs(10), request).await;
++            });
++        }
++    }
++}
++
++#[derive(Deserialize)]
++struct Accounts {
++    users: Vec<Account>,
++}
++
++#[derive(Deserialize)]
++struct Account {
++    token: Option<String>,
++    link: String,
++}
++
++async fn subscription(path: &Path, input: &str) -> Option<String> {
++    let mut bytes = Vec::new();
++    tokio::fs::File::open(path)
++        .await
++        .ok()?
++        .take(MAX_STATE + 1)
++        .read_to_end(&mut bytes)
++        .await
++        .ok()?;
++    if bytes.len() as u64 > MAX_STATE {
++        return None;
++    }
++    let document: Accounts = serde_json::from_slice(&bytes).ok()?;
++    let user = document.users.into_iter().find(|account| {
++        account
++            .token
++            .as_deref()
++            .is_some_and(|token| bool::from(token.as_bytes().ct_eq(input.as_bytes())))
++    })?;
++    Some(STANDARD.encode(user.link + "\n"))
++}
++
++async fn answer(path: &Path, request: Request<Incoming>) -> Response<Once> {
++    let token =
++        request.uri().path().strip_prefix("/sub/").filter(|token| {
++            token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
++        });
++    let link = match (request.method(), token) {
++        (&Method::GET, Some(token)) => subscription(path, token).await,
++        _ => None,
++    };
++    let (status, data) = match link {
++        Some(link) => (StatusCode::OK, Bytes::from(link)),
++        None => (StatusCode::NOT_FOUND, Bytes::new()),
++    };
++    Response::builder()
++        .status(status)
++        .header("content-type", "text/plain; charset=utf-8")
++        .header("cache-control", "no-store")
++        .body(Once(Some(data)))
++        .expect("known subscription headers")
++}
++
++struct Once(Option<Bytes>);
++
++impl Body for Once {
++    type Data = Bytes;
++    type Error = Infallible;
++
++    fn poll_frame(
++        mut self: Pin<&mut Self>,
++        _: &mut Context<'_>,
++    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
++        Poll::Ready(self.0.take().map(|data| Ok(Frame::data(data))))
++    }
++
++    fn size_hint(&self) -> SizeHint {
++        SizeHint::with_exact(self.0.as_ref().map_or(0, |data| data.len() as u64))
++    }
++}
+diff --git a/src/transport/reality/hello_parser.rs b/src/transport/reality/hello_parser.rs
+index dc2fe72..e844f6d 100644
+--- a/src/transport/reality/hello_parser.rs
++++ b/src/transport/reality/hello_parser.rs
+@@ -11,18 +11,7 @@ pub struct ClientHelloInfo {
+ /// 解析 ClientHello 消息，提取 SessionID, Random, X25519 Public Key 和 SNI
+ /// 注意：这是一个最小化实现，仅用于 Reality 预检
+ pub fn parse_client_hello(buf: &[u8]) -> Result<Option<ClientHelloInfo>> {
+-    // 检查是否是 TLS Handshake (0x16)
+-    if buf.len() < 5 || buf[0] != 0x16 {
+-        return Ok(None); // 不是 TLS 握手
+-    }
+-
+-    // TLS Record Header: Type(1) + Ver(2) + Len(2)
+-    let record_len = u16::from_be_bytes([buf[3], buf[4]]) as usize;
+-    if buf.len() < 5 + record_len {
+-        return Ok(None); // 数据包不完整
+-    }
+-
+-    let mut cursor = &buf[5..]; // 跳过 Record Header
++    let mut cursor = buf;
+ 
+     // Handshake Header: Type(1) + Len(3)
+     if cursor.remaining() < 4 {
+diff --git a/src/transport/reality/server.rs b/src/transport/reality/server.rs
+index f67876a..4c2cb4e 100644
+--- a/src/transport/reality/server.rs
++++ b/src/transport/reality/server.rs
+@@ -48,11 +48,16 @@ impl RealityServer {
+     }
+ 
+     /// 处理传入的 TLS 连接
+-    pub async fn accept<S>(&self, stream: S) -> Result<tokio_rustls::server::TlsStream<super::server_rustls::PrefixedStream<S>>> 
++    pub async fn accept<S>(&self, stream: S) -> Result<Option<tokio_rustls::server::TlsStream<super::server_rustls::PrefixedStream<S>>>>
+     where S: AsyncRead + AsyncWrite + Unpin + Send + 'static {
+         // 使用 Sniff-and-Dispatch 逻辑
+         self.inner.accept(stream).await
+     }
++
++    pub(crate) fn with_lan_fallback(mut self, target: Option<std::net::SocketAddr>) -> Self {
++        self.inner.lan_fallback = target;
++        self
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/src/transport/reality/server_rustls.rs b/src/transport/reality/server_rustls.rs
+index aefc69f..d6ddf44 100644
+--- a/src/transport/reality/server_rustls.rs
++++ b/src/transport/reality/server_rustls.rs
+@@ -32,20 +32,64 @@ struct CertKey {
+ static CERT_CACHE: Lazy<Mutex<LruCache<CertKey, (Vec<u8>, Vec<u8>, Vec<u8>)>>> = 
+     Lazy::new(|| Mutex::new(LruCache::new(std::num::NonZeroUsize::new(100).unwrap())));
+ 
+-pub struct RealityServerRustls {
+-    reality_config: Arc<RealityConfig>,
+-    server_names: Vec<String>,
++const MAX_CLIENT_HELLO: usize = 16 * 1024;
++const MAX_CLIENT_HELLO_WIRE: usize = 32 * 1024;
++
++async fn read_prefix<S: AsyncRead + Unpin>(stream: &mut S, wire: &mut Vec<u8>, length: usize) -> Result<()> {
++    let mut chunk = [0u8; 1024];
++    let end = wire.len() + length;
++    while wire.len() < end {
++        let size = (end - wire.len()).min(chunk.len());
++        let received = stream.read(&mut chunk[..size]).await?;
++        if received == 0 {
++            bail!("Connection closed before ClientHello");
++        }
++        wire.extend_from_slice(&chunk[..received]);
++    }
++    Ok(())
+ }
+ 
+-impl Clone for RealityServerRustls {
+-    fn clone(&self) -> Self {
+-        Self {
+-            reality_config: Arc::clone(&self.reality_config),
+-            server_names: self.server_names.clone(),
++async fn read_client_hello<S: AsyncRead + Unpin>(stream: &mut S, wire: &mut Vec<u8>) -> Result<Option<Vec<u8>>> {
++    let mut hello = Vec::with_capacity(2048);
++    loop {
++        let start = wire.len();
++        read_prefix(stream, wire, 1).await?;
++        if wire[start] != 0x16 { return Ok(None); }
++        read_prefix(stream, wire, 4).await?;
++        let header = &wire[start..];
++        let len = u16::from_be_bytes([header[3], header[4]]) as usize;
++        if len == 0 || len > MAX_CLIENT_HELLO
++            || wire.len() + len > MAX_CLIENT_HELLO_WIRE
++        {
++            return Ok(None);
++        }
++
++        let start = wire.len();
++        read_prefix(stream, wire, len).await?;
++        hello.extend_from_slice(&wire[start..]);
++        if hello[0] != 0x01 {
++            return Ok(None);
++        }
++        if hello.len() >= 4 {
++            let len = 4 + u32::from_be_bytes([0, hello[1], hello[2], hello[3]]) as usize;
++            if len > MAX_CLIENT_HELLO {
++                return Ok(None);
++            }
++            if hello.len() >= len {
++                hello.truncate(len);
++                return Ok(Some(hello));
++            }
+         }
+     }
+ }
+ 
++#[derive(Clone)]
++pub struct RealityServerRustls {
++    reality_config: Arc<RealityConfig>,
++    server_names: Vec<String>,
++    pub(crate) lan_fallback: Option<std::net::SocketAddr>,
++}
++
+ impl RealityServerRustls {
+     pub fn new(private_key: Vec<u8>, dest: Option<String>, short_ids: Vec<String>, server_names: Vec<String>) -> Result<Self> {
+         let mut short_ids_bytes = Vec::new();
+@@ -64,39 +108,24 @@ impl RealityServerRustls {
+         Ok(Self { 
+             reality_config: Arc::new(reality_config),
+             server_names,
++            lan_fallback: None,
+         })
+     }
+ 
+-    pub async fn accept<S>(&self, mut stream: S) -> Result<tokio_rustls::server::TlsStream<PrefixedStream<S>>> 
++    pub async fn accept<S>(&self, mut stream: S) -> Result<Option<tokio_rustls::server::TlsStream<PrefixedStream<S>>>>
+     where S: AsyncRead + AsyncWrite + Unpin + Send + 'static {
+-        let mut buffer = Vec::with_capacity(2048);
+         // 设置握手超时 (防止僵尸连接)
+         let handshake_timeout = std::time::Duration::from_secs(5);
+-
+-        let read_task = async {
+-            while buffer.len() < 5 {
+-                let mut chunk = [0u8; 1024];
+-                let n = stream.read(&mut chunk).await?;
+-                if n == 0 { bail!("Connection closed early"); }
+-                buffer.extend_from_slice(&chunk[..n]);
+-            }
+-
+-            let needed = if buffer[0] == 0x16 { 5 + u16::from_be_bytes([buffer[3], buffer[4]]) as usize } else { buffer.len() };
+-            while buffer.len() < needed && buffer.len() < 16384 {
+-                 let mut chunk = [0u8; 1024];
+-                 let n = stream.read(&mut chunk).await?;
+-                 if n == 0 { break; }
+-                 buffer.extend_from_slice(&chunk[..n]);
+-            }
+-            Ok::<(), anyhow::Error>(())
+-        };
+-
+-        match tokio::time::timeout(handshake_timeout, read_task).await {
++        let mut buffer = Vec::with_capacity(2048);
++        let hello = match tokio::time::timeout(handshake_timeout, read_client_hello(&mut stream, &mut buffer)).await {
+             Ok(result) => result?,
++            Err(_) if self.lan_fallback.is_some() => None,
+             Err(_) => bail!("Handshake timeout: Client sent incomplete or no data"),
+-        }
++        };
+ 
+-        if let Ok(Some(info)) = hello_parser::parse_client_hello(&buffer) {
++        let hello = hello.as_deref().unwrap_or_default();
++        let mut cover_requested = false;
++        if let Ok(Some(info)) = hello_parser::parse_client_hello(hello) {
+             // SNI 验证逻辑
+             let sni_valid = if self.server_names.is_empty() {
+                 true // 如果没配置 server_names，则允许所有（或者应该默认不允许？为了安全推荐配置）
+@@ -106,10 +135,11 @@ impl RealityServerRustls {
+                 false // 必须携带 SNI
+             };
+ 
++            cover_requested = sni_valid;
+             if !sni_valid {
+-                warn!("Reality SNI mismatch: {:?} (Allowed: {:?})", info.server_name, self.server_names);
++                debug!("Reality SNI mismatch: {:?} (Allowed: {:?})", info.server_name, self.server_names);
+                 // Fallthrough to fallback (don't verify reality)
+-            } else if let Some((offset, auth_key)) = self.verify_client_reality(&info, &buffer) {
++            } else if let Some((offset, auth_key)) = self.verify_client_reality(&info, hello) {
+                 let dest_str = self.reality_config.dest.as_deref().unwrap_or("www.microsoft.com");
+                 let dest_host = dest_str.split(':').next().unwrap_or("www.microsoft.com");
+ 
+@@ -136,7 +166,7 @@ impl RealityServerRustls {
+                 match tokio::time::timeout(std::time::Duration::from_secs(5), acceptor.accept(prefixed)).await {
+                     Ok(Ok(tls)) => {
+                         info!("Reality handshake successful");
+-                        return Ok(tls);
++                        return Ok(Some(tls));
+                     }
+                     Ok(Err(e)) => {
+                         error!("Reality TLS handshake failed: {}", e);
+@@ -150,10 +180,14 @@ impl RealityServerRustls {
+             }
+         }
+ 
++        if let Some(target) = self.lan_fallback.filter(|_| !cover_requested) {
++            self.fallback(stream, &buffer, target).await?;
++            return Ok(None);
++        }
+         let dest = self.reality_config.dest.as_deref().unwrap_or("www.microsoft.com:443");
+         debug!("Non-Reality client or SNI mismatch, falling back to {}", dest);
+-        self.fallback(stream, &buffer, dest).await?;
+-        bail!("Fallback total");
++        tokio::time::timeout(std::time::Duration::from_secs(10), self.fallback(stream, &buffer, dest)).await??;
++        Ok(None)
+     }
+ 
+     fn verify_client_reality(&self, info: &ClientHelloInfo, full_hello: &[u8]) -> Option<(usize, [u8; 32])> {
+@@ -173,11 +207,10 @@ impl RealityServerRustls {
+         let cipher = Aes256Gcm::new(aes_gcm::Key::<Aes256Gcm>::from_slice(&auth_key));
+         let nonce = Nonce::from_slice(&info.client_random[20..32]);
+ 
+-        let handshake_msg = if full_hello[0] == 0x16 { &full_hello[5..] } else { full_hello };
+-        let mut aad = handshake_msg.to_vec();
+-        if let Some(pos) = hex::encode(&aad).find(&hex::encode(&info.session_id)).map(|p| p/2) {
+-            for i in 0..32 { if pos + i < aad.len() { aad[pos + i] = 0; } }
+-        }
++        let mut aad = full_hello.to_vec();
++        // Handshake header, legacy version, random, and session ID length precede the session ID.
++        const SESSION_ID_OFFSET: usize = 4 + 2 + 32 + 1;
++        aad.get_mut(SESSION_ID_OFFSET..SESSION_ID_OFFSET + 32)?.fill(0);
+ 
+         let mut buf = info.session_id.clone();
+         if cipher.decrypt_in_place(nonce, &aad, &mut buf).is_err() { return None; }
+@@ -264,7 +297,7 @@ impl RealityServerRustls {
+         Ok((result_cert, result_key))
+     }
+ 
+-    async fn fallback<S>(&self, mut stream: S, prefix: &[u8], dest: &str) -> Result<()> 
++    async fn fallback<S>(&self, mut stream: S, prefix: &[u8], dest: impl tokio::net::ToSocketAddrs) -> Result<()>
+     where S: AsyncRead + AsyncWrite + Unpin + Send + 'static {
+         // 核心修复：为回退连接添加超时保护 (10s)
+         let mut dest_stream = match tokio::time::timeout(
+@@ -300,3 +333,27 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for PrefixedStream<S> {
+     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> { Pin::new(&mut self.inner).poll_flush(cx) }
+     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> { Pin::new(&mut self.inner).poll_shutdown(cx) }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[tokio::test]
++    async fn joins_client_hello_records_and_preserves_the_original_prefix() {
++        let hello = [1, 0, 0, 3, 11, 12, 13];
++        let mut wire = Vec::new();
++        for fragment in hello.chunks(2) {
++            wire.extend_from_slice(&[0x16, 3, 1, 0, fragment.len() as u8]);
++            wire.extend_from_slice(fragment);
++        }
++        let input = [wire.as_slice(), b"next"].concat();
++        let mut reader = input.as_slice();
++
++        let mut prefix = Vec::new();
++        let assembled = read_client_hello(&mut reader, &mut prefix).await.unwrap();
++
++        assert_eq!(prefix, wire);
++        assert_eq!(assembled.as_deref(), Some(hello.as_slice()));
++        assert_eq!(reader, b"next");
++    }
++}
+diff --git a/src/transport/xhttp/h2.rs b/src/transport/xhttp/h2.rs
+index c11572e..19ab46d 100644
+--- a/src/transport/xhttp/h2.rs
++++ b/src/transport/xhttp/h2.rs
+@@ -1,495 +1,587 @@
+-use anyhow::Result;
+-use bytes::{Buf, Bytes, BytesMut};
+-use h2::server::{self, SendResponse};
+-use h2::SendStream;
+-use hyper::http::{Request, Response, StatusCode};
+-use tokio::io::{AsyncRead, AsyncWrite};
+-use tokio::sync::{mpsc, Notify};
+-use tracing::{debug, info, warn, error, trace};
+-use std::sync::Arc;
+-use std::sync::atomic::{AtomicBool, AtomicUsize, AtomicU64, Ordering};
+-use std::time::Duration;
+-use once_cell::sync::Lazy;
+-use rand::{distributions::Alphanumeric, Rng};
++use super::{XhttpConfig, XhttpMode};
++use crate::server::AsyncStream;
++use anyhow::{anyhow, bail, Result};
++use bytes::{Bytes, BytesMut};
++use h2::server::{Builder, SendResponse};
++use h2::{Reason, RecvStream, SendStream};
++use hyper::http::{Method, Request, Response, StatusCode};
++use std::collections::{BTreeMap, HashMap};
++use std::future::{poll_fn, Future};
++use std::sync::{Arc, Mutex};
++use std::time::{Duration, Instant};
++use tokio::io::{self, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
++use tokio::sync::{oneshot, Notify, OwnedSemaphorePermit, Semaphore};
++use tokio::time::timeout;
++
++const SETUP: Duration = Duration::from_secs(30);
++const IDLE: Duration = Duration::from_secs(300);
++const MAX_SESSIONS: usize = 64;
++const MAX_POST: usize = 1 << 20;
++const QUEUE_BYTES: usize = 4 << 20;
++const REORDER: u64 = 32;
++const PIPE: usize = 32 << 10;
++const BLOCK: usize = 16 << 10;
+ 
+-use super::XhttpConfig;
+-use dashmap::DashMap;
++#[derive(Clone)]
++pub struct H2Handler {
++    config: XhttpConfig,
++    sessions: Arc<Mutex<HashMap<String, Arc<Session>>>>,
++    budget: Arc<Semaphore>,
++    requests: Arc<Semaphore>,
++}
+ 
+-/// 全局会话管理器
+-struct Session {
+-    to_vless_tx: mpsc::UnboundedSender<Bytes>,
+-    notify: Arc<Notify>,
+-    transferred_bytes: Arc<AtomicUsize>,
++#[derive(PartialEq)]
++enum UploadMode {
++    Stream,
++    Packets,
+ }
+ 
+-static SESSIONS: Lazy<Arc<DashMap<String, Session>>> = Lazy::new(|| {
+-    Arc::new(DashMap::new())
+-});
++struct Packet {
++    data: BytesMut,
++    _budget: Vec<OwnedSemaphorePermit>,
++}
++
++#[derive(Default)]
++struct Upload {
++    mode: Option<UploadMode>,
++    next: u64,
++    packets: BTreeMap<u64, Packet>,
++    stream: Option<(RecvStream, oneshot::Sender<bool>)>,
++    attached: bool,
++    failed: bool,
++}
++
++struct Session {
++    created: Instant,
++    ready: Notify,
++    upload: Mutex<Upload>,
++}
+ 
+-/// 会话守卫 (RAII Guard)
+-/// 确保 Session 在离开作用域时必然被移除，防止内存泄漏
+-struct SessionGuard {
+-    path: String,
+-    notify: Arc<Notify>,
++struct DownloadGuard {
++    handler: H2Handler,
++    id: String,
++    session: Arc<Session>,
+ }
+ 
+-impl Drop for SessionGuard {
++impl Drop for DownloadGuard {
+     fn drop(&mut self) {
+-        if SESSIONS.remove(&self.path).is_some() {
+-            debug!("Session clean up: {}", self.path);
++        let mut sessions = self.handler.sessions.lock().unwrap();
++        if sessions
++            .get(&self.id)
++            .is_some_and(|entry| Arc::ptr_eq(entry, &self.session))
++        {
++            sessions.remove(&self.id);
+         }
+-        self.notify.notify_waiters();
++        let mut upload = self.session.upload.lock().unwrap();
++        upload.failed = true;
++        upload.packets.clear();
++        upload.stream.take();
++        self.session.ready.notify_one();
+     }
+ }
+ 
+-/// 终极 H2/XHTTP 处理器 (v0.4.1: 编译修复与告警清理版)
+-#[derive(Clone)]
+-pub struct H2Handler {
+-    config: XhttpConfig,
+-    /// 流量计数器 (用于自适应优化)
+-    traffic_counter: Arc<std::sync::atomic::AtomicU64>,
+-}
+-
+ impl H2Handler {
+     pub fn new(config: XhttpConfig) -> Self {
+-        Self { 
++        Self {
+             config,
+-            traffic_counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
++            sessions: Arc::new(Mutex::new(HashMap::new())),
++            budget: Arc::new(Semaphore::new(QUEUE_BYTES)),
++            requests: Arc::new(Semaphore::new(96)),
+         }
+     }
+ 
+-    /// 自适应随机 Padding (V90: 流量敏感型)
+-    fn gen_adaptive_padding(traffic: u64) -> String {
+-        let mut rng = rand::thread_rng();
+-        
+-        let (min, max) = if traffic < 1048576 {
+-            (64, 512)   // 安全优先
+-        } else {
+-            (16, 32)    // 性能优先
+-        };
+-
+-        let len = rng.gen_range(min..max);
+-        let mut bytes = vec![0u8; len];
+-        rng.fill(&mut bytes[..]);
+-        
+-        for b in &mut bytes {
+-            *b = (*b % 62) + 48; // 映射到 0-9, A-Z, a-z
+-            if *b > 57 { *b += 7; }
+-            if *b > 90 { *b += 6; }
+-        }
+-        unsafe { String::from_utf8_unchecked(bytes) }
+-    }
+-
+-    /// 智能分片发送（流量整形/Shredder）
+-    /// 将大数据块切分成随机大小的小块发送，消除长度特征
+-    fn send_split_data(src: &mut BytesMut, send_stream: &mut SendStream<Bytes>, counter: &Arc<std::sync::atomic::AtomicU64>) -> Result<()> {
+-        let mut rng = rand::thread_rng();
+-        
+-        while src.has_remaining() {
+-            let chunk_size = rng.gen_range(8192..16384);
+-            let split_len = std::cmp::min(src.len(), chunk_size);
+-            
+-            // 累加流量计数
+-            counter.fetch_add(split_len as u64, Ordering::Relaxed);
+-
+-            let chunk = src.split_to(split_len).freeze();
+-            send_stream.send_data(chunk, false)?;
+-        }
+-        Ok(())
+-    }
+-
+     pub async fn handle<T, F, Fut>(&self, stream: T, handler: F) -> Result<()>
+     where
+         T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+-        F: Fn(Box<dyn crate::server::AsyncStream>) -> Fut + Clone + Send + Sync + 'static,
+-        Fut: std::future::Future<Output = Result<()>> + Send + 'static,
++        F: Fn(Box<dyn AsyncStream>) -> Fut + Clone + Send + Sync + 'static,
++        Fut: Future<Output = Result<()>> + Send + 'static,
+     {
+-        info!("XHTTP: 启动 V41 拟态防御引擎 (Balanced Performance + Adaptive Memory)");
+-
+-        let mut builder = server::Builder::new();
+-        builder
+-            .initial_window_size(4194304)    // 4MB 窗口
+-            .initial_connection_window_size(8388608) // 8MB 连接窗口
+-            .max_concurrent_streams(500)
+-            .max_frame_size(16384);
+-
+-        // 使用 tokio::time::timeout 替代不存在的 handshake_timeout 方法
+-        let mut connection = tokio::time::timeout(
+-            Duration::from_secs(20),
+-            builder.handshake(stream)
+-        ).await??;
+-
+-        // --- 🌟 H2 Ping-Pong 随机心跳混淆 (V89) ---
+-        // 获取 PingPong 句柄，启动后台任务随机发送 PING
+-        // 这会迫使客户端回复 ACK，制造双向的背景流量噪声，干扰时序分析。
+-        if let Some(mut ping_pong) = connection.ping_pong() {
++        let mut connection = timeout(
++            SETUP,
++            Builder::new()
++                .initial_window_size(256 << 10)
++                .initial_connection_window_size(512 << 10)
++                .max_concurrent_streams(64)
++                .max_header_list_size(8 << 10)
++                .handshake(stream),
++        )
++        .await??;
++        let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
++        let activity = Arc::new(Notify::new());
++        loop {
++            let idle = active.load(std::sync::atomic::Ordering::Relaxed) == 0;
++            let request = tokio::select! {
++                request = connection.accept() => request,
++                _ = activity.notified() => continue,
++                _ = tokio::time::sleep(IDLE), if idle => return Ok(()),
++            };
++            let Some(request) = request else {
++                return Ok(());
++            };
++            let (request, mut respond) = request?;
++            let Ok(permit) = self.requests.clone().try_acquire_owned() else {
++                reply(&mut respond, StatusCode::SERVICE_UNAVAILABLE)?;
++                continue;
++            };
++            let engine = self.clone();
++            let relay = handler.clone();
++            active.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++            let active = active.clone();
++            let activity = activity.clone();
+             tokio::spawn(async move {
+-                loop {
+-                    // 随机休眠 15 - 45 秒 (模拟真实心跳间隔，不要太频繁以免浪费流量)
+-                    let sleep_ms = {
+-                         let mut rng = rand::thread_rng();
+-                         rng.gen_range(15000..45000)
+-                    };
+-                    tokio::time::sleep(tokio::time::Duration::from_millis(sleep_ms)).await;
+-
+-                    // 生成随机 8 字节载荷 (h2 crate 限制 payload 为 opaque，主要依赖时序混淆)
+-                    let _payload: [u8; 8] = {
+-                        let mut rng = rand::thread_rng();
+-                        rng.gen()
+-                    };
+-                    
+-                    // 发送 PING
+-                    if let Err(e) = ping_pong.send_ping(h2::Ping::opaque()) {
+-                        debug!("🌪️ H2 Noise: Ping failed (system busy or network jitter): {}", e);
+-                        // 稳定性优化：Ping 这种辅助任务失败不应该立即拖死主循环，尝试等待后重启逻辑
+-                        // tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+-                        break;
+-                    }
+-                    debug!("🌪️ H2 Noise: Sent random PING");
++                let _permit = permit;
++                if let Err(error) = engine.request(request, respond, relay).await {
++                    tracing::debug!("XHTTP stream ended: {error}");
+                 }
++                active.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
++                activity.notify_one();
+             });
+         }
+-        // -------------------------------------------
+-        
+-        let active_streams = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+-
+-        loop {
+-            let is_idle = active_streams.load(Ordering::Relaxed) == 0;
+-            
+-            tokio::select! {
+-                result = connection.accept() => {
+-                    match result {
+-                        Some(Ok((request, respond))) => {
+-                            let config = self.config.clone();
+-                            let handler = handler.clone();
+-                            let counter = self.traffic_counter.clone();
+-                            let active_streams_inner = active_streams.clone();
+-                            
+-                            active_streams_inner.fetch_add(1, Ordering::Relaxed);
+-                            tokio::spawn(async move {
+-                                if let Err(e) = Self::handle_request(config, request, respond, handler, counter).await {
+-                                    debug!("连接处理闭合: {}", e);
+-                                }
+-                                active_streams_inner.fetch_sub(1, Ordering::Relaxed);
+-                            });
+-                        }
+-                        Some(Err(e)) => {
+-                            debug!("H2 连接中断: {}", e);
+-                            break;
+-                        }
+-                        None => break,
+-                    }
+-                }
+-                // --- 🌟 H2 Zombie Watchdog (V92) ---
+-                // 如果当前没有任何活跃流 (Active Streams == 0)
+-                // 且持续 300 秒没有新请求进入，则认为此连接为僵尸连接，强制关闭。
+-                _ = tokio::time::sleep(Duration::from_secs(300)), if is_idle => {
+-                    debug!("H2 Connection: Zombie watchdog triggered (300s idle)");
+-                    break;
+-                }
+-            }
+-        }
+-        Ok(())
+     }
+ 
+-    async fn handle_request<F, Fut>(
+-        config: XhttpConfig,
+-        request: Request<h2::RecvStream>,
++    async fn request<F, Fut>(
++        &self,
++        request: Request<RecvStream>,
+         mut respond: SendResponse<Bytes>,
+         handler: F,
+-        traffic_counter: Arc<std::sync::atomic::AtomicU64>,
+     ) -> Result<()>
+     where
+-        F: Fn(Box<dyn crate::server::AsyncStream>) -> Fut + Clone + Send + 'static,
+-        Fut: std::future::Future<Output = Result<()>> + Send + 'static,
++        F: FnOnce(Box<dyn AsyncStream>) -> Fut,
++        Fut: Future<Output = Result<()>>,
+     {
+-        let path = request.uri().path().to_string();
+-        let method = request.method();
+-        
+-        if !path.starts_with(&config.path) {
+-            Self::send_error_response(&mut respond, StatusCode::NOT_FOUND).await?;
+-            return Ok(());
++        let base = format!("{}/", self.config.path.trim_end_matches('/'));
++        let Some(path) = request.uri().path().strip_prefix(&base) else {
++            return reply(&mut respond, StatusCode::NOT_FOUND);
++        };
++        if !self.config.host.is_empty()
++            && request.uri().authority().map(|value| value.host())
++                != Some(self.config.host.as_str())
++        {
++            return reply(&mut respond, StatusCode::NOT_FOUND);
+         }
+-
+-        if method == "GET" {
+-            Self::handle_xhttp_get(path, respond, handler, traffic_counter).await?;
+-        } else if method == "POST" {
+-            let user_agent = request.headers().get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("");
+-            let is_pc = user_agent.contains("Go-http-client");
+-
+-            // 等候配对逻辑
+-            if !is_pc {
+-                for _ in 0..40 {
+-                    let found = SESSIONS.contains_key(&path);
+-                    if found { break; }
+-                    tokio::time::sleep(Duration::from_millis(50)).await;
+-                }
+-            }
+-
+-            let session_tx = SESSIONS.get(&path).map(|s| s.to_vless_tx.clone());
+-
+-            if let Some(tx) = session_tx {
+-                Self::handle_xhttp_post(request, respond, tx, traffic_counter).await?;
++        let method = request.method().clone();
++        if path.is_empty() {
++            return if method == Method::POST
++                && matches!(
++                    self.config.mode,
++                    XhttpMode::Auto | XhttpMode::StreamOne | XhttpMode::StreamUp
++                ) {
++                self.stream_one(request.into_body(), respond, handler).await
+             } else {
+-                let content_type = request.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("");
+-                let is_grpc = content_type.contains("grpc");
+-                Self::handle_standalone(request, respond, handler, is_grpc, traffic_counter).await?;
++                reply(&mut respond, StatusCode::NOT_FOUND)
++            };
++        }
++        let (id, sequence) = path
++            .split_once('/')
++            .map_or((path, None), |(id, seq)| (id, Some(seq)));
++        if id.len() > 64
++            || id.is_empty()
++            || !id
++                .bytes()
++                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
++            || matches!(self.config.mode, XhttpMode::StreamOne)
++        {
++            return reply(&mut respond, StatusCode::NOT_FOUND);
++        }
++        let seq = match sequence {
++            Some(seq)
++                if !matches!(
++                    self.config.mode,
++                    XhttpMode::StreamUp | XhttpMode::StreamDown
++                ) =>
++            {
++                let Ok(seq) = seq.parse::<u64>() else {
++                    return reply(&mut respond, StatusCode::BAD_REQUEST);
++                };
++                Some(seq)
+             }
++            Some(_) => return reply(&mut respond, StatusCode::NOT_FOUND),
++            None => None,
++        };
++        if !((method == Method::GET && seq.is_none()) || method == Method::POST) {
++            return reply(&mut respond, StatusCode::METHOD_NOT_ALLOWED);
+         }
+- else {
+-            Self::send_error_response(&mut respond, StatusCode::METHOD_NOT_ALLOWED).await?;
++        let Some(session) = self.session(id) else {
++            return reply(&mut respond, StatusCode::SERVICE_UNAVAILABLE);
++        };
++        if method == Method::GET {
++            {
++                let mut upload = session.upload.lock().unwrap();
++                if upload.attached || upload.failed {
++                    return reply(&mut respond, StatusCode::CONFLICT);
++                }
++                upload.attached = true;
++            }
++            let _guard = DownloadGuard {
++                handler: self.clone(),
++                id: id.to_owned(),
++                session: session.clone(),
++            };
++            return self.download(session, respond, handler).await;
+         }
+-        Ok(())
++        let body = request.into_body();
++        if let Some(seq) = seq {
++            let packet = match timeout(SETUP, self.read_packet(body)).await {
++                Ok(Ok(packet)) => packet,
++                _ => {
++                    session.fail();
++                    return reply(&mut respond, StatusCode::SERVICE_UNAVAILABLE);
++                }
++            };
++            let mut upload = session.upload.lock().unwrap();
++            if upload.failed
++                || upload.mode == Some(UploadMode::Stream)
++                || seq < upload.next
++                || seq - upload.next >= REORDER
++                || upload.packets.contains_key(&seq)
++            {
++                return reply(&mut respond, StatusCode::CONFLICT);
++            }
++            upload.mode = Some(UploadMode::Packets);
++            upload.packets.insert(seq, packet);
++        } else {
++            return self.stream_post(session, body, respond).await;
++        }
++        session.ready.notify_one();
++        reply(&mut respond, StatusCode::OK)
+     }
+ 
+-    async fn handle_standalone<F, Fut>(
+-        request: Request<h2::RecvStream>,
++    async fn stream_post(
++        &self,
++        session: Arc<Session>,
++        body: RecvStream,
+         mut respond: SendResponse<Bytes>,
+-        handler: F,
+-        is_grpc: bool,
+-        traffic_counter: Arc<std::sync::atomic::AtomicU64>,
+-    ) -> Result<()>
+-    where
+-        F: Fn(Box<dyn crate::server::AsyncStream>) -> Fut + Clone + Send + 'static,
+-        Fut: std::future::Future<Output = Result<()>> + Send + 'static,
+-    {
+-        let response = Response::builder()
+-            .status(StatusCode::OK)
+-            .header("content-type", "application/octet-stream")
+-            .header("server", "nginx/1.26.0")
+-            .header("cache-control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0")
+-            .header("x-padding", Self::gen_adaptive_padding(0)) // Standalone 通常为首包，使用全量填充
+-            .body(())
+-            .unwrap();
+-
+-        let mut send_stream = respond.send_response(response, false)?;
+-        // 扩容核心：将内部管道从 64KB 扩大到 512KB (Zero-copy buffer)
+-        // 彻底消除高带宽下载时的反向压力 (Backpressure)
+-        let (client_io, server_io) = tokio::io::duplex(524288); // 512KB Buffer
+-        
+-        let use_grpc_framing = Arc::new(AtomicBool::new(is_grpc));
+-        let use_grpc_framing_up = use_grpc_framing.clone();
+-        let use_grpc_framing_down = use_grpc_framing.clone();
+-
+-        debug!("XHTTP Standard: 启动 VLESS 处理逻辑 (is_grpc: {})", is_grpc);
+-        tokio::spawn(handler(Box::new(server_io)));
+-        let (mut client_read, mut client_write) = tokio::io::split(client_io);
+-
+-        let traffic_counter_up = traffic_counter.clone();
+-        let traffic_counter_down = traffic_counter.clone();
+-
+-        // UP
+-        let up_task = async move {
+-            let mut body = request.into_body();
+-            let mut leftover = BytesMut::new();
+-            use tokio::io::AsyncWriteExt;
+-            debug!("XHTTP UP: 开始从请求体读取数据");
+-            
+-            let mut first_chunk = true;
+-
+-            // 移除 30s 强行超时，改用更稳健的流式读取
+-            // 这样即使 30s 没有上行数据，连接也不会被误杀
+-            while let Some(chunk) = body.data().await {
+-                let chunk = chunk?;
+-                let len = chunk.len();
+-                traffic_counter_up.fetch_add(len as u64, Ordering::Relaxed);
+-                let _ = body.flow_control().release_capacity(len);
+-                client_write.write_all(&chunk).await?;
++    ) -> Result<()> {
++        let (finished, result) = oneshot::channel();
++        {
++            let mut upload = session.upload.lock().unwrap();
++            if upload.mode.is_some() || upload.failed {
++                return reply(&mut respond, StatusCode::CONFLICT);
+             }
+-            debug!("XHTTP UP: 请求体读取结束");
+-            Ok::<(), anyhow::Error>(())
+-        };
+-
+-        // DOWN (使用 Traffic Shaping)
+-        let down_task = async move {
+-            let mut buf = BytesMut::with_capacity(65536);
+-            use tokio::io::AsyncReadExt;
+-            debug!("XHTTP DOWN: 开始从 VLESS 读取数据并发送给客户端");
+-            loop {
+-                if buf.capacity() < 2048 {
+-                    buf.reserve(65536);
++            upload.mode = Some(UploadMode::Stream);
++            upload.stream = Some((body, finished));
++        }
++        session.ready.notify_one();
++        let mut send = respond.send_response(response(StatusCode::OK), false)?;
++        tokio::pin!(result);
++        loop {
++            tokio::select! {
++                result = &mut result => {
++                    if matches!(result, Ok(true)) {
++                        send.send_data(Bytes::new(), true)?;
++                    } else {
++                        send.send_reset(Reason::CANCEL);
++                    }
++                    return Ok(());
+                 }
+-                let n = client_read.read_buf(&mut buf).await?;
+-                if n == 0 { 
+-                    debug!("XHTTP DOWN: VLESS 已关闭输出");
+-                    break; 
++                _ = poll_fn(|cx| send.poll_reset(cx)) => {
++                    session.fail();
++                    return Ok(());
+                 }
+-                trace!("XHTTP DOWN: 从 VLESS 收到 {} 字节数据", n);
+-                
+-                if use_grpc_framing_down.load(Ordering::Relaxed) {
+-                    let mut frame = BytesMut::with_capacity(5 + n);
+-                    frame.extend_from_slice(&[0u8]);
+-                    frame.extend_from_slice(&(n as u32).to_be_bytes());
+-                    // copy needed here as we are framing
+-                    frame.extend_from_slice(&buf[..n]);
+-                    buf.advance(n);
++            }
++        }
++    }
+ 
+-                    // 整形发送 gRPC 帧
+-                    Self::send_split_data(&mut frame, &mut send_stream, &traffic_counter_down)?;
+-                } else {
+-                    // 整形发送普通数据流
+-                    Self::send_split_data(&mut buf, &mut send_stream, &traffic_counter_down)?;
++    fn session(&self, id: &str) -> Option<Arc<Session>> {
++        let mut sessions = self.sessions.lock().unwrap();
++        sessions.retain(|_, session| {
++            // Attach time is bounded even when the matching download never arrives.
++            session.created.elapsed() < SETUP || session.upload.lock().unwrap().attached
++        });
++        if let Some(session) = sessions.get(id) {
++            return Some(session.clone());
++        }
++        if sessions.len() == MAX_SESSIONS {
++            return None;
++        }
++        let session = Arc::new(Session {
++            created: Instant::now(),
++            ready: Notify::new(),
++            upload: Mutex::new(Upload::default()),
++        });
++        sessions.insert(id.to_owned(), session.clone());
++        let sessions = Arc::downgrade(&self.sessions);
++        let key = id.to_owned();
++        let pending = Arc::downgrade(&session);
++        tokio::spawn(async move {
++            tokio::time::sleep(SETUP).await;
++            if let (Some(sessions), Some(pending)) = (sessions.upgrade(), pending.upgrade()) {
++                let mut sessions = sessions.lock().unwrap();
++                if !pending.upload.lock().unwrap().attached
++                    && sessions
++                        .get(&key)
++                        .is_some_and(|entry| Arc::ptr_eq(entry, &pending))
++                {
++                    sessions.remove(&key);
++                    pending.fail();
+                 }
+             }
+-            
+-            debug!("XHTTP DOWN: 发送结束标记 (Trailers/EndStream)");
+-            if use_grpc_framing_down.load(Ordering::Relaxed) {
+-                let mut trailers = hyper::http::HeaderMap::new();
+-                trailers.insert("grpc-status", "0".parse().unwrap());
+-                send_stream.send_trailers(trailers)?;
+-            } else {
+-                send_stream.send_data(Bytes::new(), true)?;
++        });
++        Some(session)
++    }
++
++    async fn read_packet(&self, mut body: RecvStream) -> Result<Packet> {
++        let mut data = BytesMut::new();
++        let mut permits = Vec::new();
++        while let Some(chunk) = body.data().await {
++            let chunk = chunk?;
++            if data.len() + chunk.len() > MAX_POST {
++                bail!("XHTTP POST exceeds the packet size");
+             }
+-            Ok::<(), anyhow::Error>(())
+-        };
++            if chunk.is_empty() {
++                continue;
++            }
++            permits.push(
++                self.budget
++                    .clone()
++                    .try_acquire_many_owned(chunk.len() as u32)?,
++            );
++            data.extend_from_slice(&chunk);
++            body.flow_control().release_capacity(chunk.len())?;
++        }
++        Ok(Packet {
++            data,
++            _budget: permits,
++        })
++    }
+ 
+-        // Standalone 模式下，上行和下行在同一个 H2 Stream 中
+-        // 必须联动：一端彻底结束或出错，另一端也该停止，释放 H2 流
+-        debug!("XHTTP Standalone: 启动联动传输任务");
+-        
+-        let _ = tokio::try_join!(up_task, down_task);
+-        
++    async fn stream_one<F, Fut>(
++        &self,
++        body: RecvStream,
++        mut respond: SendResponse<Bytes>,
++        handler: F,
++    ) -> Result<()>
++    where
++        F: FnOnce(Box<dyn AsyncStream>) -> Fut,
++        Fut: Future<Output = Result<()>>,
++    {
++        let send = respond.send_response(response(StatusCode::OK), false)?;
++        let (client, server) = io::duplex(PIPE);
++        let (rx, mut tx) = io::split(client);
++        tokio::try_join!(
++            copy_upload(body, &mut tx),
++            copy_download(rx, send),
++            handler(Box::new(server))
++        )?;
+         Ok(())
+     }
+ 
+-    async fn handle_xhttp_get<F, Fut>(
+-        path: String,
++    async fn download<F, Fut>(
++        &self,
++        session: Arc<Session>,
+         mut respond: SendResponse<Bytes>,
+         handler: F,
+-        traffic_counter: Arc<std::sync::atomic::AtomicU64>,
+     ) -> Result<()>
+     where
+-        F: Fn(Box<dyn crate::server::AsyncStream>) -> Fut + Clone + Send + 'static,
+-        Fut: std::future::Future<Output = Result<()>> + Send + 'static,
++        F: FnOnce(Box<dyn AsyncStream>) -> Fut,
++        Fut: Future<Output = Result<()>>,
+     {
+-        let (to_vless_tx, mut to_vless_rx) = mpsc::unbounded_channel::<Bytes>();
+-        let notify = Arc::new(Notify::new());
+-        let transferred_bytes = Arc::new(AtomicUsize::new(0));
+-        
+-        SESSIONS.insert(path.clone(), Session { 
+-            to_vless_tx, 
+-            notify: notify.clone(),
+-            transferred_bytes: transferred_bytes.clone(),
+-        });
+-        
+-        // 创建守卫，确保函数退出(无论成功/失败/Panic)都会清理 Session
+-        let _guard = SessionGuard { path: path.clone(), notify: notify.clone() };
+-
+-        // 扩容核心：将内部管道从 64KB 扩大到 512KB (Zero-copy buffer)
+-        let (client_io, server_io) = tokio::io::duplex(524288);
+-        tokio::spawn(handler(Box::new(server_io)));
+-        let (mut client_read, mut client_write) = tokio::io::split(client_io);
++        let send = respond.send_response(response(StatusCode::OK), false)?;
++        let (client, server) = io::duplex(PIPE);
++        let (rx, tx) = io::split(client);
++        let down = copy_download(rx, send);
++        let up = session.copy_to(tx);
++        tokio::try_join!(up, down, handler(Box::new(server)))?;
++        Ok(())
++    }
++}
+ 
+-        let response = Response::builder()
+-            .status(StatusCode::OK)
+-            .header("content-type", "application/octet-stream")
+-            .header("server", "nginx/1.26.0")
+-            .header("cache-control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0")
+-            .header("x-padding", Self::gen_adaptive_padding(0)) // 初始响应使用 0 流量权重
+-            .body(())
+-            .unwrap();
+-        let mut send_stream = respond.send_response(response, false)?;
++impl Session {
++    fn fail(&self) {
++        let mut upload = self.upload.lock().unwrap();
++        upload.failed = true;
++        upload.packets.clear();
++        upload.stream.take();
++        self.ready.notify_one();
++    }
+ 
+-        let downstream = async move {
+-            let mut buf = BytesMut::with_capacity(65536);
+-            use tokio::io::AsyncReadExt;
+-            loop {
+-                if buf.capacity() < 2048 {
+-                    buf.reserve(65536);
++    async fn copy_to(&self, mut writer: impl AsyncWrite + Unpin) -> Result<()> {
++        loop {
++            let ready = self.ready.notified();
++            let (done, body, packet) = {
++                let mut upload = self.upload.lock().unwrap();
++                let next = upload.next;
++                let packet = upload.packets.remove(&next);
++                if packet.is_some() {
++                    upload.next += 1;
+                 }
+-                // 加入 300秒 闲置超时 (Idle Timeout)
+-                // 如果 5分钟 没有任何数据交换，主动断开回收资源
+-                let n = match tokio::time::timeout(std::time::Duration::from_secs(300), client_read.read_buf(&mut buf)).await {
+-                    Ok(Ok(n)) => n,
+-                    Ok(Err(e)) => return Err(e.into()),
+-                    Err(_) => {
+-                        debug!("XHTTP Split DOWN: Idle timeout (300s)");
+-                        break;
+-                    }
+-                };
+-                
+-                if n == 0 { break; }
+-                
+-                // 更新流量统计
+-                transferred_bytes.fetch_add(n, Ordering::Relaxed);
+-                
+-                // 整形发送
+-                Self::send_split_data(&mut buf, &mut send_stream, &traffic_counter)?;
++                (upload.failed, upload.stream.take(), packet)
++            };
++            if done {
++                break;
+             }
+-            send_stream.send_data(Bytes::new(), true)?;
+-            Ok::<(), anyhow::Error>(())
+-        };
+-
+-        let upstream = async move {
+-            use tokio::io::AsyncWriteExt;
+-            // 上行同样加入闲置超时，防止 POST 端长时间挂死
+-            loop {
+-                match tokio::time::timeout(std::time::Duration::from_secs(300), to_vless_rx.recv()).await {
+-                    Ok(Some(data)) => {
+-                        client_write.write_all(&data).await?;
+-                    }
+-                    Ok(None) => break,
+-                    Err(_) => {
+-                        debug!("XHTTP Split UP: Idle timeout (300s)");
+-                        break;
+-                    }
+-                }
++            if let Some((body, finished)) = body {
++                let result = copy_upload(body, &mut writer).await;
++                let _ = finished.send(result.is_ok());
++                return result;
+             }
+-            Ok::<(), anyhow::Error>(())
+-        };
++            if let Some(packet) = packet {
++                timeout(IDLE, writer.write_all(&packet.data)).await??;
++            } else {
++                timeout(IDLE, ready).await?;
++            }
++        }
++        writer.shutdown().await?;
++        Ok(())
++    }
++}
+ 
+-        // 运行任务
+-        let up_handle = tokio::spawn(upstream);
+-        let _ = downstream.await;
+-        
+-        // 无论如何，确保从管理器移除 Session
+-        SESSIONS.remove(&path);
+-        notify.notify_waiters();
+-        
+-        // 等待上行任务结束
+-        let _ = up_handle.await;
++fn response(status: StatusCode) -> Response<()> {
++    Response::builder()
++        .status(status)
++        .header("cache-control", "no-store")
++        .header("x-accel-buffering", "no")
++        .header("content-type", "application/octet-stream")
++        .header("x-padding", "x".repeat(128))
++        .body(())
++        .expect("constant XHTTP response")
++}
+ 
+-        Ok(())
++fn reply(respond: &mut SendResponse<Bytes>, status: StatusCode) -> Result<()> {
++    respond.send_response(response(status), true)?;
++    Ok(())
++}
++
++async fn copy_upload(mut body: RecvStream, writer: &mut (impl AsyncWrite + Unpin)) -> Result<()> {
++    while let Some(chunk) = timeout(IDLE, body.data()).await? {
++        let chunk = chunk?;
++        timeout(IDLE, writer.write_all(&chunk)).await??;
++        body.flow_control().release_capacity(chunk.len())?;
+     }
++    writer.shutdown().await?;
++    Ok(())
++}
+ 
+-    async fn handle_xhttp_post(
+-        request: Request<h2::RecvStream>,
+-        mut respond: SendResponse<Bytes>,
+-        tx: mpsc::UnboundedSender<Bytes>,
+-        traffic_counter: Arc<AtomicU64>,
+-    ) -> Result<()> {
+-        let mut body = request.into_body();
+-        while let Some(chunk_res) = body.data().await {
+-            let chunk = chunk_res?;
+-            let len = chunk.len();
+-            traffic_counter.fetch_add(len as u64, Ordering::Relaxed);
+-            let _ = body.flow_control().release_capacity(len);
+-            let _ = tx.send(chunk);
++async fn copy_download(
++    mut reader: impl AsyncRead + Unpin,
++    mut send: SendStream<Bytes>,
++) -> Result<()> {
++    let result = download_body(&mut reader, &mut send).await;
++    if result.is_err() {
++        send.send_reset(Reason::CANCEL);
++    }
++    result
++}
++
++async fn download_body(
++    reader: &mut (impl AsyncRead + Unpin),
++    send: &mut SendStream<Bytes>,
++) -> Result<()> {
++    let mut buffer = [0; BLOCK];
++    loop {
++        let read = tokio::select! {
++            read = timeout(IDLE, reader.read(&mut buffer)) => read??,
++            _ = poll_fn(|cx| send.poll_reset(cx)) => bail!("XHTTP download reset"),
++        };
++        if read == 0 {
++            send.send_data(Bytes::new(), true)?;
++            return Ok(());
+         }
+-        
+-        let total = traffic_counter.load(Ordering::Relaxed);
++        let mut bytes = Bytes::copy_from_slice(&buffer[..read]);
++        while !bytes.is_empty() {
++            send.reserve_capacity(bytes.len());
++            while send.capacity() == 0 {
++                timeout(IDLE, poll_fn(|cx| send.poll_capacity(cx)))
++                    .await?
++                    .ok_or_else(|| anyhow!("XHTTP response closed"))??;
++            }
++            let chunk = bytes.split_to(bytes.len().min(send.capacity()));
++            send.send_data(chunk, false)?;
++        }
++    }
++}
+ 
+-        let response = Response::builder()
+-            .status(StatusCode::OK)
+-            .header("server", "nginx/1.26.0")
+-            .header("cache-control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0")
+-            .header("x-padding", Self::gen_adaptive_padding(total)) // 注入动态填充 (自适应长度)
+-            .body(())
+-            .unwrap();
+-        respond.send_response(response, true)?;
+-        Ok(())
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use h2::client::{ResponseFuture, SendRequest};
++
++    async fn fixture() -> SendRequest<Bytes> {
++        let (local, remote) = io::duplex(8192);
++        let server = H2Handler::new(XhttpConfig {
++            mode: XhttpMode::Auto,
++            path: "/test".into(),
++            host: String::new(),
++        });
++        tokio::spawn(async move {
++            let _ = server
++                .handle(remote, |stream| async {
++                    let (mut read, mut write) = io::split(stream);
++                    io::copy(&mut read, &mut write).await?;
++                    write.shutdown().await?;
++                    Ok(())
++                })
++                .await;
++        });
++        let (client, connection) = h2::client::handshake(local).await.unwrap();
++        tokio::spawn(connection);
++        client
+     }
+ 
+-    async fn send_error_response(
+-        respond: &mut SendResponse<Bytes>,
+-        status: StatusCode,
+-    ) -> Result<()> {
+-        let response = Response::builder()
+-            .status(status)
+-            .header("server", "nginx/1.26.0")
++    async fn send(
++        client: &SendRequest<Bytes>,
++        method: Method,
++        path: &str,
++        data: &'static [u8],
++    ) -> ResponseFuture {
++        let request = Request::builder()
++            .method(method)
++            .uri(format!("http://localhost{path}"))
+             .body(())
+             .unwrap();
+-        respond.send_response(response, true)?;
+-        Ok(())
++        let (response, mut out) = client
++            .clone()
++            .ready()
++            .await
++            .unwrap()
++            .send_request(request, data.is_empty())
++            .unwrap();
++        if !data.is_empty() {
++            out.send_data(Bytes::from_static(data), true).unwrap();
++        }
++        response
++    }
++
++    #[tokio::test]
++    async fn accepts_post_before_download_and_reassembles_by_sequence() {
++        timeout(Duration::from_secs(5), async {
++            let client = fixture().await;
++            let later = send(&client, Method::POST, "/test/test-id/1", b"second").await;
++            assert_eq!(later.await.unwrap().status(), StatusCode::OK);
++            let get = send(&client, Method::GET, "/test/test-id", b"").await;
++            let mut down = get.await.unwrap().into_body();
++            let first = send(&client, Method::POST, "/test/test-id/0", b"first").await;
++            assert_eq!(first.await.unwrap().status(), StatusCode::OK);
++            let mut output = Vec::new();
++            while output.len() < 11 {
++                let chunk = down.data().await.unwrap().unwrap();
++                output.extend_from_slice(&chunk);
++                down.flow_control().release_capacity(chunk.len()).unwrap();
++            }
++            assert_eq!(output, b"firstsecond");
++            let duplicate = send(&client, Method::POST, "/test/test-id/0", b"again").await;
++            assert_eq!(duplicate.await.unwrap().status(), StatusCode::CONFLICT);
++        })
++        .await
++        .unwrap();
++    }
++
++    #[tokio::test]
++    async fn stream_one_completes_both_directions() {
++        timeout(Duration::from_secs(5), async {
++            let client = fixture().await;
++            let response = send(&client, Method::POST, "/test/", b"echo")
++                .await
++                .await
++                .unwrap();
++            let mut down = response.into_body();
++            let mut output = Vec::new();
++            while let Some(chunk) = down.data().await {
++                output.extend_from_slice(&chunk.unwrap());
++            }
++            assert_eq!(output, b"echo");
++        })
++        .await
++        .unwrap();
+     }
+ }

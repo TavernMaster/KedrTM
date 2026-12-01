@@ -47,7 +47,7 @@ pub(super) fn setup(
     method: Option<Method>,
 ) -> io::Result<(PathBuf, PathBuf)> {
     fs::create_dir(root)?;
-    let mut baseline: Value = serde_json::from_str(include_str!("../baseline-r103.json"))?;
+    let mut baseline: Value = serde_json::from_str(include_str!("../fixtures/baseline-r103.json"))?;
     let policy = &mut baseline["policy"];
     policy["network"]["wan"] = json!("lo");
     let settings = dns

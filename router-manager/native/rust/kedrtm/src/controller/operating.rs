@@ -1,5 +1,5 @@
 use super::{Settings, activation, generation, jobs, openwrt, transports};
-use crate::{catalog::storage, policy, profiles::invalid};
+use crate::{catalog::storage, policy, transport::profiles::invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::io;
@@ -480,7 +480,7 @@ impl Operating<'_> {
     }
 
     fn activate(&self, row: &mut Operation) -> io::Result<()> {
-        let ready = generation::prepare(self.settings, &self.settings.policy)?;
+        let ready = generation::prepare(self.settings, &self.settings.policy, None)?;
         let id = identifier(&ready["generation"])?;
         row.generation = Some(id.to_owned());
         row.phase = "applying".to_owned();
@@ -593,6 +593,16 @@ pub(super) fn require_terminal(settings: &Settings, config: &Path) -> io::Result
                 "Previous activation or power operation requires recovery",
             ));
         }
+    }
+    Ok(())
+}
+
+pub(super) fn require_confirmed_policy(settings: &Settings, config: &Path) -> io::Result<()> {
+    let control = Operating { settings, config };
+    if control.latest("first")?.is_some_and(|row| !row.terminal()) {
+        return Err(invalid(
+            "First activation still owns the provisional policy",
+        ));
     }
     Ok(())
 }

@@ -2,7 +2,7 @@ use super::{
     SOURCE_LIMIT, artifacts, bootstrap, decode_binary, decode_source, frame, origins, overlay, srs,
     storage,
 };
-use crate::{profiles::invalid, routing};
+use crate::{routing, transport::profiles::invalid};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs::{self, DirBuilder};

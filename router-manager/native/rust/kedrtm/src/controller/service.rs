@@ -1,8 +1,8 @@
 use super::{Settings, core_settings, generation::Generation};
 use crate::catalog::storage;
 use crate::process::{self, ProcessId};
-use crate::profiles::invalid;
-use crate::supervisor::{self, Scope};
+use crate::transport::profiles::invalid;
+use crate::transport::supervisor::{self, Scope};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::ffi::OsString;
@@ -54,6 +54,7 @@ pub(super) fn owner(settings: &Settings, id: &str) -> io::Result<Option<Owner>> 
 
 pub(super) fn run(settings: &Settings, id: &str) -> io::Result<()> {
     let generation = Generation::read(settings, id)?;
+    let active = super::activation::served_generation(settings, id)?;
     let root = working_directory(settings, id)?;
     storage::mkdirs(&root)?;
     let _lock = crate::policy::acquire_lock(&root.join("serve.lock"), None)?;
@@ -72,7 +73,12 @@ pub(super) fn run(settings: &Settings, id: &str) -> io::Result<()> {
         proxies: None,
     };
     group.write()?;
-    let outcome = group.listen(settings, &generation, &root);
+    let outcome = group.listen(
+        settings,
+        &generation,
+        active.as_ref().unwrap_or(&generation),
+        &root,
+    );
     let cleanup = group.close(outcome.is_ok(), &generation);
     outcome.and(cleanup)
 }
@@ -93,11 +99,15 @@ impl Worker {
         &mut self,
         settings: &Settings,
         generation: &Generation,
+        active: &Generation,
         root: &Path,
     ) -> io::Result<()> {
         let current = std::env::current_exe()?;
         let runtime = root.join("runtime.json");
-        let config = generation.runtime_config()?;
+        let mut config = active.runtime_config()?;
+        if active.id != generation.id {
+            config["control_admin_token"] = generation.runtime_config()?["control_token"].clone();
+        }
         if let Some(parent) = settings.fakeip_cache.parent() {
             storage::mkdirs(parent)?;
         }
@@ -143,7 +153,7 @@ impl Worker {
             let Ok(health) = request(&config, "/kedrtm/health", Duration::from_millis(400)) else {
                 return Ok(false);
             };
-            Ok(health["generation"] == generation.id && health["catalogs"] == config["hashes"])
+            Ok(health["generation"] == active.id && health["catalogs"] == config["hashes"])
         })?;
         let installed = settings.openwrt.is_some();
         let endpoint = if installed {
@@ -157,7 +167,7 @@ impl Worker {
         } else {
             2
         };
-        if result["generation"] != generation.id || result["dns_checks"] != wanted {
+        if result["generation"] != active.id || result["dns_checks"] != wanted {
             return Err(invalid("Core DNS readiness was not confirmed"));
         }
         self.owner.phase = "ready".to_owned();
@@ -233,12 +243,34 @@ pub(super) fn request(config: &Value, path: &str, timeout: Duration) -> io::Resu
     request_bounded(config, path, timeout, 2 << 20)
 }
 
-pub(super) fn request_bounded(
+pub(super) fn request_bounded<T: serde::de::DeserializeOwned>(
     config: &Value,
     path: &str,
     timeout: Duration,
     limit: u64,
-) -> io::Result<Value> {
+) -> io::Result<T> {
+    request_with_body(config, path, None, timeout, limit)
+}
+
+pub(super) fn apply_policy(config: &Value, from: &str, next: &Generation) -> io::Result<Value> {
+    let body =
+        serde_json::to_vec(&serde_json::json!({"from":from,"config":next.runtime_config()?}))?;
+    request_with_body(
+        config,
+        "/kedrtm/policy/apply",
+        Some(&body),
+        Duration::from_secs(12),
+        64 << 10,
+    )
+}
+
+fn request_with_body<T: serde::de::DeserializeOwned>(
+    config: &Value,
+    path: &str,
+    body: Option<&[u8]>,
+    timeout: Duration,
+    limit: u64,
+) -> io::Result<T> {
     let api: SocketAddrV4 = serde_json::from_value(config["control"].clone())?;
     let token = config["control_token"]
         .as_str()
@@ -252,12 +284,23 @@ pub(super) fn request_bounded(
     stream.set_write_timeout(Some(timeout))?;
     write!(
         stream,
-        "GET {path} HTTP/1.1\r\nHost: {api}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+        "{} {path} HTTP/1.1\r\nHost: {api}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+        if body.is_some() { "POST" } else { "GET" },
+        body.map_or(0, <[u8]>::len)
     )?;
+    if let Some(body) = body {
+        stream.write_all(body)?;
+    }
     let mut reply = Vec::new();
     stream.take(limit + 1).read_to_end(&mut reply)?;
     if reply.len() as u64 > limit {
         return Err(invalid("KedrTM core API response is too large"));
+    }
+    if reply.starts_with(b"HTTP/1.1 404 ") {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "Unknown core API endpoint",
+        ));
     }
     let body = reply
         .windows(4)

@@ -1,5 +1,5 @@
 use super::{Settings, activation, generation, service};
-use crate::{catalog::storage, policy, profiles::invalid};
+use crate::{catalog::storage, policy, transport::profiles::invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,6 +25,8 @@ struct Group {
     methods: BTreeSet<String>,
     waiting_for_targets: bool,
     selected: Option<String>,
+    #[serde(default)]
+    balanced: bool,
     measurements: Vec<Measurement>,
 }
 
@@ -36,6 +38,8 @@ struct Measurement {
     #[serde(default)]
     unconfirmed: u32,
     latency_ms: Option<u32>,
+    #[serde(default)]
+    unavailable: bool,
     #[serde(default)]
     failures: Vec<Value>,
 }
@@ -82,7 +86,7 @@ impl Summary {
         }
     }
 
-    fn merge(&mut self, row: Measurement, filtered: bool) {
+    fn merge(&mut self, row: &Measurement, filtered: bool) {
         self.attempts += u64::from(row.attempts);
         self.failed += u64::from(row.failed);
         self.unconfirmed += u64::from(row.unconfirmed);
@@ -94,11 +98,17 @@ impl Summary {
         if filtered {
             self.failures.get_or_insert_default().extend(
                 row.failures
-                    .into_iter()
-                    .filter(|failure| failure["time"].is_i64()),
+                    .iter()
+                    .filter(|failure| failure["time"].is_i64())
+                    .cloned(),
             );
         }
     }
+}
+
+fn reported_ids(method: &str) -> impl Iterator<Item = &str> {
+    let parent = crate::transport::profiles::subscription::parent(method);
+    std::iter::once(method).chain((parent != method).then_some(parent))
 }
 
 fn aggregate(
@@ -120,9 +130,11 @@ fn aggregate(
                 if method == "direct" {
                     continue;
                 }
-                let summary = rule.entry(method.clone()).or_default();
-                summary.waiting_for_targets = true;
-                summary.active |= Some(method) == group.selected.as_ref();
+                for id in reported_ids(method) {
+                    let summary = rule.entry(id.to_owned()).or_default();
+                    summary.waiting_for_targets = true;
+                    summary.active |= group.balanced || Some(method) == group.selected.as_ref();
+                }
             }
         }
         for row in group.measurements {
@@ -132,9 +144,12 @@ fn aggregate(
             {
                 continue;
             }
-            let summary = rule.entry(row.method.clone()).or_default();
-            summary.active |= Some(&row.method) == group.selected.as_ref();
-            summary.merge(row, detailed);
+            for id in reported_ids(&row.method) {
+                let summary = rule.entry(id.to_owned()).or_default();
+                summary.active |= (group.balanced && !row.unavailable)
+                    || Some(&row.method) == group.selected.as_ref();
+                summary.merge(&row, detailed);
+            }
         }
     }
     for rule in totals.values_mut() {

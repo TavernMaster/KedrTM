@@ -98,7 +98,7 @@ async fn case(fixture: &Fixture, wrapper: &Path, ports: [u16; 2], binary: bool) 
     let extension = if binary { "srs" } else { "json" };
     let root = fixture.root().join(extension);
     fs::create_dir(&root)?;
-    let mut baseline: Value = serde_json::from_str(include_str!("../baseline-r103.json"))?;
+    let mut baseline: Value = serde_json::from_str(include_str!("../fixtures/baseline-r103.json"))?;
     let policy = &mut baseline["policy"];
     policy["network"]["wan"] = json!("lo");
     policy["methods"] = json!([{"id":"first","kind":"socks","credential_ref":format!("c_{}","1".repeat(32)),"managed":true}]);

@@ -291,12 +291,29 @@ impl Flow {
     }
 
     pub(super) fn send(&self, (host, port): Endpoint, payload: &[u8]) -> io::Result<()> {
+        self.send_via((host, port), payload, b'U')
+    }
+
+    pub(super) fn send_via(
+        &self,
+        (host, port): (&str, u16),
+        payload: &[u8],
+        marker: u8,
+    ) -> io::Result<()> {
         let prefix = [&[0, 0, 0][..], &destination(host, port)?].concat();
         self.socket.send(&[prefix.as_slice(), payload].concat())?;
         let mut reply = [0; 65536];
-        let size = self.socket.recv(&mut reply)?;
+        let size = self.socket.recv(&mut reply).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "UDP echo for {:?} at {host}:{port}: {error}",
+                    String::from_utf8_lossy(payload)
+                ),
+            )
+        })?;
         ensure(
-            reply[..size] == [prefix.as_slice(), b"U", payload].concat(),
+            reply[..size] == [prefix.as_slice(), &[marker], payload].concat(),
             || format!("Wrong UDP reply: {:?}", &reply[..size]),
         )
     }

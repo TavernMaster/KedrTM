@@ -7,7 +7,7 @@ use crate::{
     capture::{BYPASS_MARK, DIRECT_MARK},
     catalog::storage,
     process::{self, ProcessId},
-    profiles::invalid,
+    transport::profiles::invalid,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

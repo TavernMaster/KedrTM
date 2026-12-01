@@ -3,7 +3,7 @@ use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use std::os::fd::AsRawFd;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(4);
 
@@ -23,6 +23,20 @@ fn main() -> io::Result<()> {
             return Err(io::Error::other("expected one marker byte"));
         };
         return socks_client(gateway, target, marker);
+    }
+    if let [command, address, rounds] = args.as_slice()
+        && matches!(command.as_str(), "udp-stream-server" | "udp-stream-client")
+    {
+        let address = address.parse().map_err(io::Error::other)?;
+        let rounds = rounds.parse().map_err(io::Error::other)?;
+        if rounds == 0 {
+            return Err(io::Error::other("Expected a positive UDP round count"));
+        }
+        return if command == "udp-stream-server" {
+            udp_stream_server(address, rounds)
+        } else {
+            udp_stream_client(address, rounds)
+        };
     }
     let [command, address, marker] = args.as_slice() else {
         return Err(io::Error::other(
@@ -71,6 +85,87 @@ fn main() -> io::Result<()> {
             assert_eq!(&reply[..size], &[marker]);
         }
         _ => return Err(io::Error::other("unknown flow command")),
+    }
+    Ok(())
+}
+
+fn burst_size(round: u32) -> u32 {
+    if round % 128 == 127 { 48 } else { 1 }
+}
+
+fn udp_stream_server(address: SocketAddrV4, rounds: u32) -> io::Result<()> {
+    let socket = UdpSocket::bind(address)?;
+    socket.set_read_timeout(Some(TIMEOUT))?;
+    println!("ready");
+    let expected: u32 = (0..rounds).map(burst_size).sum();
+    let mut peer = None;
+    let mut packet = [0; 128];
+    for received in 0..expected {
+        let (size, source) = socket.recv_from(&mut packet).map_err(|error| {
+            io::Error::other(format!("Upstream received {received}/{expected}: {error}"))
+        })?;
+        assert_eq!(
+            source,
+            *peer.get_or_insert(source),
+            "UDP flow changed upstream port"
+        );
+        socket.send_to(&packet[..size], source)?;
+    }
+    println!(
+        "Upstream received {expected}/{expected} from {}",
+        peer.unwrap()
+    );
+    Ok(())
+}
+
+fn udp_stream_client(address: SocketAddrV4, rounds: u32) -> io::Result<()> {
+    let socket = UdpSocket::bind("0.0.0.0:0")?;
+    socket.connect(address)?;
+    socket.set_read_timeout(Some(TIMEOUT))?;
+    let expected: u32 = (0..rounds).map(burst_size).sum();
+    let received = std::thread::scope(|scope| -> io::Result<u32> {
+        let reader = scope.spawn(|| -> io::Result<u32> {
+            let mut seen = vec![false; expected as usize];
+            let mut reply = [0; 128];
+            let mut received = 0;
+            while received < expected {
+                match socket.recv(&mut reply) {
+                    Ok(size) => {
+                        assert_eq!(size, reply.len());
+                        let number = u32::from_be_bytes(reply[..4].try_into().unwrap()) as usize;
+                        if !std::mem::replace(&mut seen[number], true) {
+                            received += 1;
+                        }
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                        ) =>
+                    {
+                        break;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(received)
+        });
+        let mut sequence = 0u32;
+        let mut packet = [0; 128];
+        for round in 0..rounds {
+            let started = Instant::now();
+            for _ in 0..burst_size(round) {
+                packet[..4].copy_from_slice(&sequence.to_be_bytes());
+                socket.send(&packet)?;
+                sequence += 1;
+            }
+            std::thread::sleep(Duration::from_millis(8).saturating_sub(started.elapsed()));
+        }
+        reader.join().unwrap()
+    })?;
+    println!("Client received {received}/{expected}");
+    if received != expected {
+        return Err(io::Error::other("UDP stream lost datagrams"));
     }
     Ok(())
 }

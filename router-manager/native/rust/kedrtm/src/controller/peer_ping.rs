@@ -1,10 +1,13 @@
 use super::{Settings, transports};
 use crate::{
     catalog, policy,
-    profiles::{SavedProfile, invalid},
+    transport::profiles::{
+        SavedProfile, invalid,
+        subscription::{self, Subscription},
+    },
 };
 use serde_json::{Map, Value, json};
-use std::{io, net::IpAddr, process::Command, time::Duration};
+use std::{collections::BTreeMap, io, net::IpAddr, process::Command, time::Duration};
 use tokio::task::JoinSet;
 
 fn endpoint(settings: &Settings, method: &Value) -> Option<String> {
@@ -17,10 +20,56 @@ fn endpoint(settings: &Settings, method: &Value) -> Option<String> {
     Some(profile.text("server").to_owned())
 }
 
-pub(super) fn read(settings: &Settings, document: &Value, ids: Vec<String>) -> io::Result<Value> {
-    if ids.len() > 8 || ids.iter().any(|id| !policy::valid_id(id)) {
+fn ping_target(id: &str) -> io::Result<(&str, Option<&str>)> {
+    let (proxy, server) = id
+        .split_once("--")
+        .map_or((id, None), |(proxy, server)| (proxy, Some(server)));
+    if !policy::valid_id(proxy)
+        || server
+            .is_some_and(|id| id.len() != 24 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
         return Err(invalid("Invalid proxy ping request"));
     }
+    Ok((proxy, server))
+}
+
+fn endpoints(
+    settings: &Settings,
+    document: &Value,
+    ids: &[String],
+) -> io::Result<BTreeMap<String, String>> {
+    let mut subscriptions = BTreeMap::new();
+    let mut hosts = BTreeMap::new();
+    let methods = document["methods"].as_array().unwrap();
+    for id in ids {
+        let (proxy, server) = ping_target(id)?;
+        let Some(method) = methods.iter().find(|method| method["id"] == proxy) else {
+            continue;
+        };
+        let host = match server {
+            Some(node) if method["kind"] == subscription::KIND => subscriptions
+                .entry(proxy)
+                .or_insert_with(|| Subscription::open(&settings.vault, method).ok())
+                .as_ref()
+                .and_then(|profile| profile.servers.iter().find(|server| server.id == node))
+                .map(|server| server.host().to_owned()),
+            None if method["enabled"] != false && method["kind"] != subscription::KIND => {
+                endpoint(settings, method)
+            }
+            _ => None,
+        };
+        if let Some(host) = host {
+            hosts.insert(id.clone(), host);
+        }
+    }
+    Ok(hosts)
+}
+
+pub(super) fn read(settings: &Settings, document: &Value, ids: Vec<String>) -> io::Result<Value> {
+    if ids.len() > 8 {
+        return Err(invalid("Invalid proxy ping request"));
+    }
+    let hosts = endpoints(settings, document, &ids)?;
     let wan = document["network"]["wan"].as_str().unwrap_or_default();
     let bootstrap = catalog::bootstrap_for(settings.catalog_worker.as_deref()).ok();
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -29,15 +78,8 @@ pub(super) fn read(settings: &Settings, document: &Value, ids: Vec<String>) -> i
     runtime.block_on(async {
         let mut result = Map::new();
         let mut jobs = JoinSet::new();
-        for method in document["methods"].as_array().into_iter().flatten() {
-            let id = method["id"].as_str().unwrap_or_default();
-            if method["enabled"] == false || !ids.iter().any(|value| value == id) {
-                continue;
-            }
-            let Some(host) = endpoint(settings, method) else {
-                continue;
-            };
-            let (id, wan, bootstrap) = (id.to_owned(), wan.to_owned(), bootstrap.clone());
+        for (id, host) in hosts {
+            let (wan, bootstrap) = (wan.to_owned(), bootstrap.clone());
             jobs.spawn(async move {
                 let address = match host.parse::<IpAddr>() {
                     Ok(address) => Some(address),
@@ -113,7 +155,18 @@ fn reply_time(output: &[u8]) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::reply_time;
+    use super::{ping_target, reply_time};
+
+    #[test]
+    fn accepts_saved_proxy_and_subscription_server_ids() {
+        assert_eq!(ping_target("m_plain").unwrap(), ("m_plain", None));
+        assert_eq!(
+            ping_target("m_sub--00112233445566778899aabb").unwrap(),
+            ("m_sub", Some("00112233445566778899aabb"))
+        );
+        assert!(ping_target("m_sub--example.org").is_err());
+        assert!(ping_target("m_sub--00112233445566778899aabb--extra").is_err());
+    }
 
     #[test]
     fn reads_the_echo_reply_without_using_summary_average() {

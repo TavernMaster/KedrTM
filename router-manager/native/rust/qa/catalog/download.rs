@@ -135,7 +135,23 @@ fn worker(wrapper: &Path, root: PathBuf, port: u16, ca: &Path) -> io::Result<()>
 pub(super) fn verify(wrapper: &Path, root: &Path) -> io::Result<()> {
     let tls = TlsAcceptor::from(Arc::new(super::tls::server(root, &["local.test"])?));
     let ca = root.join("ca.pem");
-    let origin = http::serve(LOOPBACK, Some(tls), upstream)?;
+    let locks = root.join("worker/locks");
+    let origin = http::serve(LOOPBACK, Some(tls), move |request| {
+        if request.method == "GET" && request.target == "/catalog" {
+            for kind in ["job", "policy", "core"] {
+                let file = fs::File::options()
+                    .read(true)
+                    .write(true)
+                    .open(locks.join(format!("kedrtm-{kind}.lock")))?;
+                file.try_lock().map_err(|error| {
+                    io::Error::other(format!(
+                        "Catalog download is holding the {kind} lock: {error}"
+                    ))
+                })?;
+            }
+        }
+        upstream(request)
+    })?;
     let port = origin.address;
     let count = Arc::new(AtomicUsize::new(0));
     let requests = Arc::clone(&count);

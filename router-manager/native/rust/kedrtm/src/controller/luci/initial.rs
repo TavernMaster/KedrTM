@@ -1,5 +1,5 @@
 use super::super::{Settings, generation, openwrt};
-use crate::{catalog::storage, policy, profiles::invalid};
+use crate::{catalog::storage, policy, transport::profiles::invalid};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io;

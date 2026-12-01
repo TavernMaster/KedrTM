@@ -103,7 +103,7 @@ fn configure(root: &Path, interface: &str) -> io::Result<PathBuf> {
         &labels,
         serde_json::to_vec(&json!([{"ip":CLIENT,"name":"LAN Client"}]))?,
     )?;
-    let baseline: Value = serde_json::from_str(include_str!("baseline-r103.json"))?;
+    let baseline: Value = serde_json::from_str(include_str!("fixtures/baseline-r103.json"))?;
     let mut policy = baseline["policy"].clone();
     policy["network"]["wan"] = json!("lo");
     policy["network"]["lan_devices"] = json!([interface]);

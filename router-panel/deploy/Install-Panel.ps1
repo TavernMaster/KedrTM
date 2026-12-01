@@ -73,10 +73,10 @@ foreach ($file in @('index.html','style.css','app.js')) {
     Upload (Join-Path $panelRoot "web/$file") "/opt/router-panel/web/$file"
 }
 Upload (Join-Path $panelRoot 'openwrt/router-panel-rust.init') '/tmp/router-panel.init'
-Upload (Join-Path $panelRoot 'luci/rpc-rust.sh') '/usr/libexec/rpcd/luci.router-panel'
-Upload (Join-Path $panelRoot 'luci/menu.json') '/usr/share/luci/menu.d/luci-app-router-panel.json'
-Upload (Join-Path $panelRoot 'luci/acl.json') '/usr/share/rpcd/acl.d/luci-app-router-panel.json'
-Upload (Join-Path $panelRoot 'luci/view.js') '/www/luci-static/resources/view/routerpanel/dashboard.js'
+Upload (Join-Path $panelRoot 'luci/adapter/rpc-rust.sh') '/usr/libexec/rpcd/luci.router-panel'
+Upload (Join-Path $panelRoot 'luci/adapter/menu.json') '/usr/share/luci/menu.d/luci-app-router-panel.json'
+Upload (Join-Path $panelRoot 'luci/adapter/acl.json') '/usr/share/rpcd/acl.d/luci-app-router-panel.json'
+Upload (Join-Path $panelRoot 'luci/adapter/view.js') '/www/luci-static/resources/view/routerpanel/dashboard.js'
 foreach ($file in $luciFiles) {
     Upload (Join-Path $luciAssets $file) "/www/luci-static/resources/routerpanel/$file"
 }

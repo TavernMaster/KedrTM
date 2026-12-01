@@ -2,7 +2,7 @@ use super::{
     collections::Collections,
     model::{Connection, Tuple},
 };
-use crate::{policy, profiles::invalid};
+use crate::{policy, transport::profiles::invalid};
 use ipnet::IpNet;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -258,14 +258,17 @@ impl Routing {
         for rule in config["route"]["rule_set"].as_array().into_iter().flatten() {
             if let Some(tag) = rule["tag"].as_str() {
                 let identity = tag.strip_suffix("-community-ruleset").unwrap_or(tag);
-                let identity = self.interfaces.keys()
+                let identity = self
+                    .interfaces
+                    .keys()
                     .filter_map(|outbound| {
                         let outbound = outbound.strip_suffix("-out").unwrap_or(outbound);
                         identity.strip_prefix(outbound)?.strip_prefix('-')
                     })
                     .min_by_key(|suffix| suffix.len())
                     .unwrap_or(identity);
-                let service = tag.strip_suffix("-local-domains-ruleset")
+                let service = tag
+                    .strip_suffix("-local-domains-ruleset")
                     .and_then(|section| section.split_once('_'))
                     .map(|(service, _)| service);
                 let label = labels

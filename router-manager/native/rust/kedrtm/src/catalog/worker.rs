@@ -2,9 +2,10 @@ use super::{
     Format, artifacts, decode_binary, digest, garbage, index, load, overlap, publication, refresh,
     schedule::Schedule, slots, srs, storage,
 };
-use crate::{policy, process, profiles::invalid, routing};
+use crate::{policy, process, routing, transport::profiles::invalid};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MINIMUM_MEMORY: u64 = 72 * 1024;
+const HISTORY_INTERVAL: Duration = Duration::from_secs(3600);
 const LOCKS: [&str; 5] = [
     "kedrtm-admission.lock",
     "kedrtm-catalog-sync.lock",
@@ -59,6 +61,7 @@ struct Worker {
     marker: PathBuf,
     backup: PathBuf,
     locks: [PathBuf; 5],
+    history_checked: Cell<Option<Instant>>,
 }
 
 impl Worker {
@@ -99,19 +102,25 @@ impl Worker {
             settings,
             sync,
             locks,
+            history_checked: Cell::new(None),
         })
     }
 
-    fn locks(&self) -> io::Result<(Vec<File>, Vec<Value>)> {
-        let mut files = Vec::new();
-        let mut descriptors = Vec::new();
-        for path in &self.locks {
+    fn extend_locks(&self, files: &mut Vec<File>) -> io::Result<()> {
+        for path in &self.locks[files.len()..] {
             let file = open_lock(path)?;
             file.try_lock().map_err(io::Error::from)?;
-            descriptors.push(json!({"path":path,"fd":file.as_raw_fd()}));
             files.push(file);
         }
-        Ok((files, descriptors))
+        Ok(())
+    }
+
+    fn lock_descriptors(&self, files: &[File]) -> Vec<Value> {
+        self.locks
+            .iter()
+            .zip(files)
+            .map(|(path, file)| json!({"path":path,"fd":file.as_raw_fd()}))
+            .collect()
     }
 
     fn refresh<'a>(
@@ -169,8 +178,51 @@ impl Worker {
                 .join("kedrtm-catalog-timer.lock"),
         )?;
         timer.try_lock().map_err(io::Error::from)?;
-        let (_files, locks) = self.locks()?;
+        let mut files = Vec::new();
+        self.extend_locks(&mut files)?;
         let pending_marker = fs::symlink_metadata(&self.marker).is_ok();
+        let history = if pending_marker {
+            None
+        } else {
+            self.collect_history()
+        };
+        let mut result = self.tick_locked(files, pending_marker)?;
+        if let Some(history) = history {
+            result["history"] = history;
+        }
+        Ok(result)
+    }
+
+    fn collect_history(&self) -> Option<Value> {
+        let config = self.settings.controller.as_ref()?;
+        if self
+            .history_checked
+            .get()
+            .is_some_and(|time| time.elapsed() < HISTORY_INTERVAL)
+        {
+            return None;
+        }
+        let result = crate::controller::collect_history(
+            config,
+            &self.settings.configuration,
+            &self.locks[2..],
+            &self.settings.references,
+        );
+        if matches!(&result, Ok(None)) {
+            return None;
+        }
+        self.history_checked.set(Some(Instant::now()));
+        match result {
+            Ok(report) => report,
+            Err(error) => {
+                eprintln!("KedrTM history collection: {error}");
+                Some(json!({"error":"HistoryCollectionError"}))
+            }
+        }
+    }
+
+    fn tick_locked(&self, mut files: Vec<File>, pending_marker: bool) -> io::Result<Value> {
+        let locks = self.lock_descriptors(&files);
         let Some((state, record, generation)) = self.snapshot()? else {
             if pending_marker {
                 return Err(storage::recovery(
@@ -378,6 +430,9 @@ impl Worker {
             let Some((_, id, item, identity, previous)) = due else {
                 break;
             };
+            // Keep the catalog writer locks while preparing the proposal, but release
+            // the controller locks before DNS, download and compilation.
+            files.truncate(2);
             let refresh = self.refresh(item, &policy, &revision, now);
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -403,6 +458,23 @@ impl Worker {
                 storage_wait = true;
                 break;
             }
+            match self.extend_locks(&mut files) {
+                Ok(()) => (),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    files.truncate(2);
+                    break;
+                }
+                Err(error) => return Err(error),
+            }
+            let (current, _) = policy::load_file(&self.policy)?;
+            if digest::sha256(&current) != revision
+                || !self
+                    .snapshot()?
+                    .is_some_and(|(owner, _, id)| owner == state && id == generation)
+            {
+                break;
+            }
+            publication["locks"] = json!(self.lock_descriptors(&files));
         }
         self.write_attempts(&attempts)?;
         let phase = if results.iter().any(|row| row["applied"] == true) {

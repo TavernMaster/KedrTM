@@ -1,5 +1,5 @@
 use super::{command, invoke};
-use crate::{policy, profiles::invalid};
+use crate::{policy, transport::profiles::invalid};
 use serde_json::Value;
 use std::io::{self, Write};
 use std::path::Path;

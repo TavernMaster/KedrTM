@@ -9,7 +9,7 @@ use crate::catalog::storage;
 use crate::{
     policy,
     process::{self, ProcessId},
-    profiles::invalid,
+    transport::profiles::invalid,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,10 +29,20 @@ const POLL: Duration = Duration::from_millis(80);
 #[derive(Clone, Deserialize, Serialize)]
 struct State {
     generation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker_generation: Option<String>,
     active: bool,
     #[serde(default)]
     capture: bool,
     dns: Option<Ownership>,
+}
+
+impl State {
+    fn worker(&self) -> &str {
+        self.worker_generation
+            .as_deref()
+            .unwrap_or(&self.generation)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -44,6 +54,8 @@ struct Intent {
     #[serde(default)]
     capture_reserved: bool,
     dns: Option<Ownership>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hot_worker: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -55,6 +67,20 @@ struct Launch {
 struct Runtime<'a> {
     settings: &'a Settings,
     file: &'a Path,
+}
+
+pub(super) struct StatusSnapshot {
+    pub status: Value,
+    pub generation: Option<Generation>,
+    pub worker_ready: bool,
+}
+
+pub(super) fn status_snapshot(
+    settings: &Settings,
+    file: &Path,
+    revision: Option<&str>,
+) -> io::Result<StatusSnapshot> {
+    Runtime { settings, file }.status_snapshot(revision)
 }
 
 pub(super) fn dispatch(
@@ -102,7 +128,7 @@ pub(super) fn dispatch(
         ("suspend", None) => {
             runtime.reconcile()?;
             if let Some(state) = runtime.state()? {
-                runtime.stop_owned(&state.generation)?;
+                runtime.stop_owned(state.worker())?;
             }
             runtime.status()
         }
@@ -124,7 +150,25 @@ pub(super) fn needs_service(settings: &Settings, file: &Path) -> io::Result<bool
     if let Some(procd) = runtime.procd()? {
         return Ok(procd.instance()?.is_none());
     }
-    Ok(!runtime.owns_ready(&state.generation)?)
+    Ok(!runtime.owns_ready(state.worker())?)
+}
+
+pub(super) fn worker_generation(settings: &Settings, file: &Path) -> io::Result<Option<String>> {
+    Ok(Runtime { settings, file }
+        .state()?
+        .filter(|state| state.active)
+        .map(|state| state.worker().to_owned()))
+}
+
+pub(super) fn served_generation(
+    settings: &Settings,
+    worker: &str,
+) -> io::Result<Option<Generation>> {
+    let state = optional::<State>(&settings.core_root.join("runtime-state.json"))?;
+    state
+        .filter(|state| state.active && state.worker() == worker && state.generation != worker)
+        .map(|state| Generation::read(settings, &state.generation))
+        .transpose()
 }
 
 pub(super) fn active_generation(settings: &Settings, file: &Path) -> io::Result<Option<String>> {
@@ -142,7 +186,7 @@ pub(super) fn catalog_state(settings: &Settings, file: &Path) -> io::Result<Opti
     };
     Ok(Some(
         json!({"generation":state.generation,"active":state.active,
-        "capture_applied":state.capture,"switch_pending":runtime.intent_path().is_file()}),
+        "capture_applied":state.capture,"switch_pending":runtime.intent_path().is_file(),"worker_generation":state.worker()}),
     ))
 }
 
@@ -165,24 +209,41 @@ impl Runtime<'_> {
 
     fn state(&self) -> io::Result<Option<State>> {
         let state = optional::<State>(&self.state_path())?;
-        if state
-            .as_ref()
-            .is_some_and(|item| !storage::version(&item.generation))
-        {
+        if state.as_ref().is_some_and(|item| {
+            !storage::version(&item.generation) || !storage::version(item.worker())
+        }) {
             return Err(invalid("Invalid core activation state"));
         }
         Ok(state)
     }
 
     fn status(&self) -> io::Result<Value> {
+        Ok(self.status_snapshot(None)?.status)
+    }
+
+    fn status_snapshot(&self, revision: Option<&str>) -> io::Result<StatusSnapshot> {
         let state = self.state()?;
+        let mut loaded = None;
+        let mut worker_ready = false;
         let [running, desired, capture, dns] = if let Some(state) = &state
             && state.active
         {
             let generation = Generation::read(self.settings, &state.generation)?;
-            [
-                self.ready(&generation)?,
-                self.desired(&generation)?,
+            let worker = state.worker();
+            let owner = service::owner(self.settings, worker)?;
+            worker_ready = owner.as_ref().is_some_and(service::Owner::ready);
+            let running = if let Some(owner) = owner.as_ref().filter(|_| worker_ready) {
+                self.owns_worker(owner, worker)? && self.generation_healthy(&generation)?
+            } else {
+                false
+            };
+            let result = [
+                running,
+                if let Some(revision) = revision {
+                    generation.slots.revision == revision
+                } else {
+                    self.desired(&generation)?
+                },
                 state.capture && Capture::observe(false)?.complete(),
                 state
                     .dns
@@ -190,16 +251,23 @@ impl Runtime<'_> {
                     .map(Ownership::verified)
                     .transpose()?
                     .unwrap_or(false),
-            ]
+            ];
+            loaded = Some(generation);
+            result
         } else {
             [false, false, false, false]
         };
-        Ok(json!({
+        let status = json!({
             "phase":if state.as_ref().is_some_and(|state|state.active) { "active" } else { "stopped" },
             "generation":state.map(|state|state.generation),
             "running":running,"api_ready":running,"capture_applied":capture,"dns_owned":dns,
             "desired_policy_matches":desired,"pending_switch":self.intent_path().is_file(),
-        }))
+        });
+        Ok(StatusSnapshot {
+            status,
+            generation: loaded,
+            worker_ready,
+        })
     }
 
     fn desired(&self, generation: &Generation) -> io::Result<bool> {
@@ -220,7 +288,7 @@ impl Runtime<'_> {
             && let Some(instance) = procd.instance()?
             && !before
                 .as_ref()
-                .map(|state| procd.matches(&instance, &state.generation))
+                .map(|state| procd.matches(&instance, state.worker()))
                 .transpose()?
                 .unwrap_or(false)
         {
@@ -228,7 +296,7 @@ impl Runtime<'_> {
         }
         let before_running = before
             .as_ref()
-            .map(|state| self.owns_ready(&state.generation))
+            .map(|state| self.owns_ready(state.worker()))
             .transpose()?
             .unwrap_or(false);
         let old = before.as_ref().filter(|state| state.active);
@@ -262,7 +330,7 @@ impl Runtime<'_> {
         }
         if before_running
             && before.as_ref().is_some_and(|state| state.generation == id)
-            && self.ready(&generation)?
+            && self.ready(&generation, before.as_ref().unwrap().worker())?
             && (!capture || Capture::observe(false)?.complete())
             && dns
                 .as_ref()
@@ -272,6 +340,26 @@ impl Runtime<'_> {
         {
             return self.status();
         }
+        let hot = if let Some(old) = old.filter(|_| before_running)
+            && old.capture == capture
+            && (!capture || Capture::observe(false)?.complete())
+            && dns
+                .as_ref()
+                .map(Ownership::verified)
+                .transpose()?
+                .unwrap_or(true)
+            && generation.hot_compatible(&Generation::read(self.settings, &old.generation)?)?
+        {
+            // The process retains its original control credentials across policy switches.
+            let config = generation::read_api_config(self.settings, old.worker())?;
+            service::request(&config, "/kedrtm/health", Duration::from_millis(400))
+                .is_ok_and(|health| {
+                    health["generation"] == old.generation && health["policy_apply"] == true
+                })
+                .then_some((old.worker().to_owned(), config))
+        } else {
+            None
+        };
         let mut intent = Intent {
             before,
             before_running,
@@ -279,10 +367,16 @@ impl Runtime<'_> {
             launching: None,
             capture_reserved: false,
             dns,
+            hot_worker: hot.as_ref().map(|(worker, _)| worker.clone()),
         };
         storage::create_json(&self.intent_path(), &intent)?;
         milestone("switch_recorded");
-        if let Err(error) = self.activate(&generation, &mut intent) {
+        let result = if let Some((_, config)) = hot {
+            self.activate_hot(&generation, &intent, &config)
+        } else {
+            self.activate(&generation, &mut intent)
+        };
+        if let Err(error) = result {
             self.rollback(&mut intent)?;
             return Err(error);
         }
@@ -290,9 +384,36 @@ impl Runtime<'_> {
         self.status()
     }
 
+    fn activate_hot(
+        &self,
+        generation: &Generation,
+        intent: &Intent,
+        config: &Value,
+    ) -> io::Result<()> {
+        let before = intent.before.as_ref().unwrap();
+        let worker = intent.hot_worker.as_ref().unwrap();
+        let reply = service::apply_policy(config, &before.generation, generation)?;
+        if reply["generation"] != generation.id || !self.desired(generation)? {
+            return Err(invalid("Policy changed while applying the prepared rules"));
+        }
+        milestone("rules_applied");
+        storage::write_json(
+            &self.state_path(),
+            &State {
+                generation: generation.id.clone(),
+                worker_generation: (worker != &generation.id).then(|| worker.clone()),
+                active: true,
+                capture: before.capture,
+                dns: before.dns.clone(),
+            },
+        )?;
+        milestone("runtime_recorded");
+        Ok(())
+    }
+
     fn activate(&self, generation: &Generation, intent: &mut Intent) -> io::Result<()> {
         if let Some(before) = &intent.before {
-            self.stop_owned(&before.generation)?;
+            self.stop_owned(before.worker())?;
         }
         milestone("previous_stopped");
         self.start(generation, intent)?;
@@ -322,6 +443,7 @@ impl Runtime<'_> {
             &self.state_path(),
             &State {
                 generation: generation.id.clone(),
+                worker_generation: None,
                 active: true,
                 capture: intent.capture_reserved,
                 dns: intent.dns.clone(),
@@ -358,7 +480,7 @@ impl Runtime<'_> {
         if state.capture {
             Capture::observe(false)?.remove()?;
         }
-        self.stop_owned(&state.generation)?;
+        self.stop_owned(state.worker())?;
         state.capture = false;
         state.dns = None;
         storage::write_json(&self.state_path(), &state)
@@ -381,7 +503,7 @@ impl Runtime<'_> {
             return self.finish_stop(state);
         }
         let generation = Generation::read(self.settings, &state.generation)?;
-        if self.ready(&generation)?
+        if self.ready(&generation, state.worker())?
             && (!state.capture || Capture::observe(false)?.complete())
             && state
                 .dns
@@ -399,9 +521,10 @@ impl Runtime<'_> {
             launching: None,
             capture_reserved: state.capture,
             dns: state.dns.clone(),
+            hot_worker: None,
         };
         storage::create_json(&self.intent_path(), &starting)?;
-        self.start(&generation, &mut starting)?;
+        self.start_from(&generation, state.worker(), &mut starting)?;
         if state.capture {
             Capture::observe(true)?.install(&generation.directory.join("capture.nft"))?;
         }
@@ -426,7 +549,7 @@ impl Runtime<'_> {
             return Ok(());
         }
         let generation = Generation::read(self.settings, &state.generation)?;
-        if !self.ready(&generation)? {
+        if !self.ready(&generation, state.worker())? {
             return Err(invalid(
                 "KedrTM core must be ready before restoring capture",
             ));
@@ -434,10 +557,14 @@ impl Runtime<'_> {
         observed.install(&generation.directory.join("capture.nft"))
     }
 
-    fn ready(&self, generation: &Generation) -> io::Result<bool> {
-        if !self.owns_ready(&generation.id)? {
+    fn ready(&self, generation: &Generation, worker: &str) -> io::Result<bool> {
+        if !self.owns_ready(worker)? {
             return Ok(false);
         }
+        self.generation_healthy(generation)
+    }
+
+    fn generation_healthy(&self, generation: &Generation) -> io::Result<bool> {
         let config = storage::read::<Value>(&generation.directory.join("launch.json"))?;
         Ok(
             service::request(&config, "/kedrtm/health", Duration::from_millis(400)).is_ok_and(
@@ -453,7 +580,11 @@ impl Runtime<'_> {
         let Some(owner) = service::owner(self.settings, id)? else {
             return Ok(false);
         };
-        if !owner.ready() || !self.owned_command(owner.worker, id, false)? {
+        Ok(owner.ready() && self.owns_worker(&owner, id)?)
+    }
+
+    fn owns_worker(&self, owner: &service::Owner, id: &str) -> io::Result<bool> {
+        if !self.owned_command(owner.worker, id, false)? {
             return Ok(false);
         }
         if let Some(procd) = self.procd()? {
@@ -497,14 +628,23 @@ impl Runtime<'_> {
     }
 
     fn start(&self, generation: &Generation, intent: &mut Intent) -> io::Result<()> {
-        if self.ready(generation)? {
+        self.start_from(generation, &generation.id, intent)
+    }
+
+    fn start_from(
+        &self,
+        generation: &Generation,
+        worker: &str,
+        intent: &mut Intent,
+    ) -> io::Result<()> {
+        if self.ready(generation, worker)? {
             return Ok(());
         }
         if let Some(procd) = self.procd()? {
-            procd.start(&generation.id)?;
-            return self.wait_start(generation, None);
+            procd.start(worker)?;
+            return self.wait_start(generation, worker, None);
         }
-        let work = service::working_directory(self.settings, &generation.id)?;
+        let work = service::working_directory(self.settings, worker)?;
         storage::mkdirs(&work)?;
         let log = OpenOptions::new()
             .create(true)
@@ -518,7 +658,7 @@ impl Runtime<'_> {
             .arg(&program)
             .arg("core-service")
             .arg(self.file)
-            .arg(&generation.id)
+            .arg(worker)
             .process_group(0)
             .stdin(Stdio::piped())
             .stdout(log.try_clone()?)
@@ -526,18 +666,19 @@ impl Runtime<'_> {
             .spawn()?;
         let process = ProcessId::read(child.id())?;
         intent.launching = Some(Launch {
-            id: generation.id.clone(),
+            id: worker.to_owned(),
             process,
         });
         storage::write_json(&self.intent_path(), intent)?;
         milestone("candidate_recorded");
         process::admit(&mut child)?;
-        self.wait_start(generation, Some(&mut child))
+        self.wait_start(generation, worker, Some(&mut child))
     }
 
     fn wait_start(
         &self,
         generation: &Generation,
+        worker: &str,
         mut child: Option<&mut std::process::Child>,
     ) -> io::Result<()> {
         let deadline = Instant::now() + START_WAIT;
@@ -552,7 +693,7 @@ impl Runtime<'_> {
                 return Err(invalid("Prepared core did not start"));
             }
             if child.is_none()
-                && service::owner(self.settings, &generation.id)?
+                && service::owner(self.settings, worker)?
                     .is_some_and(|owner| owner.phase == "error")
                 && self.procd()?.is_some_and(|procd| {
                     procd
@@ -562,7 +703,7 @@ impl Runtime<'_> {
             {
                 return Err(invalid("Prepared procd core did not start"));
             }
-            if self.ready(generation)? {
+            if self.ready(generation, worker)? {
                 return Ok(());
             }
             if Instant::now() >= deadline {
@@ -592,8 +733,31 @@ impl Runtime<'_> {
     }
 
     fn rollback(&self, intent: &mut Intent) -> io::Result<()> {
+        if let Some(worker) = &intent.hot_worker {
+            let before = intent
+                .before
+                .as_ref()
+                .ok_or_else(|| invalid("Missing previous rules"))?;
+            if self.owns_ready(worker)? {
+                let previous = Generation::read(self.settings, &before.generation)?;
+                let receipt = service::apply_policy(
+                    &generation::read_api_config(self.settings, worker)?,
+                    &intent.candidate,
+                    &previous,
+                )?;
+                if receipt["generation"] != before.generation {
+                    return Err(invalid("Previous rules could not be restored"));
+                }
+            }
+            storage::write_json(&self.state_path(), before)?;
+            return self.clear_intent();
+        }
         if let Some(launch) = &intent.launching
-            && launch.id == intent.candidate
+            && (launch.id == intent.candidate
+                || intent
+                    .before
+                    .as_ref()
+                    .is_some_and(|before| launch.id == before.worker()))
             && self.owned_command(launch.process, &launch.id, true)?
         {
             launch.process.signal(libc::SIGTERM)?;
@@ -606,7 +770,7 @@ impl Runtime<'_> {
                 } else if !intent
                     .before
                     .as_ref()
-                    .map(|before| procd.matches(&instance, &before.generation))
+                    .map(|before| procd.matches(&instance, before.worker()))
                     .transpose()?
                     .unwrap_or(false)
                 {
@@ -624,9 +788,10 @@ impl Runtime<'_> {
             Capture::observe(false)?.remove()?;
         }
         if let Some(before) = intent.before.clone() {
+            storage::write_json(&self.state_path(), &before)?;
             if intent.before_running {
                 let generation = Generation::read(self.settings, &before.generation)?;
-                self.start(&generation, intent)?;
+                self.start_from(&generation, before.worker(), intent)?;
                 if before.capture {
                     Capture::observe(true)?.install(&generation.directory.join("capture.nft"))?;
                 }
@@ -634,7 +799,6 @@ impl Runtime<'_> {
                     self.verify_lan(&generation)?;
                 }
             }
-            storage::write_json(&self.state_path(), &before)?;
         } else {
             remove(&self.state_path())?;
         }
@@ -646,11 +810,11 @@ impl Runtime<'_> {
             return Ok(());
         };
         let candidate = Generation::read(self.settings, &intent.candidate)?;
-        if self
-            .state()?
-            .is_some_and(|current| current.generation == intent.candidate && current.active)
+        if let Some(current) = self.state()?
+            && current.generation == intent.candidate
+            && current.active
             && self.desired(&candidate)?
-            && self.ready(&candidate)?
+            && self.ready(&candidate, current.worker())?
             && (!intent.capture_reserved || Capture::observe(false)?.complete())
             && intent
                 .dns

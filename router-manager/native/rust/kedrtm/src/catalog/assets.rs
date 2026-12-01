@@ -1,5 +1,5 @@
 use super::{BINARY_LIMIT, SOURCE_LIMIT, digest::sha256, index, srs};
-use crate::{policy, profiles::invalid};
+use crate::{policy, transport::profiles::invalid};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,

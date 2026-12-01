@@ -1,0 +1,9 @@
+[
+  {"id":"xray-rust","package":"kedrtm-module-xray","ram_mib":[12,40],"dependencies":[]},
+  {"id":"telegram_ws","package":"kedrtm-module-telegram","ram_mib":[16,48],"dependencies":[]},
+  {"id":"amnezia","package":"kedrtm-module-amnezia","ram_mib":[1,8],"dependencies":["kmod-amneziawg","amneziawg-tools"]},
+  {"id":"zapret","package":"kedrtm-module-zapret","ram_mib":[6,30],"dependencies":["kmod-nft-queue"]},
+  {"id":"warp","package":"kedrtm-module-warp","ram_mib":[16,48],"dependencies":["kmod-tun"]},
+  {"id":"compat","package":"kedrtm-module-compat","ram_mib":[8,28],"dependencies":[]},
+  {"id":"vpn","package":"kedrtm-module-vpn","ram_mib":[3,12],"dependencies":[]}
+]

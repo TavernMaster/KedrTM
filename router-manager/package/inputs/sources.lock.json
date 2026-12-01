@@ -1,0 +1,27 @@
+{
+  "inputs": [
+    {
+      "checksum_source": "https://github.com/Diniboy1123/usque/releases/download/v4.2.1/checksums.txt",
+      "file": "usque_4.2.1_linux_arm64.zip",
+      "name": "usque",
+      "repository": "https://github.com/Diniboy1123/usque",
+      "sha256": "c88b061c2a567f30813d7505637d1fb6fe7ec5898b5b61fd05122409fa5ad925",
+      "url": "https://github.com/Diniboy1123/usque/releases/download/v4.2.1/usque_4.2.1_linux_arm64.zip",
+      "version": "v4.2.1"
+    },
+    {
+      "checksum_source": "https://github.com/bol-van/zapret2/releases/download/v1.0.7/sha256sum.txt",
+      "file": "zapret2-v1.0.7.tar.gz",
+      "name": "zapret2",
+      "published_members": {
+        "zapret2-v1.0.7/binaries/linux-arm64/nfqws2": "ca522241267acc290259bce7ef8c99a2f37c5665d63c9f37226f9d14b9805243"
+      },
+      "repository": "https://github.com/bol-van/zapret2",
+      "sha256": "547a5dce3f4820721a425680ea3f7f3971b7e9c772b8c795dd2d623148da0928",
+      "url": "https://github.com/bol-van/zapret2/releases/download/v1.0.7/zapret2-v1.0.7.tar.gz",
+      "version": "v1.0.7"
+    }
+  ],
+  "target": "linux/arm64",
+  "version": 1
+}

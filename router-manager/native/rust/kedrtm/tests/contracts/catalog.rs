@@ -118,7 +118,7 @@ fn samples(document: &Value) -> Vec<Value> {
 fn compares_packaged_srs_with_the_archived_decoder_and_source_routes() {
     let assets = assets();
     let reference: Value =
-        serde_json::from_str(include_str!("../../../qa/srs-r103-contract.json")).unwrap();
+        serde_json::from_str(include_str!("../../../qa/fixtures/srs-r103-contract.json")).unwrap();
     let digests = reference["catalogs"].as_object().unwrap();
     let editor: Value =
         serde_json::from_slice(&fs::read(assets.join("editor/index.json")).unwrap()).unwrap();
@@ -282,7 +282,7 @@ fn preserves_nested_version_four_rules_and_rejects_corrupt_srs() {
         {"domain_suffix":["base.example",".children.example"],"domain":["exact.example"]},
     ]});
     let expected: Value =
-        serde_json::from_str(include_str!("../../../qa/srs-r103-contract.json")).unwrap();
+        serde_json::from_str(include_str!("../../../qa/fixtures/srs-r103-contract.json")).unwrap();
     let work = tempfile::tempdir().unwrap();
     let path = work.path().join("source.json");
     let binary = work.path().join("binary.srs");

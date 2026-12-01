@@ -1,11 +1,11 @@
 use super::{answers::ipv4, decode_reply, packet, query};
-use crate::egress::Egress;
 use crate::policy::network::dns_name;
-use crate::profiles::invalid;
 use crate::runtime::{
     snapshot::RuntimePlan,
     socks::{self, Target},
 };
+use crate::transport::egress::Egress;
+use crate::transport::profiles::invalid;
 use bytes::Bytes;
 use hickory_proto::{op::Message, rr::RecordType};
 use http::{Method, Request, Uri, header};
@@ -227,7 +227,12 @@ impl Transport {
         let length = if let Some(&port) = state.listeners.get(method) {
             let mut socket = socks::Association::open(port).await?;
             socket.send(&Target::Address(target), wire).await?;
-            socket.receive(&mut received).await?
+            let payload = socket
+                .receive(&mut received, &state.udp_limits.malformed_upstream_drops)
+                .await?;
+            let length = payload.len();
+            received.copy_within(payload, 0);
+            length
         } else {
             let socket = Egress::from_policy(state.policy(), method)?.udp_async(target)?;
             socket.send(wire).await?;

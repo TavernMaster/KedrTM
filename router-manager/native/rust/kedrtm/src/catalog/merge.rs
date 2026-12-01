@@ -1,5 +1,5 @@
-use super::{artifacts, origins, policy_source, srs};
-use crate::{profiles::invalid, routing};
+use super::{artifacts, digest, origins, policy_source, srs};
+use crate::{routing, transport::profiles::invalid};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, io, path::Path};
 
@@ -141,7 +141,17 @@ impl<'a> Plan<'a> {
     fn public(&self) -> Value {
         let ids: Vec<_> = self.members.iter().map(|row| &row["id"]).collect();
         json!({"id":self.canonical,"members":ids,"compatible":self.conflicts.is_empty(),
-            "conflicts":self.conflicts})
+            "conflicts":self.conflicts,"revision":self.revision(),"routed":!self.assignments.is_empty()})
+    }
+
+    fn revision(&self) -> String {
+        let plan = (
+            &self.canonical,
+            &self.members,
+            &self.assignments,
+            &self.conflicts,
+        );
+        digest::sha256(&serde_json::to_vec(&plan).expect("a catalog merge plan is JSON"))
     }
 }
 
@@ -154,12 +164,27 @@ pub(crate) fn preview(document: &Value) -> Value {
     json!({"families":families,"saved":false,"applied":false})
 }
 
-pub(crate) fn merge(root: &Path, assets: &Path, document: &mut Value, id: &str) -> io::Result<()> {
+pub(crate) fn merge(
+    root: &Path,
+    assets: &Path,
+    document: &mut Value,
+    id: &str,
+    expected: Option<&str>,
+) -> io::Result<()> {
     let plan = FAMILIES
         .iter()
         .find(|(canonical, _)| *canonical == id)
         .and_then(|(canonical, family)| Plan::new(document, canonical, family))
-        .ok_or_else(|| invalid("This service has no duplicate catalogs"))?;
+        .ok_or_else(|| {
+            invalid(if expected.is_some() {
+                "policy_changed"
+            } else {
+                "This service has no duplicate catalogs"
+            })
+        })?;
+    if expected.is_some_and(|revision| revision != plan.revision()) {
+        return Err(invalid("policy_changed"));
+    }
     if !plan.conflicts.is_empty() {
         return Err(invalid(
             "Resolve conflicting catalog assignments before merging",

@@ -1,5 +1,5 @@
 use super::{digest, index, overlay};
-use crate::profiles::invalid;
+use crate::transport::profiles::invalid;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::io;

@@ -1,7 +1,7 @@
 use crate::{
     catalog::digest,
-    profiles::invalid,
     routing::{Flow, RuleSet},
+    transport::profiles::invalid,
 };
 use reqwest::Url;
 use serde::{Deserialize, Serialize};

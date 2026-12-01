@@ -10,7 +10,7 @@ const KEDRTM: &str = env!("CARGO_BIN_EXE_kedrtm-rust");
 
 fn baseline() -> Value {
     let mut fixture: Value =
-        serde_json::from_str(include_str!("../../qa/baseline-r103.json")).unwrap();
+        serde_json::from_str(include_str!("../../qa/fixtures/baseline-r103.json")).unwrap();
     fixture["policy"].take()
 }
 

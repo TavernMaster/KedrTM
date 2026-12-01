@@ -1,0 +1,100 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const luci = path.join(__dirname, '../../../luci');
+const jobsSource = fs.readFileSync(path.join(luci, 'shell/jobs.js'), 'utf8');
+const pageSource = fs.readFileSync(path.join(luci, 'rules/own_distribution.js'), 'utf8');
+
+function node(tag, attrs = {}, content = []) {
+    return {
+        tag, attrs, children: Array.isArray(content) ? content : [content], isConnected: true,
+        addEventListener() {}, replaceChildren(...children) { this.children = children; },
+        get textContent() { return this.children.map(child => child?.textContent ?? child ?? '').join(''); }
+    };
+}
+
+async function exercise(phase) {
+    const events = [];
+    const messages = [];
+    const job = 'b'.repeat(32);
+    const revision = 'a'.repeat(64);
+    let accept, complete, reload, retry;
+    let locked = false;
+    const sandbox = vm.createContext({
+        baseclass: {extend: value => value}, E: node, _: value => value,
+        operation: {begin: () => ({
+            update: message => messages.push(message),
+            choose: message => { messages.push(message); return new Promise(resolve => { retry = resolve; }); },
+            finish: message => messages.push(message),
+            end() {}
+        })},
+        display: {group: () => []}, proxyCard: {button: (_icon, _label, click) => node('button', {click})},
+        window: {crypto: null}, rpc: {declare: ({method}) => (...args) => {
+            if (method === 'job_submit') {
+                assert.equal(args[0], 'apply');
+                assert.equal(args[1], revision);
+                events.push('submit');
+                return new Promise(resolve => { accept = resolve; });
+            }
+            assert.equal(method, 'job_status');
+            return new Promise(resolve => { complete = resolve; });
+        }},
+        queueMicrotask, setTimeout, clearTimeout,
+    });
+    const load = source => vm.runInContext(`(function () {\n${source}\n})()`, sandbox);
+    sandbox.jobs = load(jobsSource);
+    const view = load(pageSource);
+    const page = view.create({revision, categories: [],
+        core: {phase: 'active', api_ready: true, capture_applied: true, desired_policy_matches: false}}, {
+        redraw: () => events.push(`draw:${locked}`), lock: value => { locked = value; },
+        reload: afterJob => {
+            assert.equal(afterJob, true);
+            events.push('reload');
+            return new Promise(resolve => { reload = resolve; });
+        },
+    });
+    const apply = page.actions.children[0].children[0];
+    assert.equal(apply.disabled, false);
+    apply.attrs.click();
+    apply.attrs.click();
+    assert.equal(apply.disabled, true);
+    assert.equal(locked, true);
+    assert.deepEqual(events, ['submit']);
+    accept({job});
+    await new Promise(setImmediate);
+    complete({job, phase, revision: 'c'.repeat(64)});
+    await new Promise(setImmediate);
+    if (phase === 'applied') {
+        assert.equal(locked, true);
+        assert.equal(apply.disabled, true);
+        assert.deepEqual(events, ['submit', 'draw:true', 'reload']);
+        assert.match(messages.at(-1), /Обновляем список правил/);
+        assert.doesNotMatch(page.actions.textContent, /Обновляем|Настройки применены/);
+        reload(false);
+        await new Promise(setImmediate);
+        assert.match(messages.at(-1), /Не удалось обновить список правил/);
+        assert.equal(locked, true);
+        retry(0);
+        await new Promise(setImmediate);
+        reload(true);
+        await new Promise(setImmediate);
+        assert.match(messages.at(-1), /Настройки применены/);
+        assert.equal(locked, false);
+        assert.equal(events.filter(event => event === 'submit').length, 1);
+    } else {
+        assert.equal(locked, false);
+        assert.equal(apply.disabled, false);
+        assert.deepEqual(events, ['submit', 'draw:true', 'draw:false']);
+        assert.match(messages.at(-1), /Действие отклонено/);
+    }
+}
+
+(async () => {
+    await exercise('applied');
+    await exercise('rejected');
+    console.log('Distribution keeps progress, retry and result in the dialog and reloads without resubmitting.');
+})().catch(error => { console.error(error); process.exitCode = 1; });

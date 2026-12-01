@@ -1,10 +1,9 @@
 use super::plan::{Target, public};
 use crate::{
     capture::{BYPASS_MARK, DIRECT_MARK},
-    egress::connect_tcp_socket,
-    profiles::invalid,
     routing::RuleSet,
     runtime::independent_ipv4,
+    transport::{egress::connect_tcp_socket, profiles::invalid},
 };
 use rustls::pki_types::ServerName;
 use serde_json::{Value, json};

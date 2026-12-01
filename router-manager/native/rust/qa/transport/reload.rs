@@ -5,7 +5,7 @@ use super::{
     runtime::{Runtime, config, exchange, replace, slot, socks},
 };
 use serde_json::{Value, json};
-use std::{fs, io, path::Path};
+use std::{fs, io, io::Read, path::Path, time::Duration};
 
 const GENERATION: &str = "dddddddddddddddddddddddddddddddd";
 const HEALTH: &str = "/kedrtm/health";
@@ -130,6 +130,63 @@ async fn case(fixture: &Fixture, wrapper: &Path, ports: [u16; 2], binary: bool) 
         &mut socks(runtime.socks, TARGET, 443)?,
         b'A',
         b"restored selection",
+    )?;
+    let mut unaffected = socks(runtime.socks, "192.0.2.43", 443)?;
+    exchange(
+        &mut unaffected,
+        b'B',
+        b"unrelated connection before applying",
+    )?;
+    let mut policy = policy;
+    policy["assignments"][0]["failover"] = json!(["first", "second"]);
+    policy["assignments"][0]["disabled_methods"] = json!(["first"]);
+    policy["assignments"][0]["kill_switch"] = json!(true);
+    let next = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    let folder = root.join("candidate");
+    fs::create_dir(&folder)?;
+    let candidate = config(
+        &folder,
+        next,
+        &policy,
+        &json!({"first":ports[0],"second":ports[1]}),
+        &json!({"selected":selected,"fallback":fallback}),
+        &expected,
+    )?;
+    let request =
+        json!({"from":GENERATION,"config":serde_json::from_slice::<Value>(&fs::read(candidate)?)?});
+    ensure(
+        runtime
+            .call("/kedrtm/policy/apply", Some(&request), false)
+            .await?
+            .0
+            == 403,
+        || "Policy apply accepted an unauthenticated request".into(),
+    )?;
+    for _ in 0..2 {
+        let (status, applied) = runtime
+            .call("/kedrtm/policy/apply", Some(&request), true)
+            .await?;
+        ensure(status == 200 && applied["generation"] == next, || {
+            format!("Policy apply did not commit or was not idempotent: {status} {applied}")
+        })?;
+    }
+    exchange(
+        &mut unaffected,
+        b'B',
+        b"same unrelated connection after applying",
+    )?;
+    established.set_read_timeout(Some(Duration::from_secs(2)))?;
+    ensure(established.read(&mut [0; 1])? == 0, || {
+        "Obsolete route stayed connected".into()
+    })?;
+    exchange(
+        &mut socks(runtime.socks, TARGET, 443)?,
+        b'B',
+        b"new connection uses the new rule",
+    )?;
+    ensure(
+        runtime.call(HEALTH, None, true).await?.1["generation"] == next,
+        || "Health did not publish the new generation".into(),
     )?;
     println!("{raw} hot reload, validation, checksums and retained TCP connections passed");
     Ok(())

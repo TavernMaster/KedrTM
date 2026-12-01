@@ -1,9 +1,12 @@
-use crate::capture::BYPASS_MARK;
-use crate::egress::connect_tcp_socket;
-use crate::profiles::invalid;
+use crate::capture::{self, BYPASS_MARK, RxOverflow};
+use crate::transport::egress::connect_tcp_socket;
+use crate::transport::profiles::invalid;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
@@ -12,19 +15,20 @@ use tokio::net::{TcpStream, UdpSocket};
 pub(super) enum Target {
     Address(SocketAddr),
     Domain(String, u16),
+    Pinned(SocketAddr, String),
 }
 
 impl Target {
     pub fn port(&self) -> u16 {
         match self {
-            Self::Address(address) => address.port(),
+            Self::Address(address) | Self::Pinned(address, _) => address.port(),
             Self::Domain(_, port) => *port,
         }
     }
 
     pub fn ip(&self) -> Option<IpAddr> {
         match self {
-            Self::Address(address) => Some(address.ip()),
+            Self::Address(address) | Self::Pinned(address, _) => Some(address.ip()),
             Self::Domain(..) => None,
         }
     }
@@ -32,13 +36,13 @@ impl Target {
     pub fn domain(&self) -> &str {
         match self {
             Self::Address(_) => "",
-            Self::Domain(domain, _) => domain,
+            Self::Domain(domain, _) | Self::Pinned(_, domain) => domain,
         }
     }
 
     pub fn authority(&self) -> String {
         match self {
-            Self::Address(address) => address.to_string(),
+            Self::Address(address) | Self::Pinned(address, _) => address.to_string(),
             Self::Domain(host, port) => format!("{host}:{port}"),
         }
     }
@@ -89,11 +93,11 @@ impl Target {
 
     fn encode(&self, output: &mut Vec<u8>) -> io::Result<()> {
         match self {
-            Self::Address(SocketAddr::V4(address)) => {
+            Self::Address(SocketAddr::V4(address)) | Self::Pinned(SocketAddr::V4(address), _) => {
                 output.push(1);
                 output.extend_from_slice(&address.ip().octets());
             }
-            Self::Address(SocketAddr::V6(address)) => {
+            Self::Address(SocketAddr::V6(address)) | Self::Pinned(SocketAddr::V6(address), _) => {
                 output.push(4);
                 output.extend_from_slice(&address.ip().octets());
             }
@@ -156,10 +160,20 @@ pub(super) async fn relay(stream: &mut TcpStream, address: SocketAddr) -> io::Re
 
 pub(super) fn udp_packet(target: &Target, data: &[u8]) -> io::Result<Vec<u8>> {
     let mut packet = Vec::with_capacity(data.len() + 22);
-    packet.extend_from_slice(&[0, 0, 0]);
-    target.encode(&mut packet)?;
-    packet.extend_from_slice(data);
+    udp_packet_into(target, data, &mut packet)?;
     Ok(packet)
+}
+
+pub(super) fn udp_packet_into(
+    target: &Target,
+    data: &[u8],
+    packet: &mut Vec<u8>,
+) -> io::Result<()> {
+    packet.clear();
+    packet.extend_from_slice(&[0, 0, 0]);
+    target.encode(packet)?;
+    packet.extend_from_slice(data);
+    Ok(())
 }
 
 pub(super) async fn decode_udp(mut input: &[u8]) -> io::Result<(Target, &[u8])> {
@@ -204,10 +218,15 @@ async fn request(port: u16, command: u8, target: &Target) -> io::Result<(TcpStre
 
 pub(super) struct Association {
     control: TcpStream,
-    socket: UdpSocket,
+    socket: Arc<UdpSocket>,
+    drops: Option<RxOverflow>,
 }
 
 impl Association {
+    pub fn datagrams(&self) -> &Arc<UdpSocket> {
+        &self.socket
+    }
+
     pub async fn open(port: u16) -> io::Result<Self> {
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
         socket.set_mark(BYPASS_MARK)?;
@@ -228,7 +247,25 @@ impl Association {
             _ => return Err(invalid("Invalid SOCKS UDP relay address")),
         };
         socket.connect(relay).await?;
-        Ok(Self { control, socket })
+        Ok(Self {
+            control,
+            socket: Arc::new(socket),
+            drops: None,
+        })
+    }
+
+    pub fn track_overflow(&mut self, capacity: usize) -> io::Result<()> {
+        capture::reserve_udp_receive_buffer(
+            &socket2::SockRef::from(self.socket.as_ref()),
+            capacity,
+        )?;
+        capture::track_udp_overflow(self.socket.as_ref())?;
+        self.drops = Some(RxOverflow::default());
+        Ok(())
+    }
+
+    pub fn take_overflow(&mut self) -> u64 {
+        self.drops.as_mut().map_or(0, RxOverflow::take)
     }
 
     pub async fn send(&self, target: &Target, data: &[u8]) -> io::Result<()> {
@@ -236,25 +273,97 @@ impl Association {
         Ok(())
     }
 
-    pub async fn receive(&mut self, packet: &mut [u8]) -> io::Result<usize> {
+    pub async fn receive(
+        &mut self,
+        packet: &mut [u8],
+        malformed: &AtomicU64,
+    ) -> io::Result<Range<usize>> {
         let mut control = [0];
-        let size = tokio::select! {
-            result = self.socket.recv(packet) => result?,
-            result = self.control.read(&mut control) => {
-                result?;
-                return Err(io::Error::other("Upstream SOCKS UDP association closed"));
+        let mut skipped = 0;
+        loop {
+            let size = tokio::select! {
+                result = async {
+                    if let Some(drops) = self.drops.as_mut() {
+                        drops.receive(&self.socket, packet).await
+                    } else {
+                        self.socket.recv(packet).await
+                    }
+                } => result?,
+                result = self.control.read(&mut control) => {
+                    result?;
+                    return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "Upstream SOCKS UDP association closed"));
+                }
+            };
+            let header = match packet.get(..size) {
+                Some([0, 0, 0, 1, ..]) => Some(10),
+                Some([0, 0, 0, 4, ..]) => Some(22),
+                Some([0, 0, 0, 3, name, ..]) => Some(7 + usize::from(*name)),
+                _ => None,
+            };
+            if let Some(header) = header.filter(|&header| header <= size) {
+                return Ok(header..size);
             }
-        };
-        let header = match packet.get(..size) {
-            Some([0, 0, 0, 1, ..]) => 10,
-            Some([0, 0, 0, 4, ..]) => 22,
-            Some([0, 0, 0, 3, name, ..]) => 7 + usize::from(*name),
-            _ => return Err(invalid("Invalid SOCKS UDP datagram")),
-        };
-        if header > size {
-            return Err(invalid("Truncated SOCKS UDP datagram"));
+            malformed.fetch_add(1, Relaxed);
+            skipped += 1;
+            if skipped == capture::UDP_BATCH_SIZE {
+                skipped = 0;
+                tokio::task::yield_now().await;
+            }
         }
-        packet.copy_within(header..size, 0);
-        Ok(size - header)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn malformed_udp_replies_keep_the_association_open() -> io::Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let control = TcpStream::connect(listener.local_addr()?).await?;
+        let (upstream, _) = listener.accept().await?;
+        let relay = UdpSocket::bind("127.0.0.1:0").await?;
+        let socket = UdpSocket::bind("127.0.0.1:0").await?;
+        let address = socket.local_addr()?;
+        socket.connect(relay.local_addr()?).await?;
+        let mut association = Association {
+            control,
+            socket: Arc::new(socket),
+            drops: None,
+        };
+        let mut received = [0; 512];
+        let malformed = AtomicU64::new(0);
+        let bad = [b"\0".as_slice(), b"\0\0\0\x03\x10", b"\0\0\0\x04"];
+        for index in 0..=capture::UDP_BATCH_SIZE {
+            relay.send_to(bad[index % bad.len()], address).await?;
+        }
+        for target in [
+            Target::Address("192.0.2.1:53".parse().unwrap()),
+            Target::Address("[2001:db8::1]:53".parse().unwrap()),
+            Target::Domain("fixture.test".to_owned(), 53),
+        ] {
+            relay
+                .send_to(&udp_packet(&target, b"reply")?, address)
+                .await?;
+            let range = tokio::time::timeout(
+                Duration::from_secs(1),
+                association.receive(&mut received, &malformed),
+            )
+            .await??;
+            assert_eq!(&received[range], b"reply");
+        }
+        assert_eq!(
+            malformed.load(Relaxed),
+            (capture::UDP_BATCH_SIZE + 1) as u64
+        );
+        drop(upstream);
+        let closed = tokio::time::timeout(
+            Duration::from_secs(1),
+            association.receive(&mut received, &malformed),
+        )
+        .await?;
+        assert_eq!(closed.unwrap_err().kind(), io::ErrorKind::ConnectionAborted);
+        Ok(())
     }
 }

@@ -2,6 +2,8 @@
 /coverage/
 
 # Build and test output.
+/router-manager/build/
+/router-panel/build/
 .build/
 .cache/
 target/

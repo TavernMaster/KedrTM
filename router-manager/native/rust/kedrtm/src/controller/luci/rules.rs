@@ -2,9 +2,8 @@ use super::{field, json_argument};
 use crate::{
     catalog::{self, PolicySource, projection},
     controller::{Settings, generation},
-    policy,
-    profiles::invalid,
-    routing,
+    policy, routing,
+    transport::profiles::invalid,
 };
 use icu_normalizer::ComposingNormalizer;
 use serde_json::{Map, Value, json};
@@ -26,6 +25,7 @@ struct Current<'a> {
     entry: &'a Value,
     source: PolicySource,
     revision: String,
+    legacy_revision: String,
     policy_revision: &'a str,
     view: projection::Projection,
 }
@@ -60,15 +60,24 @@ impl<'a> Current<'a> {
             entry,
             &source.effective,
         )?;
-        let revision_bound =
+        let legacy_revision =
             generation::hash(format!("{identity}\0{revision}\0{}", view.dependency).as_bytes());
+        let assignments = policy::routing_revision(document, entry);
+        let projected = view.edit_dependency()?;
+        let editor_revision =
+            generation::hash(format!("{identity}\0{assignments}\0{projected}").as_bytes());
         Ok(Self {
             entry,
             source,
-            revision: revision_bound,
+            revision: editor_revision,
+            legacy_revision,
             policy_revision: revision,
             view,
         })
+    }
+
+    fn accepts_revision(&self, revision: &str) -> bool {
+        self.revision == revision || self.legacy_revision == revision
     }
 
     fn view(&self, rules: &Value, projection: &projection::Projection) -> Value {
@@ -92,19 +101,13 @@ impl<'a> Current<'a> {
             "ruleset":rules,"editor_ruleset":projection.rules,"delegation":projection.public,"overlay_present":overlay,
             "ownership_scope":SCOPES[routing::scope(id,self.entry.as_object().unwrap()) as usize],
             "ownership_scope_explicit":self.entry.get("ownership_scope").is_some(),
+            "scope_revision":scope_revision(self.entry),
         })
     }
 }
 
-pub(super) fn icon(document: &Value, id: &str) -> io::Result<Value> {
-    let icon = document["catalogs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["id"] == id)
-        .and_then(|row| row["icon"].as_str())
-        .ok_or_else(|| invalid("Rule icon not found"))?;
-    Ok(json!({"data":icon,"sha256":generation::hash(icon.as_bytes())}))
+fn scope_revision(entry: &Value) -> String {
+    generation::hash(&serde_json::to_vec(entry).expect("a rule definition is JSON"))
 }
 
 pub(super) fn rpc(
@@ -135,7 +138,7 @@ pub(super) fn rpc(
             Ok(current.view(&current.source.effective, &current.view))
         }
         "rule_preview" | "rule_path_preview" if arguments.len() == 6 => {
-            if field(arguments, "revision")? != current.revision {
+            if !current.accepts_revision(field(arguments, "revision")?) {
                 return Err(invalid("Catalog changed; reload before editing"));
             }
             let mut edit = selector_edit(arguments)?;
@@ -202,8 +205,8 @@ pub(in crate::controller) fn verify_job(action: &str, args: &Value) -> io::Resul
         "rule_edit" => "id revision operation field value rule_index",
         "rule_edit_path" => "id revision operation field value rule_path",
         "rule_refresh" => "id revision",
-        "rule_merge" => "id",
-        "rule_scope" => "id scope",
+        "rule_merge" => "id expected",
+        "rule_scope" => "id scope expected",
         _ => return Err(invalid("Invalid rule action")),
     };
     if input
@@ -214,6 +217,11 @@ pub(in crate::controller) fn verify_job(action: &str, args: &Value) -> io::Resul
     }
     if let Some(icon) = input.get("icon") {
         policy::validate_rule_icon(icon).map_err(invalid)?;
+    }
+    if let Some(expected) = input.get("expected")
+        && !expected.as_str().is_some_and(catalog::storage::hash)
+    {
+        return Err(invalid("Invalid expected rule revision"));
     }
     Ok(())
 }
@@ -230,15 +238,21 @@ pub(in crate::controller) fn change_policy(
     let id = input["id"].as_str().unwrap();
     let root = settings.policy.with_file_name("catalogs");
     match action {
-        "rule_merge" => catalog::merge::merge(&root, &settings.assets, policy, id)?,
+        "rule_merge" => catalog::merge::merge(
+            &root,
+            &settings.assets,
+            policy,
+            id,
+            input.get("expected").and_then(Value::as_str),
+        )?,
         "rule_fetch" => {
-            match Current::load(settings, policy, revision, id) {
+            let entry = policy_entry(policy, id)?.clone();
+            let source = || catalog::policy_source(&root, &settings.assets, policy, &entry);
+            match source() {
                 Ok(_) => (),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    let entry = policy_entry(policy, id)?.clone();
-                    if entry["url"].is_null() {
-                        return Err(error);
-                    }
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound && entry["url"].is_string() =>
+                {
                     catalog::refresh_catalog(
                         settings.policy.parent().unwrap(),
                         settings.catalog_worker.as_deref(),
@@ -247,7 +261,7 @@ pub(in crate::controller) fn change_policy(
                         revision,
                         true,
                     )?;
-                    Current::load(settings, policy, revision, id)?;
+                    source()?;
                 }
                 Err(error) => return Err(error),
             }
@@ -293,8 +307,8 @@ pub(in crate::controller) fn change_policy(
         }
         "rule_edit" | "rule_edit_path" => {
             let current = Current::load(settings, policy, revision, id)?;
-            if field(input, "revision")? != current.revision {
-                return Err(invalid("Catalog changed; reload before editing"));
+            if !current.accepts_revision(field(input, "revision")?) {
+                return Err(invalid("policy_changed"));
             }
             let mut edit = selector_edit(input)?;
             if action == "rule_edit_path" {
@@ -303,21 +317,21 @@ pub(in crate::controller) fn change_policy(
                 )?);
             }
             current.view.restore(&mut edit)?;
-            let proposed = catalog::edited_source(&current.source, edit.clone())?;
-            reject_overlap(overlaps(
-                settings,
-                policy,
-                id,
-                &current.source.effective,
-                &proposed,
-            )?)?;
-            let artifact = catalog::edit_and_store(&root, id, &current.source, edit)?;
+            let artifact = catalog::edit_and_store(&root, id, &current.source, edit, |proposed| {
+                reject_overlap(overlaps(
+                    settings,
+                    policy,
+                    id,
+                    &current.source.effective,
+                    proposed,
+                )?)
+            })?;
             set_artifact(policy_entry(policy, id)?, &artifact);
         }
         "rule_refresh" => {
             let current = Current::load(settings, policy, revision, id)?;
-            if field(input, "revision")? != current.revision {
-                return Err(invalid("Catalog changed; reload before refreshing"));
+            if !current.accepts_revision(field(input, "revision")?) {
+                return Err(invalid("policy_changed"));
             }
             if let Some(artifact) = catalog::refresh_catalog(
                 settings.policy.parent().unwrap(),
@@ -332,7 +346,17 @@ pub(in crate::controller) fn change_policy(
         }
         "rule_scope" => {
             let scope = field(input, "scope")?;
-            let entry = policy_entry(policy, id)?;
+            let expected = input.get("expected").and_then(Value::as_str);
+            let entry = policy_entry(policy, id).map_err(|error| {
+                if expected.is_some() {
+                    invalid("policy_changed")
+                } else {
+                    error
+                }
+            })?;
+            if expected.is_some_and(|revision| revision != scope_revision(entry)) {
+                return Err(invalid("policy_changed"));
+            }
             if scope == "auto" {
                 entry.as_object_mut().unwrap().remove("ownership_scope");
             } else if SCOPES.contains(&scope) {

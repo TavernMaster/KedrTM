@@ -1,5 +1,5 @@
 use super::{artifacts::resolved, frame, publication, schedule::Schedule, slots, storage};
-use crate::{policy, process, profiles::invalid};
+use crate::{policy, process, transport::profiles::invalid};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};

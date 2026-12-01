@@ -1,5 +1,5 @@
 use super::{digest, editor, policy_source};
-use crate::{profiles::invalid, routing};
+use crate::{routing, transport::profiles::invalid};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -18,6 +18,7 @@ pub(crate) struct Projection {
     retained: Vec<Retained>,
 }
 
+#[derive(serde::Serialize)]
 struct Retained {
     path: Vec<usize>,
     field: &'static str,
@@ -185,6 +186,13 @@ pub(crate) fn project(
 }
 
 impl Projection {
+    pub fn edit_dependency(&self) -> io::Result<String> {
+        Ok(digest::sha256(&serde_json::to_vec(&(
+            &self.retained,
+            &self.public,
+        ))?))
+    }
+
     pub fn restore(&self, edit: &mut Value) -> io::Result<()> {
         let path = if let Some(path) = edit.get("rule_path") {
             serde_json::from_value::<Vec<usize>>(path.clone())?

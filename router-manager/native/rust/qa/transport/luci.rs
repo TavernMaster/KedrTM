@@ -75,6 +75,21 @@ impl<'a> Luci<'a> {
     }
 }
 
+fn check_methods_snapshot(ui: &Luci<'_>) -> io::Result<Value> {
+    let combined = ui.call("methods_read", json!({}))?;
+    let policy = ui.call("read", json!({}))?;
+    let routing = ui.call("routing_read", json!({}))?;
+    ensure(
+        combined["routing"] == routing
+            && ["revision", "methods", "runtime", "core_proxy_kinds"]
+                .iter()
+                .all(|&key| combined["policy"][key] == policy[key])
+            && combined["policy"]["revision"] == combined["routing"]["revision"],
+        || "The proxy panel diverged from the standalone policy or routing view".into(),
+    )?;
+    Ok(combined)
+}
+
 async fn editing(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io::Result<()> {
     let root = fixture.root();
     let resolver = probe::resolver().await?;
@@ -87,11 +102,13 @@ async fn editing(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io::Result<(
     let contract = controller.run("luci-rpc", &["list"])?;
     ensure(
         contract["routing_preview"] == json!({"operations":"String"})
+            && contract["methods_read"] == json!({})
             && contract["job_submit"]["apply"] == "Boolean"
             && ui.call("read", json!({}))?["initialized"] == false
             && ui.call("routing_read", json!({}))?["revision"] == "",
         || format!("Unexpected LuCI RPC contract before initialization: {contract}"),
     )?;
+    check_methods_snapshot(&ui)?;
     fs::write(&path, &raw)?;
     let revision = sha(&raw);
     let before = ui.call("routing_read", json!({}))?;
@@ -177,10 +194,13 @@ async fn editing(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io::Result<(
         json!({"id":method,"settings":candidate.to_string(),"revision":renamed["revision"]}),
     )?;
     let read = ui.call("read", json!({}))?;
+    let combined = check_methods_snapshot(&ui)?;
     ensure(
         read["runtime"][method]["running"] == false
             && !read.to_string().contains(reference)
-            && !read.to_string().contains(secret),
+            && !read.to_string().contains(secret)
+            && !combined.to_string().contains(reference)
+            && !combined.to_string().contains(secret),
         || "Status indicated an active proxy or revealed a credential".into(),
     )?;
     let revision = &read["revision"];
@@ -204,9 +224,11 @@ async fn editing(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io::Result<(
             row["running"] == false && row["phase"] == "applied"
         })?;
         let observed = ui.call("routing_read", json!({}))?;
+        let active = check_methods_snapshot(&ui)?;
         ensure(committed["revision"] == observed["revision"] && observed["revision"] != *revision
             && observed["categories"][0]["tcp"]["method"] == method
             && ui.call("read",json!({}))?["runtime"][method]["running"] == true
+            && active["routing"]["core"]["policy_revision"] == committed["revision"]
             && ui.call("dns_read",json!({}))?["revision"] == committed["revision"]
             && ui.raw("job_submit",json!({"action":"assign","revision":revision,"apply":true,"arguments":args.to_string(),
                 "token":"4".repeat(32)}))?.get("error").is_some(), || format!("Routing apply was not committed or accepted stale work: {observed}"))?;
@@ -216,6 +238,26 @@ async fn editing(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io::Result<(
             &mut client_tls(edge, &client, ("ui.fixture.test", 9443))?,
             b"through Rust LuCI",
             b'R',
+        )?;
+        let mut settings = policy["network"]["dns"].clone();
+        settings["fakeip_ttl"] = json!(73);
+        let pending = ui.submit(
+            "dns",
+            &committed["revision"],
+            &json!({"settings":settings}),
+            false,
+            &"34".repeat(16),
+        )?;
+        let saved = ui.wait_job(&pending, 22, |row| {
+            row["phase"] == "saved" && row["running"] == false
+        })?;
+        let panel = check_methods_snapshot(&ui)?;
+        ensure(
+            panel["policy"]["revision"] == saved["revision"]
+                && panel["routing"]["core"]["policy_revision"] == committed["revision"]
+                && panel["routing"]["core"]["desired_policy_matches"] == false
+                && panel["policy"]["runtime"][method]["running"] == true,
+            || "The combined panel confused the saved policy with the running generation".into(),
         )?;
         let removing = ui.call("method_remove_preview", json!({"id":method}))?;
         ensure(

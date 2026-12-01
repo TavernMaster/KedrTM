@@ -1,5 +1,5 @@
 use super::model::{Connection, Dns, Health};
-use crate::{policy, profiles::invalid};
+use crate::{policy, transport::profiles::invalid};
 use kedrtm_panel::valid_parameter;
 use serde::Deserialize;
 use serde_json::{Value, json};

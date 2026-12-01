@@ -38,7 +38,8 @@ impl<'a> Scenario<'a> {
         root: &'a Path,
         url: Option<String>,
     ) -> io::Result<Self> {
-        let mut sample: Value = serde_json::from_str(include_str!("../baseline-r103.json"))?;
+        let mut sample: Value =
+            serde_json::from_str(include_str!("../fixtures/baseline-r103.json"))?;
         let policy = &mut sample["policy"];
         let seed = root.join("seed.srs");
         policy["catalogs"] = match url {

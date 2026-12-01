@@ -1,6 +1,6 @@
 use super::{MAX_FILE, MAX_REQUEST, decode, edit, load_file, validate};
 use crate::catalog::{frame, storage};
-use crate::profiles::invalid;
+use crate::transport::profiles::invalid;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -241,6 +241,46 @@ fn backup(directory: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub(crate) fn acquire_lock(path: &Path, inherited: Option<i32>) -> io::Result<File> {
+    let file = open_lock(path, inherited)?;
+    try_lock(&file)?;
+    Ok(file)
+}
+
+pub(crate) fn wait_for_lock(path: &Path) -> io::Result<File> {
+    let file = open_lock(path, None)?;
+    file.lock()?;
+    verify_lock(&file, path)?;
+    Ok(file)
+}
+
+pub(crate) fn acquire_lock_with_interval(
+    path: &Path,
+    timeout: std::time::Duration,
+    interval: std::time::Duration,
+) -> io::Result<File> {
+    use std::time::Instant;
+
+    let file = open_lock(path, None)?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match try_lock(&file) {
+            Ok(()) => {
+                verify_lock(&file, path)?;
+                return Ok(file);
+            }
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                std::thread::sleep(
+                    interval.min(deadline.saturating_duration_since(Instant::now())),
+                );
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn open_lock(path: &Path, inherited: Option<i32>) -> io::Result<File> {
     let file = if let Some(descriptor) = inherited {
         if descriptor < 3 {
             return Err(invalid("Invalid policy lock descriptor"));
@@ -262,6 +302,10 @@ pub(crate) fn acquire_lock(path: &Path, inherited: Option<i32>) -> io::Result<Fi
             .open(path)?
     };
     verify_lock(&file, path)?;
+    Ok(file)
+}
+
+fn try_lock(file: &File) -> io::Result<()> {
     file.try_lock().map_err(|error| {
         let error = io::Error::from(error);
         if error.kind() == io::ErrorKind::WouldBlock {
@@ -272,8 +316,7 @@ pub(crate) fn acquire_lock(path: &Path, inherited: Option<i32>) -> io::Result<Fi
         } else {
             error
         }
-    })?;
-    Ok(file)
+    })
 }
 
 fn verify_lock(file: &File, path: &Path) -> io::Result<()> {

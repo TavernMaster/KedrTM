@@ -78,6 +78,20 @@ impl Selection {
         self.fallback = Fallback::default();
     }
 
+    pub fn available(&self, index: usize) -> bool {
+        !self.availability[index].unavailable
+    }
+
+    pub fn route_changed(&self, next: &Self, balance: bool) -> bool {
+        self.selected != next.selected
+            || balance
+                && self
+                    .availability
+                    .iter()
+                    .zip(&next.availability)
+                    .any(|(before, after)| before.unavailable != after.unavailable)
+    }
+
     pub fn observe(&mut self, samples: &mut [Measurement]) -> Round {
         let degraded = !samples.iter().any(Measurement::might_pass_half);
         let confirmed = samples.iter().any(|sample| sample.passed() != 0);

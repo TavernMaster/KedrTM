@@ -1,6 +1,10 @@
 use super::{Row, fields, network, valid_id, validate};
-use crate::{catalog::frame, profiles::invalid};
+use crate::{
+    catalog::{digest, frame},
+    transport::profiles::invalid,
+};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 
 pub fn serve(mut input: impl Read, output: impl Write) -> io::Result<()> {
@@ -22,11 +26,71 @@ pub fn serve(mut input: impl Read, output: impl Write) -> io::Result<()> {
 }
 
 pub(crate) fn apply(policy: &mut Value, edit: &Value) -> io::Result<()> {
+    edit_policy(policy, edit)?;
+    validate(policy).map_err(invalid)
+}
+
+pub(crate) fn apply_routing_edits(policy: &mut Value, edits: &[Value]) -> io::Result<()> {
+    for edit in edits {
+        if !is_routing_edit(edit) {
+            return Err(invalid("Invalid routing draft"));
+        }
+        edit_policy(policy, edit)?;
+    }
+    validate(policy).map_err(invalid)
+}
+
+pub(crate) fn is_routing_edit(edit: &Value) -> bool {
+    matches!(
+        edit["operation"].as_str(),
+        Some("assign" | "unassign_rule" | "set_catalog_fakeip")
+    )
+}
+
+pub(crate) fn routing_revisions(policy: &Value) -> HashMap<&str, String> {
+    let mut by_catalog = HashMap::<_, Vec<_>>::new();
+    for row in policy["assignments"].as_array().unwrap() {
+        by_catalog
+            .entry(row["catalog"].as_str().unwrap())
+            .or_default()
+            .push(row);
+    }
+    policy["catalogs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|catalog| {
+            let id = catalog["id"].as_str().unwrap();
+            let assigned = by_catalog.get(id).map_or(&[][..], Vec::as_slice);
+            (id, routing_fingerprint(catalog, assigned))
+        })
+        .collect()
+}
+
+pub(crate) fn routing_revision(policy: &Value, catalog: &Value) -> String {
+    let assigned = policy["assignments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["catalog"] == catalog["id"])
+        .collect::<Vec<_>>();
+    routing_fingerprint(catalog, &assigned)
+}
+
+fn routing_fingerprint(catalog: &Value, assigned: &[&Value]) -> String {
+    let hidden = catalog["distribution_hidden"] == true;
+    let fakeip = catalog["fakeip"] != false;
+    let scope = serde_json::to_vec(&(hidden, fakeip, assigned)).expect("a routing scope is JSON");
+    digest::sha256(&scope)
+}
+
+fn edit_policy(policy: &mut Value, edit: &Value) -> io::Result<()> {
     let operation = edit
         .as_object()
         .ok_or_else(|| invalid("Invalid policy operation"))?;
     match operation.get("operation").and_then(Value::as_str) {
         Some("assign") => assign(policy, operation)?,
+        Some("set_catalog_fakeip") => set_catalog_fakeip(policy, operation)?,
         Some("upsert_method" | "enable_method" | "remove_method" | "telegram_fallback") => {
             edit_method(policy, operation)?;
         }
@@ -41,7 +105,33 @@ pub(crate) fn apply(policy: &mut Value, edit: &Value) -> io::Result<()> {
         }
         _ => return Err(invalid("Unknown policy operation")),
     }
-    validate(policy).map_err(invalid)
+    Ok(())
+}
+
+fn set_catalog_fakeip(policy: &mut Value, operation: &Row) -> io::Result<()> {
+    let bad = || invalid("Invalid catalog FakeIP operation");
+    if !fields(operation, "operation catalog enabled") {
+        return Err(bad());
+    }
+    let id = operation
+        .get("catalog")
+        .and_then(Value::as_str)
+        .filter(|id| valid_id(id))
+        .ok_or_else(bad)?;
+    let enabled = operation
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .ok_or_else(bad)?;
+    let catalog = policy["catalogs"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == id)
+        .ok_or_else(|| invalid("Unknown rule in distribution"))?;
+    if (catalog["fakeip"] != false) != enabled {
+        catalog["fakeip"] = json!(enabled);
+    }
+    Ok(())
 }
 
 fn assign(policy: &mut Value, operation: &Row) -> io::Result<()> {
@@ -266,8 +356,8 @@ pub(super) fn unassign(policy: &mut Value, ids: &[&str]) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn public(policy: &Value) -> Value {
-    let methods = policy["methods"]
+pub(crate) fn public_methods(policy: &Value) -> Vec<Value> {
+    policy["methods"]
         .as_array()
         .unwrap()
         .iter()
@@ -281,7 +371,10 @@ pub(crate) fn public(policy: &Value) -> Value {
             );
             Value::Object(safe)
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+pub(crate) fn public(policy: &Value) -> Value {
     let catalogs = policy["catalogs"]
         .as_array()
         .unwrap()
@@ -307,5 +400,5 @@ pub(crate) fn public(policy: &Value) -> Value {
             Value::Object(safe)
         })
         .collect::<Vec<_>>();
-    json!({"methods":methods,"catalogs":catalogs,"assignments":policy["assignments"]})
+    json!({"methods":public_methods(policy),"catalogs":catalogs,"assignments":policy["assignments"]})
 }

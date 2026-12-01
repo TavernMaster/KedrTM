@@ -5,8 +5,10 @@ use crate::{
     catalog::{self, Format},
     journal::Book,
     policy,
-    profiles::invalid,
-    routing::{Plan, ProbeTarget},
+    routing::{
+        Decision, Flow, Network, Plan, ProbeTarget, RuleSet, UdpMatcherChange, UdpMatcherDelta,
+    },
+    transport::profiles::invalid,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,11 +18,11 @@ use std::io;
 use std::net::SocketAddrV4;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, Notify, watch};
 
 pub(super) type Hashes = BTreeMap<String, String>;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Config {
     pub generation: String,
@@ -33,6 +35,7 @@ pub(super) struct Config {
     pub socks: Option<SocketAddrV4>,
     pub control: SocketAddrV4,
     pub control_token: Option<String>,
+    pub control_admin_token: Option<String>,
     pub dns: Option<SocketAddrV4>,
     pub lan_dns: Option<SocketAddrV4>,
     pub dns_check_name: Option<String>,
@@ -67,13 +70,17 @@ impl Config {
             || config
                 .socks
                 .is_some_and(|address| !address.ip().is_loopback())
-            || config.control_token.as_ref().is_some_and(|token| {
-                token.len() < 16
-                    || token.len() > 128
-                    || !token
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-            })
+            || config
+                .control_token
+                .iter()
+                .chain(config.control_admin_token.iter())
+                .any(|token| {
+                    token.len() < 16
+                        || token.len() > 128
+                        || !token
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+                })
             || config.slots.values().any(|path| !path.is_absolute())
             || config
                 .fakeip_cache
@@ -96,9 +103,12 @@ fn hexadecimal(value: &str, length: usize) -> bool {
 }
 
 pub(super) struct Snapshot {
+    pub config: Config,
     pub plan: Plan,
     pub hashes: Hashes,
     pub probes: BTreeMap<String, Arc<Targets>>,
+    compiled: HashMap<String, Arc<RuleSet>>,
+    sources: Arc<Sources>,
 }
 
 fn read_slot(path: &Path) -> io::Result<(Vec<u8>, String)> {
@@ -108,101 +118,22 @@ fn read_slot(path: &Path) -> io::Result<(Vec<u8>, String)> {
     Ok((raw, observed))
 }
 
+fn slot_format(path: &Path) -> io::Result<Format> {
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some("srs") => Ok(Format::Binary),
+        Some("json") => Ok(Format::Source),
+        _ => Err(invalid("Unknown core catalog format")),
+    }
+}
+
 struct Sources {
     paths: BTreeMap<String, PathBuf>,
     policy: Value,
+    listeners: Arc<BTreeMap<String, u16>>,
 }
 
 impl Sources {
-    fn load(&self, expected: Option<&Hashes>, previous: Option<&Snapshot>) -> io::Result<Snapshot> {
-        if expected.is_some_and(|expected| expected.keys().ne(self.paths.keys())) {
-            return Err(invalid(
-                "Core catalog hash registry does not match its slots",
-            ));
-        }
-        let mut hashes = Hashes::new();
-        let mut definitions = HashMap::new();
-        let mut expand_domains = BTreeSet::new();
-        for (id, path) in &self.paths {
-            let (raw, observed) = read_slot(path)?;
-            if expected.is_some_and(|expected| expected[id] != observed) {
-                return Err(invalid("Core catalog checksum mismatch"));
-            }
-            let format = match path.extension().and_then(|extension| extension.to_str()) {
-                Some("srs") => Format::Binary,
-                Some("json") => Format::Source,
-                _ => return Err(invalid("Unknown core catalog format")),
-            };
-            let definition = catalog::decode(&raw, format)?;
-            if matches!(format, Format::Source) || raw.len() <= 128 << 10 {
-                expand_domains.insert(id.as_str());
-            }
-            definitions.insert(id.clone(), definition);
-            hashes.insert(id.clone(), observed);
-        }
-        let plan = Plan::compile(&self.policy, &definitions).map_err(invalid)?;
-        let mut configured: HashMap<&str, Arc<[ProbeTarget]>> = HashMap::new();
-        let mut probes = BTreeMap::new();
-        for group in plan.probe_groups() {
-            let catalog = group.catalog;
-            let handle = previous
-                .filter(|snapshot| snapshot.hashes[catalog] == hashes[catalog])
-                .and_then(|snapshot| snapshot.probes.get(group.id))
-                .cloned()
-                .unwrap_or_else(|| {
-                    let targets = configured.entry(catalog).or_insert_with(|| {
-                        plan.configured_tcp_targets(
-                            catalog,
-                            &definitions[catalog],
-                            expand_domains.contains(catalog),
-                        )
-                        .into()
-                    });
-                    Arc::new(Targets::new(&group, targets.clone()))
-                });
-            probes.insert(group.id.to_owned(), handle);
-        }
-        for (id, path) in &self.paths {
-            if read_slot(path)?.1 != hashes[id] {
-                return Err(invalid("Core catalog changed while preparing the snapshot"));
-            }
-        }
-        Ok(Snapshot {
-            plan,
-            hashes,
-            probes,
-        })
-    }
-}
-
-pub(super) struct RuntimePlan {
-    pub config: Config,
-    pub listeners: BTreeMap<String, u16>,
-    pub dns: Dns,
-    pub probe_slots: ProbeSlots,
-    pub probe_wake: Notify,
-    pub udp_limits: Limits,
-    pub journal: Option<Book>,
-    sources: Arc<Sources>,
-    current: RwLock<Arc<Snapshot>>,
-    reload: Mutex<()>,
-}
-
-struct PendingReload<'a> {
-    current: &'a RwLock<Arc<Snapshot>>,
-    previous: Option<Arc<Snapshot>>,
-}
-
-impl Drop for PendingReload<'_> {
-    fn drop(&mut self) {
-        if let Some(previous) = self.previous.take() {
-            *self.current.write().unwrap() = previous;
-        }
-    }
-}
-
-impl RuntimePlan {
-    pub fn start(config: Config) -> io::Result<Self> {
+    fn read(config: &Config) -> io::Result<Arc<Self>> {
         let (_, document) = policy::load_file(&config.policy)?;
         let ids = document["catalogs"]
             .as_array()
@@ -219,34 +150,363 @@ impl RuntimePlan {
         {
             return Err(invalid("Core catalog registry differs from the policy"));
         }
-        let listeners = load_listeners(config.listeners.as_deref())?;
-        let sources = Arc::new(Sources {
+        Ok(Arc::new(Self {
             paths: config.slots.clone(),
             policy: document,
-        });
-        let snapshot = sources.load(config.hashes.as_ref(), None)?;
+            listeners: Arc::new(load_listeners(config.listeners.as_deref())?),
+        }))
+    }
+
+    fn load(
+        self: &Arc<Self>,
+        config: &Config,
+        expected: Option<&Hashes>,
+        previous: Option<&Snapshot>,
+    ) -> io::Result<Snapshot> {
+        if expected.is_some_and(|expected| expected.keys().ne(self.paths.keys())) {
+            return Err(invalid(
+                "Core catalog hash registry does not match its slots",
+            ));
+        }
+        let mut hashes = Hashes::new();
+        let mut compiled = HashMap::new();
+        let mut definitions = HashMap::new();
+        let mut expand_domains = BTreeSet::new();
+        for (id, path) in &self.paths {
+            let (raw, observed) = read_slot(path)?;
+            if expected.is_some_and(|expected| expected[id] != observed) {
+                return Err(invalid("Core catalog checksum mismatch"));
+            }
+            let format = slot_format(path)?;
+            if matches!(format, Format::Source) || raw.len() <= 128 << 10 {
+                expand_domains.insert(id.as_str());
+            }
+            let existing = previous
+                .filter(|snapshot| {
+                    snapshot.hashes.get(id) == Some(&observed)
+                        && snapshot
+                            .sources
+                            .paths
+                            .get(id)
+                            .and_then(|old| old.extension())
+                            == path.extension()
+                })
+                .and_then(|snapshot| snapshot.compiled.get(id));
+            let rules = if let Some(rules) = existing {
+                rules.clone()
+            } else {
+                let definition = catalog::decode(&raw, format)?;
+                let rules = Arc::new(RuleSet::compile(&definition).map_err(invalid)?);
+                definitions.insert(id.clone(), definition);
+                rules
+            };
+            compiled.insert(id.clone(), rules);
+            hashes.insert(id.clone(), observed);
+        }
+        let plan = Plan::compile_resolved(&self.policy, &self.listeners, |id| {
+            Ok(compiled.get(id).cloned())
+        })
+        .map_err(invalid)?;
+        let mut configured: HashMap<&str, Arc<[ProbeTarget]>> = HashMap::new();
+        if let Some(previous) = previous {
+            for targets in previous.probes.values() {
+                if previous
+                    .compiled
+                    .get(&targets.catalog)
+                    .zip(compiled.get(&targets.catalog))
+                    .is_some_and(|(before, after)| Arc::ptr_eq(before, after))
+                {
+                    configured.insert(&targets.catalog, targets.configured.clone());
+                }
+            }
+        }
+        let mut probes = BTreeMap::new();
+        for group in plan.probe_groups() {
+            let catalog = group.catalog;
+            let same_source = previous.filter(|snapshot| {
+                snapshot
+                    .compiled
+                    .get(catalog)
+                    .zip(compiled.get(catalog))
+                    .is_some_and(|(before, after)| Arc::ptr_eq(before, after))
+            });
+            let handle = same_source
+                .and_then(|snapshot| snapshot.probes.get(group.id))
+                .filter(|targets| targets.same_group(&group))
+                .cloned();
+            let handle = if let Some(handle) = handle {
+                handle
+            } else {
+                let targets = match configured.entry(catalog) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        if !definitions.contains_key(catalog) {
+                            // A previously compiled catalog can acquire its first probe group.
+                            let path = &self.paths[catalog];
+                            let (raw, observed) = read_slot(path)?;
+                            if observed != hashes[catalog] {
+                                return Err(invalid(
+                                    "Core catalog changed while preparing the snapshot",
+                                ));
+                            }
+                            definitions.insert(
+                                catalog.to_owned(),
+                                catalog::decode(&raw, slot_format(path)?)?,
+                            );
+                        }
+                        entry
+                            .insert(
+                                plan.configured_tcp_targets(
+                                    catalog,
+                                    &definitions[catalog],
+                                    expand_domains.contains(catalog),
+                                )
+                                .into(),
+                            )
+                            .clone()
+                    }
+                };
+                Arc::new(Targets::new(&group, targets))
+            };
+            probes.insert(group.id.to_owned(), handle);
+        }
+        for (id, path) in &self.paths {
+            if read_slot(path)?.1 != hashes[id] {
+                return Err(invalid("Core catalog changed while preparing the snapshot"));
+            }
+        }
+        Ok(Snapshot {
+            config: config.clone(),
+            plan,
+            hashes,
+            probes,
+            compiled,
+            sources: self.clone(),
+        })
+    }
+}
+
+pub(super) struct RuntimePlan {
+    pub config: Config,
+    pub listeners: Arc<BTreeMap<String, u16>>,
+    pub dns: Dns,
+    pub probe_slots: ProbeSlots,
+    pub probe_wake: Notify,
+    pub udp_limits: Limits,
+    pub journal: Option<Book>,
+    startup: Arc<Sources>,
+    current: RwLock<Snapshots>,
+    reload: Mutex<()>,
+    policy_changes: watch::Sender<()>,
+    udp_changes: watch::Sender<()>,
+}
+
+struct Snapshots {
+    active: Arc<Snapshot>,
+    committed: Arc<PublishedRoutes>,
+}
+
+pub(super) struct PublishedRoutes {
+    pub snapshot: Arc<Snapshot>,
+    match_revision: u64,
+    last_delta: Option<Arc<UdpMatcherDelta>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct UdpMatchCursor {
+    revision: u64,
+    winner: Option<usize>,
+}
+
+impl PublishedRoutes {
+    pub fn udp_decision(&self, flow: &Flow, cursor: &mut Option<UdpMatchCursor>) -> Decision<'_> {
+        let plan = &self.snapshot.plan;
+        plan.decide_udp(flow, || {
+            let winner = match (cursor.as_ref(), self.last_delta.as_deref()) {
+                (Some(previous), _) if previous.revision == self.match_revision => previous.winner,
+                (Some(previous), Some(delta))
+                    if previous.revision.wrapping_add(1) == self.match_revision =>
+                {
+                    plan.rematch_udp(flow, previous.winner, delta)
+                }
+                _ => plan.udp_match(flow),
+            };
+            *cursor = Some(UdpMatchCursor {
+                revision: self.match_revision,
+                winner,
+            });
+            winner
+        })
+    }
+}
+
+struct PendingReload<'a> {
+    current: &'a RwLock<Snapshots>,
+    previous: Option<Arc<Snapshot>>,
+}
+
+impl Drop for PendingReload<'_> {
+    fn drop(&mut self) {
+        if let Some(previous) = self.previous.take() {
+            let rejected = {
+                let mut current = self.current.write().unwrap();
+                std::mem::replace(&mut current.active, previous)
+            };
+            drop(rejected);
+        }
+    }
+}
+
+impl RuntimePlan {
+    pub fn start(config: Config) -> io::Result<Self> {
+        let sources = Sources::read(&config)?;
+        let snapshot = Arc::new(sources.load(&config, config.hashes.as_ref(), None)?);
         let dns = Dns::new(&sources.policy, config.fakeip_cache.as_deref())?;
-        let journal = config.journal.then(Book::default);
+        let journal = config.journal.then(Book::new).transpose()?;
         Ok(Self {
             config,
-            listeners,
+            listeners: sources.listeners.clone(),
             dns,
             probe_slots: ProbeSlots::new(),
             probe_wake: Notify::new(),
             udp_limits: Limits::new(),
             journal,
-            sources,
-            current: RwLock::new(Arc::new(snapshot)),
+            startup: sources,
+            current: RwLock::new(Snapshots {
+                active: snapshot.clone(),
+                committed: Arc::new(PublishedRoutes {
+                    snapshot,
+                    match_revision: 0,
+                    last_delta: None,
+                }),
+            }),
             reload: Mutex::new(()),
+            policy_changes: watch::Sender::new(()),
+            udp_changes: watch::Sender::new(()),
         })
     }
 
     pub fn current(&self) -> Arc<Snapshot> {
-        self.current.read().unwrap().clone()
+        self.current.read().unwrap().active.clone()
+    }
+
+    pub fn committed(&self) -> Arc<Snapshot> {
+        self.current.read().unwrap().committed.snapshot.clone()
+    }
+
+    pub fn published_routes(&self) -> Arc<PublishedRoutes> {
+        self.current.read().unwrap().committed.clone()
     }
 
     pub fn policy(&self) -> &Value {
-        &self.sources.policy
+        &self.startup.policy
+    }
+
+    pub fn policy_changes(&self) -> watch::Receiver<()> {
+        self.policy_changes.subscribe()
+    }
+
+    pub fn udp_changes(&self) -> watch::Receiver<()> {
+        self.udp_changes.subscribe()
+    }
+
+    fn publish_routes(&self, notify_tcp: bool) {
+        let (previous, active) = {
+            let current = self.current.read().unwrap();
+            (current.committed.clone(), current.active.clone())
+        };
+        let same_probe = |id: &str| match (previous.snapshot.probes.get(id), active.probes.get(id))
+        {
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            (None, None) => true,
+            _ => false,
+        };
+        let udp_changed =
+            !previous
+                .snapshot
+                .plan
+                .same_routes(&active.plan, Network::Udp, same_probe);
+        let tcp_changed = notify_tcp
+            && !previous
+                .snapshot
+                .plan
+                .same_routes(&active.plan, Network::Tcp, same_probe);
+        let change = if udp_changed {
+            previous.snapshot.plan.udp_matcher_change(&active.plan)
+        } else {
+            UdpMatcherChange::Unchanged
+        };
+        let (match_revision, last_delta) = match change {
+            UdpMatcherChange::Unchanged => (previous.match_revision, previous.last_delta.clone()),
+            UdpMatcherChange::Incremental(delta) => (
+                previous.match_revision.wrapping_add(1),
+                Some(Arc::new(delta)),
+            ),
+            UdpMatcherChange::Reordered => (previous.match_revision.wrapping_add(1), None),
+        };
+        self.current.write().unwrap().committed = Arc::new(PublishedRoutes {
+            snapshot: active,
+            match_revision,
+            last_delta,
+        });
+        if udp_changed {
+            self.udp_changes.send_replace(());
+        }
+        if tcp_changed {
+            self.policy_changes.send_replace(());
+        }
+    }
+
+    pub async fn apply_policy(&self, from: &str, config: Config) -> io::Result<()> {
+        let _reload = self.reload.lock().await;
+        let active = self.current();
+        if active.config.generation == config.generation
+            && config.hashes.as_ref() == Some(&active.hashes)
+        {
+            return Ok(());
+        }
+        if active.config.generation != from
+            || config.control != self.config.control
+            || config.socks != self.config.socks
+            || config.transparent != self.config.transparent
+            || config.dns != self.config.dns
+            || config.lan_dns != self.config.lan_dns
+            || config.dns_check_name != self.config.dns_check_name
+            || config.fakeip_cache != self.config.fakeip_cache
+            || config.journal != self.config.journal
+            || config.hashes.is_none()
+        {
+            return Err(invalid("Core policy cannot be applied in place"));
+        }
+        let startup = self.startup.clone();
+        let pending = tokio::task::spawn_blocking(move || {
+            let sources = Sources::read(&config)?;
+            if sources.policy["network"] != startup.policy["network"]
+                || sources.policy["methods"] != startup.policy["methods"]
+                || sources.listeners != startup.listeners
+            {
+                return Err(invalid("The network or proxy transports changed"));
+            }
+            sources.load(&config, config.hashes.as_ref(), Some(&active))
+        })
+        .await
+        .map_err(io::Error::other)??;
+        self.replace(pending);
+        self.publish_routes(true);
+        self.probe_wake.notify_one();
+        Ok(())
+    }
+
+    fn replace(&self, snapshot: Snapshot) -> Arc<Snapshot> {
+        let mut current = self.current.write().unwrap();
+        for (id, targets) in &snapshot.probes {
+            if let Some(previous) = current.active.probes.get(id)
+                && !Arc::ptr_eq(previous, targets)
+            {
+                targets.preserve_route(previous);
+            }
+        }
+        std::mem::replace(&mut current.active, Arc::new(snapshot))
     }
 
     pub fn with_current_probe<T>(
@@ -256,6 +516,7 @@ impl RuntimePlan {
     ) -> Option<T> {
         let current = self.current.read().unwrap();
         current
+            .active
             .probes
             .get(&scope.id)
             .filter(|current| Arc::ptr_eq(current, scope))
@@ -268,11 +529,11 @@ impl RuntimePlan {
         changes: Hashes,
         check: Option<Check>,
     ) -> io::Result<Value> {
-        if generation != self.config.generation {
-            return Err(invalid("Core generation changed"));
-        }
         let _reload = self.reload.lock().await;
         let active = self.current();
+        if generation != active.config.generation {
+            return Err(invalid("Core generation changed"));
+        }
         let mut expected = active.hashes.clone();
         for (id, hash) in &changes {
             if !expected.contains_key(id) || !hexadecimal(hash, 64) {
@@ -280,22 +541,14 @@ impl RuntimePlan {
             }
             expected.insert(id.clone(), hash.clone());
         }
-        let source = self.sources.clone();
-        let pending =
-            tokio::task::spawn_blocking(move || source.load(Some(&expected), Some(&active)))
-                .await
-                .map_err(io::Error::other)??;
-        let previous = {
-            let mut current = self.current.write().unwrap();
-            for (id, targets) in &pending.probes {
-                if let Some(previous) = current.probes.get(id)
-                    && !Arc::ptr_eq(previous, targets)
-                {
-                    targets.preserve_route(previous);
-                }
-            }
-            std::mem::replace(&mut *current, Arc::new(pending))
-        };
+        let pending = tokio::task::spawn_blocking(move || {
+            active
+                .sources
+                .load(&active.config, Some(&expected), Some(&active))
+        })
+        .await
+        .map_err(io::Error::other)??;
+        let previous = self.replace(pending);
         let mut pending = PendingReload {
             current: &self.current,
             previous: Some(previous),
@@ -309,6 +562,9 @@ impl RuntimePlan {
             0
         };
         pending.previous = None;
+        // Keep traffic on the committed catalog while DNS checks exercise the candidate.
+        // An accepted catalog changes new TCP connections, leaving existing streams open.
+        self.publish_routes(false);
         Ok(json!({"generation":generation,"hashes":changes,"dns_checks":dns_checks}))
     }
 }

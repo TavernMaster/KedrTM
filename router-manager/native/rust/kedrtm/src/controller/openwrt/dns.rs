@@ -1,5 +1,5 @@
 use super::{command, identifier};
-use crate::profiles::invalid;
+use crate::transport::profiles::invalid;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io;

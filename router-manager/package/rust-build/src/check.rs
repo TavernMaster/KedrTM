@@ -43,18 +43,16 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         "--tar" => base = read_archive(path, false)?,
         "--stage" => {
             let receipt: Value = read_json(&path.join("payload.json"))?;
-            let native_telegram = receipt["native"]["components"].get(TELEGRAM).is_some();
-            if native_telegram
-                && receipt["dependencies"]
-                    .as_array()
-                    .is_none_or(|dependencies| {
-                        dependencies
-                            .iter()
-                            .any(|name| matches!(name.as_str(), Some("python3" | "libopenssl3")))
-                    })
+            if receipt["dependencies"]
+                .as_array()
+                .is_none_or(|dependencies| {
+                    dependencies
+                        .iter()
+                        .any(|name| name.as_str().is_none_or(python_dependency))
+                })
             {
                 return Err(
-                    invalid("Native Telegram stage has legacy package dependencies").into(),
+                    invalid("Invalid or Python-dependent base package dependencies").into(),
                 );
             }
             let tar = path.join("payload.tar");
@@ -92,17 +90,15 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
                     let expected = catalog
                         .get(id)
                         .ok_or_else(|| invalid(format!("Unexpected staged module ID: {id}")))?;
-                    if native_telegram
-                        && id == "telegram_ws"
-                        && !fs::read_to_string(
-                            path.join("modules").join(package).join("dependencies"),
-                        )?
-                        .trim()
-                        .is_empty()
+                    let dependencies = fs::read_to_string(
+                        path.join("modules").join(package).join("dependencies"),
+                    )?;
+                    if dependencies.split_whitespace().any(python_dependency)
+                        || id == "telegram_ws" && !dependencies.trim().is_empty()
                     {
-                        return Err(invalid(
-                            "Native Telegram module has unexpected package dependencies",
-                        )
+                        return Err(invalid(format!(
+                            "Invalid or Python-dependent module dependencies: {package}"
+                        ))
                         .into());
                     }
                     let bytes = module
@@ -248,6 +244,10 @@ pub(crate) fn read_archive(path: &Path, historical: bool) -> Result<Payload> {
     Ok(payload)
 }
 
+fn python_dependency(name: &str) -> bool {
+    name.starts_with("python") || name.starts_with("libpython") || name.starts_with("py3-")
+}
+
 fn validate(base: &Payload, modules: &Payload) -> Result<Value> {
     let entry = |name: &str| {
         base.files
@@ -273,7 +273,17 @@ fn validate(base: &Payload, modules: &Payload) -> Result<Value> {
             return Err(invalid(format!("File checksum, size or mode differs: {name}")).into());
         }
     }
+    let interpreter =
+        regex::bytes::Regex::new(r"(?m)(?:^|[\t /])python(?:[23](?:\.[0-9]+)?)?(?:[\t \r]|$)")?;
     for (name, (data, _)) in base.files.iter().chain(&modules.files) {
+        if [".py", ".pyc", ".whl", ".go"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+            || name.starts_with("opt/telegram-proxy/flowseal/")
+            || data.starts_with(b"#!") && interpreter.is_match(data)
+        {
+            return Err(invalid(format!("Legacy runtime file in package: {name}")).into());
+        }
         if data.starts_with(b"\x7fELF") {
             arm64(data).map_err(|error| invalid(format!("{name}: {error}")))?;
         }
@@ -283,8 +293,8 @@ fn validate(base: &Payload, modules: &Payload) -> Result<Value> {
     let components = receipt["components"]
         .as_object()
         .ok_or_else(|| invalid("Missing Rust component inventory"))?;
-    let required = ["kedrtm-rust", "xray-rust", "kedrtm-compat"];
-    let optional = ["kedrtm-package", TELEGRAM];
+    let required = ["kedrtm-rust", "xray-rust", "kedrtm-compat", TELEGRAM];
+    let optional = ["kedrtm-package", crate::stage::VPN];
     if receipt["version"] != 1
         || !required.iter().all(|name| components.contains_key(*name))
         || components
@@ -292,15 +302,6 @@ fn validate(base: &Payload, modules: &Payload) -> Result<Value> {
             .any(|name| !required.contains(&name.as_str()) && !optional.contains(&name.as_str()))
     {
         return Err(invalid("Unexpected Rust component inventory").into());
-    }
-    if components.contains_key(TELEGRAM)
-        && base.files.keys().chain(modules.files.keys()).any(|name| {
-            name.ends_with(".py")
-                || name.ends_with(".go")
-                || name.starts_with("opt/telegram-proxy/flowseal/")
-        })
-    {
-        return Err(invalid("The native Telegram build includes legacy source files").into());
     }
     for (name, component) in components {
         let (bytes, mode) = entry(&format!("{INSTALL}{name}"))?;
@@ -325,6 +326,7 @@ fn validate(base: &Payload, modules: &Payload) -> Result<Value> {
         ("xray-rust", "upstream.lock.json"),
         ("kedrtm-compat", "compat-upstream.lock.json"),
         (TELEGRAM, "telegram-upstream.lock.json"),
+        (crate::stage::VPN, "vpn-upstream.lock.json"),
     ] {
         if !components.contains_key(name) {
             continue;

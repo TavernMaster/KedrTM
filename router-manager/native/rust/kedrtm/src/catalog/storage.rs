@@ -1,5 +1,5 @@
 use super::{SOURCE_LIMIT, digest, index};
-use crate::{policy, profiles::invalid};
+use crate::{policy, transport::profiles::invalid};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -67,7 +67,7 @@ pub(crate) fn sync_dir(path: &Path) -> io::Result<()> {
     dir(path)?.sync_all()
 }
 
-pub(super) fn space<'a>(allocations: impl IntoIterator<Item = (&'a Path, u64)>) -> io::Result<()> {
+pub(crate) fn space<'a>(allocations: impl IntoIterator<Item = (&'a Path, u64)>) -> io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     let mut devices = BTreeMap::new();
@@ -108,6 +108,71 @@ pub(super) fn parent(path: &Path) -> io::Result<&Path> {
 
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_with(path, bytes, true)
+}
+
+fn stage_file(path: &Path, bytes: &[u8], mode: u32) -> io::Result<File> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(path)?;
+    file.write_all(bytes)?;
+    Ok(file)
+}
+
+// These files are private until their directory or manifest is published.
+#[derive(Default)]
+pub(crate) struct StagedFiles(Vec<File>);
+
+impl StagedFiles {
+    const GROUP_SIZE: usize = 4;
+    const MAX_PENDING: usize = 32;
+
+    pub fn write(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.enqueue(stage_file(path, bytes, 0o600)?)
+    }
+
+    pub(super) fn write_snapshot(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.enqueue(stage_file(path, bytes, 0o400)?)
+    }
+
+    fn enqueue(&mut self, file: File) -> io::Result<()> {
+        self.0.push(file);
+        if self.0.len() == Self::MAX_PENDING {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    pub fn flush(&mut self) -> io::Result<()> {
+        let sync = |files: &[File]| files.iter().try_for_each(File::sync_all);
+        let mut groups = self.0.chunks(Self::GROUP_SIZE);
+        if let Some(first) = groups.next() {
+            std::thread::scope(|scope| {
+                let mut workers = Vec::new();
+                for group in groups {
+                    match std::thread::Builder::new().spawn_scoped(scope, move || sync(group)) {
+                        Ok(worker) => workers.push(worker),
+                        Err(_) => sync(group)?,
+                    }
+                }
+                let mut result = sync(first);
+                for worker in workers {
+                    let joined = worker
+                        .join()
+                        .map_err(|_| io::Error::other("Could not sync staged catalogs"));
+                    result = result.and(joined.and_then(|sync| sync));
+                }
+                result
+            })?;
+        }
+        self.0.clear();
+        Ok(())
+    }
+}
+
+pub(super) fn write_staged(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    stage_file(path, bytes, 0o600)?.sync_all()
 }
 
 pub(crate) fn create_json(path: &Path, data: &impl Serialize) -> io::Result<()> {

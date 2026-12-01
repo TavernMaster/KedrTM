@@ -2,7 +2,7 @@ use super::{
     Address, ERROR, NETWORKS, Prefix, domain, has, payloads, prefix, strings, suffix_match,
 };
 use crate::catalog::editor;
-use crate::profiles::invalid;
+use crate::transport::profiles::invalid;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::io;

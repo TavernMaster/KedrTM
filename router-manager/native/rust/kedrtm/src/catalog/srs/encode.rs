@@ -1,7 +1,7 @@
 use super::{MAX_BODY, MAX_DEPTH, MAX_DOMAIN_BYTES};
 use crate::catalog::editor::{parse_prefix, selector_values};
-use crate::profiles::invalid;
 use crate::routing;
+use crate::transport::profiles::invalid;
 use flate2::{Compression, write::ZlibEncoder};
 use serde_json::Value;
 use std::collections::BTreeSet;

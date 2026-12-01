@@ -3,7 +3,7 @@ use super::{
     Address, ERROR, NETWORKS, Prefix, array_strings, by_id, has, label, line, next_ip,
     optional_list, payloads, prefix, rank, write_reply,
 };
-use crate::{catalog::editor, profiles::invalid};
+use crate::{catalog::editor, transport::profiles::invalid};
 use serde_json::{Map, Value, json};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};

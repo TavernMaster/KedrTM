@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 fn sample() -> Value {
     let baseline: Value =
-        serde_json::from_str(include_str!("../../../qa/baseline-r103.json")).unwrap();
+        serde_json::from_str(include_str!("../../../qa/fixtures/baseline-r103.json")).unwrap();
     baseline["policy"].clone()
 }
 
@@ -24,17 +24,7 @@ fn is_private(path: &Path) -> bool {
     path.metadata().unwrap().permissions().mode() & 0o777 == 0o600
 }
 
-#[test]
-fn saves_a_rule_icon_and_serves_it_separately_from_routing() {
-    const ICON: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
-    let work = tempfile::tempdir().unwrap();
-    let root = work.path();
-    let mut policy = sample();
-    policy["catalogs"] = json!([]);
-    policy["assignments"] = json!([]);
-    let original = payload(&policy);
-    let policy_file = root.join("policy.json");
-    fs::write(&policy_file, &original).unwrap();
+fn write_controller(root: &Path, policy_file: &Path) -> PathBuf {
     let settings = root.join("controller.json");
     let mut config = json!({"policy":policy_file});
     for path in [
@@ -53,6 +43,26 @@ fn saves_a_rule_icon_and_serves_it_separately_from_routing() {
         config[path] = json!(root.join(path));
     }
     fs::write(&settings, payload(&config)).unwrap();
+    settings
+}
+
+#[test]
+fn adds_replaces_and_resets_icons_independently_of_routing() {
+    const ICON: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
+    const REPLACEMENT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4L6/3HwAFuQJMzAlEBQAAAABJRU5ErkJggg==";
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let mut policy = sample();
+    policy["catalogs"] = json!([]);
+    policy["assignments"] = json!([]);
+    policy["methods"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"list_icon","kind":"warp","interface":"icon_warp"}));
+    let original = payload(&policy);
+    let policy_file = root.join("policy.json");
+    fs::write(&policy_file, &original).unwrap();
+    let settings = write_controller(root, &policy_file);
     let rpc = |method: &str, request: Value| {
         unframed(
             command("luci-rpc").arg(&settings).args(["call", method]),
@@ -97,6 +107,159 @@ fn saves_a_rule_icon_and_serves_it_separately_from_routing() {
         rpc("rule_icon", json!({"id":"list_icon"})),
         json!({"data":ICON,"sha256":descriptor["icon_sha256"]})
     );
+
+    let original_hash = sha(ICON.as_bytes());
+    let replacement_hash = sha(REPLACEMENT.as_bytes());
+    let unchanged = fs::read(&policy_file).unwrap();
+    let save_icon = |target: &str, hash: &str, data: &str| {
+        rpc(
+            "icon_save",
+            json!({"target":target,"id":"list_icon","sha256":hash,"data":data}),
+        )
+    };
+    assert_eq!(
+        save_icon("rule", &original_hash, "data:image/svg+xml,<svg/>"),
+        json!({"error":"Invalid rule icon"})
+    );
+    assert!(!root.join("icons.json").exists());
+    assert_eq!(
+        save_icon("rule", &original_hash, REPLACEMENT),
+        json!({"saved":true,"sha256":replacement_hash})
+    );
+    assert_eq!(
+        save_icon("rule", &original_hash, ""),
+        json!({"error":"Icon changed; reload before saving"})
+    );
+    assert_eq!(
+        save_icon("proxy", "", ICON),
+        json!({"saved":true,"sha256":original_hash})
+    );
+    let routed = rpc("routing_read", json!({}));
+    assert_eq!(routed["categories"][0]["icon_sha256"], replacement_hash);
+    let proxy = routed["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "list_icon")
+        .unwrap();
+    assert_eq!(proxy["icon_sha256"], original_hash);
+    assert!(proxy.get("icon").is_none());
+    assert_eq!(
+        rpc("proxy_icon", json!({"id":"list_icon"})),
+        json!({"data":ICON,"sha256":original_hash})
+    );
+    assert_eq!(
+        rpc("rule_icon", json!({"id":"list_icon"})),
+        json!({"data":REPLACEMENT,"sha256":replacement_hash})
+    );
+    assert_eq!(
+        save_icon("rule", &replacement_hash, ""),
+        json!({"saved":true,"sha256":null})
+    );
+    assert_eq!(
+        save_icon("proxy", &original_hash, ""),
+        json!({"saved":true,"sha256":null})
+    );
+    assert!(
+        rpc("routing_read", json!({}))["categories"][0]
+            .get("icon_sha256")
+            .is_none()
+    );
+    assert_eq!(
+        rpc("rule_icon", json!({"id":"list_icon"})),
+        json!({"error":"Rule icon not found"})
+    );
+    assert_eq!(
+        rpc("proxy_icon", json!({"id":"list_icon"})),
+        json!({"error":"Proxy icon not found"})
+    );
+    assert_eq!(
+        save_icon("rule", "", ICON),
+        json!({"saved":true,"sha256":original_hash})
+    );
+    assert!(is_private(&root.join("icons.json")));
+    assert_eq!(fs::read(&policy_file).unwrap(), unchanged);
+}
+
+#[test]
+fn saves_catalog_fakeip_without_changing_assignments_and_rejects_stale_toggles() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let policy_file = root.join("policy.json");
+    let mut original = sample();
+    original["catalogs"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("fakeip");
+    let before = payload(&original);
+    fs::write(&policy_file, &before).unwrap();
+    let settings = write_controller(root, &policy_file);
+    let rpc = |method: &str, request: Value| {
+        unframed(
+            command("luci-rpc").arg(&settings).args(["call", method]),
+            &[request],
+        )
+    };
+    fn service(view: &Value) -> &Value {
+        view["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "service")
+            .unwrap()
+    }
+    let operation =
+        |enabled| json!({"operation":"set_catalog_fakeip","catalog":"service","enabled":enabled});
+    let view = rpc("routing_read", json!({}));
+    assert!(service(&view).get("fakeip").is_none());
+    let draft = rpc(
+        "routing_preview",
+        json!({"operations":json!([operation(false)]).to_string()}),
+    );
+    assert_eq!(draft["changed"], true);
+    assert_eq!(service(&draft)["fakeip"], false);
+    assert_eq!(service(&draft)["tcp"], service(&view)["tcp"]);
+    assert_eq!(service(&draft)["udp"], service(&view)["udp"]);
+    assert_ne!(
+        service(&draft)["routing_revision"],
+        service(&view)["routing_revision"]
+    );
+    assert_eq!(fs::read(&policy_file).unwrap(), before);
+
+    let save = |view: &Value, enabled, token: &str| {
+        let args = json!({"operations":[operation(enabled)],
+            "expected":{"service":service(view)["routing_revision"]}});
+        let submitted = rpc(
+            "job_submit",
+            json!({"action":"assign","revision":view["revision"],
+                "arguments":args.to_string(),"apply":false,"token":token.repeat(32)}),
+        );
+        if submitted.get("error").is_some() {
+            return submitted;
+        }
+        let job = submitted["job"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{submitted}"));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = rpc("job_status", json!({"job":job}));
+            if status["running"] == false {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "{status}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let saved_policy =
+        || serde_json::from_slice::<Value>(&fs::read(&policy_file).unwrap()).unwrap();
+    assert_eq!(save(&view, false, "a")["phase"], "saved");
+    original["catalogs"][1]["fakeip"] = json!(false);
+    assert_eq!(saved_policy(), original);
+    assert_eq!(save(&view, true, "b"), json!({"error":"policy_changed"}));
+    let updated = rpc("routing_read", json!({}));
+    assert_eq!(save(&updated, true, "c")["phase"], "saved");
+    original["catalogs"][1]["fakeip"] = json!(true);
+    assert_eq!(saved_policy(), original);
 }
 
 #[test]

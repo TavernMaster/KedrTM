@@ -1,5 +1,5 @@
 use super::{Config, RESPONSE_BOUND, model::Tuple, query, run as journal};
-use crate::{controller, profiles::invalid};
+use crate::{controller, transport::profiles::invalid};
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode, header, uri::Authority};
 use http_body_util::Full;
@@ -118,7 +118,7 @@ pub(crate) fn run(args: &[OsString]) -> io::Result<()> {
     journal(
         &config,
         &policy,
-        || Ok(None),
+        |_| Ok(None),
         controller::journal_device_hints,
     )
 }

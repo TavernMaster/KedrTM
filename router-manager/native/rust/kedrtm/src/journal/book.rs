@@ -1,7 +1,9 @@
+use super::delta::{Batch, Cursor};
 use super::model::{Connection, Tuple, now};
+use crate::catalog::storage;
 use crate::routing::Flow;
-use serde_json::{Value, json};
-use std::collections::VecDeque;
+use serde_json::Value;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
@@ -23,10 +25,42 @@ const TCP_RESET: u8 = 3;
 const CONNECT_ERROR: u8 = 4;
 const FILTERED: u8 = 5;
 
+pub(crate) struct Book {
+    instance: String,
+    table: Mutex<Table>,
+    versions: Mutex<Versions>,
+}
+
 #[derive(Default)]
-pub(crate) struct Book(Mutex<VecDeque<Arc<Entry>>>);
+struct Table {
+    next_id: u64,
+    rows: VecDeque<Arc<Entry>>,
+}
+
+#[derive(Default)]
+struct Versions {
+    revision: u64,
+    floor: u64,
+    known: HashMap<u64, Version>,
+    removed: VecDeque<(u64, u64)>,
+}
+
+struct Version {
+    sampled: u64,
+    changed: u64,
+    counters: Counters,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct Counters {
+    upload: u64,
+    download: u64,
+    phase: u8,
+    ended: u64,
+}
 
 struct Entry {
+    id: u64,
     row: Connection,
     upload: AtomicU64,
     download: AtomicU64,
@@ -37,6 +71,14 @@ struct Entry {
 pub(crate) struct Recorded(Arc<Entry>);
 
 impl Book {
+    pub fn new() -> io::Result<Self> {
+        Ok(Self {
+            instance: storage::uuid()?,
+            table: Mutex::default(),
+            versions: Mutex::default(),
+        })
+    }
+
     pub fn start(
         &self,
         source: SocketAddr,
@@ -46,6 +88,7 @@ impl Book {
         catalog: Option<&str>,
         document: &Value,
     ) -> Recorded {
+        let method = crate::transport::profiles::subscription::parent(method);
         let start = now();
         let tuple = Tuple {
             network: flow.network.clone(),
@@ -93,7 +136,8 @@ impl Book {
         } else {
             vec![label.clone()]
         };
-        let log = Arc::new(Entry {
+        let entry = Entry {
+            id: 0,
             row: Connection {
                 key: tuple.key(),
                 tuple,
@@ -132,8 +176,14 @@ impl Book {
             download: AtomicU64::new(0),
             phase: AtomicU8::new(CONNECTING),
             ended: AtomicU64::new(0),
+        };
+        let mut table = self.table.lock().unwrap();
+        table.next_id += 1;
+        let log = Arc::new(Entry {
+            id: table.next_id,
+            ..entry
         });
-        let mut rows = self.0.lock().unwrap();
+        let rows = &mut table.rows;
         if rows.len() == LIMIT {
             if let Some(index) = rows
                 .iter()
@@ -148,25 +198,104 @@ impl Book {
         Recorded(log)
     }
 
-    pub fn snapshot(&self, generation: &str) -> Value {
-        let entries = self.0.lock().unwrap().iter().cloned().collect::<Vec<_>>();
+    pub fn snapshot(&self, generation: &str, after: Option<&Cursor>) -> Batch {
+        let mut versions = self.versions.lock().unwrap();
+        let entries: Vec<_> = self.table.lock().unwrap().rows.iter().cloned().collect();
+        versions.revision += 1;
+        let revision = versions.revision;
+        for entry in &entries {
+            let counters = entry.counters();
+            let version = versions.known.entry(entry.id).or_insert(Version {
+                sampled: revision,
+                changed: revision,
+                counters,
+            });
+            version.sampled = revision;
+            if version.counters != counters {
+                version.counters = counters;
+                version.changed = revision;
+            }
+        }
+        let mut removed = Vec::new();
+        versions.known.retain(|id, version| {
+            if version.sampled != revision {
+                removed.push((revision, *id));
+                false
+            } else {
+                true
+            }
+        });
+        versions.removed.extend(removed);
+        while versions.removed.len() > LIMIT {
+            versions.floor = versions.removed.pop_front().unwrap().0;
+        }
+        let since = after
+            .filter(|after| {
+                after.instance == self.instance
+                    && (versions.floor..revision).contains(&after.revision)
+            })
+            .map(|after| after.revision);
+        let removed = since.map_or_else(Vec::new, |since| {
+            versions
+                .removed
+                .iter()
+                .filter_map(|&(rev, id)| (rev > since).then_some(id))
+                .collect()
+        });
+        let updates: Vec<_> = entries
+            .into_iter()
+            .filter_map(|entry| {
+                let version = &versions.known[&entry.id];
+                (!since.is_some_and(|since| version.changed <= since))
+                    .then(|| (entry, version.counters))
+            })
+            .collect();
+        drop(versions);
         let time = now();
-        json!({"generation":generation,"flows": entries.iter().map(|entry| entry.row(time)).collect::<Vec<_>>()})
+        let (ids, flows) = updates
+            .into_iter()
+            .map(|(entry, counters)| (entry.id, entry.row(time, &counters)))
+            .unzip();
+        Batch {
+            generation: generation.to_owned(),
+            cursor: Some(Cursor {
+                instance: self.instance.clone(),
+                revision,
+            }),
+            reset: since.is_none(),
+            removed,
+            ids,
+            flows,
+        }
     }
 }
 
 impl Entry {
-    fn row(&self, sampled: f64) -> Connection {
+    fn counters(&self) -> Counters {
+        let phase = self.phase.load(Acquire);
+        Counters {
+            upload: self.upload.load(Relaxed),
+            download: self.download.load(Relaxed),
+            phase,
+            ended: if phase >= CLOSED {
+                self.ended.load(Relaxed)
+            } else {
+                0
+            },
+        }
+    }
+
+    fn row(&self, sampled: f64, counters: &Counters) -> Connection {
         let mut row = self.row.clone();
         row.sampled = sampled;
-        row.upload = self.upload.load(Relaxed);
-        row.download = self.download.load(Relaxed);
-        let phase = self.phase.load(Acquire);
+        row.upload = counters.upload;
+        row.download = counters.download;
+        let phase = counters.phase;
         row.active = matches!(phase, CONNECTING | ESTABLISHED);
         row.last_seen = if row.active {
             sampled
         } else {
-            let end = f64::from_bits(self.ended.load(Relaxed));
+            let end = f64::from_bits(counters.ended);
             end.max(row.first_seen)
         };
         row.state = match phase {
@@ -231,6 +360,79 @@ impl Drop for Recorded {
             self.0.ended.store(now().to_bits(), Relaxed);
             self.0.phase.store(CLOSED, Release);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::delta::NativeJournal;
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn journal_delta_replays_updates_and_resynchronizes_after_restart() {
+        let book = Book::new().unwrap();
+        let flow: Flow = serde_json::from_value(json!({
+            "network": "udp", "destination_port": 7478
+        }))
+        .unwrap();
+        let transfer = book.start(
+            "192.0.2.5:9100".parse().unwrap(),
+            Some("198.51.100.6".parse().unwrap()),
+            &flow,
+            "direct",
+            None,
+            &Value::Null,
+        );
+        transfer.connected();
+        let batch = book.snapshot("g", None);
+        let cursor = batch.cursor.clone().unwrap();
+        let wire = serde_json::to_vec(&batch).unwrap();
+        let legacy: Value = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(legacy["flows"][0]["source_ip"], "192.0.2.5");
+        let mut cache = NativeJournal::default();
+        let mut kernel = Ok(Vec::new());
+        let apply = |cache: &mut NativeJournal, batch, kernel: &mut io::Result<Vec<Connection>>| {
+            cache
+                .sample(Some(batch), kernel, |_| true)
+                .unwrap()
+                .unwrap()
+        };
+        let rows = apply(
+            &mut cache,
+            serde_json::from_slice(&wire).unwrap(),
+            &mut kernel,
+        );
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].active);
+        let idle = book.snapshot("g", Some(&cursor));
+        assert!(idle.flows.is_empty());
+        assert!(apply(&mut cache, idle, &mut kernel)[0].active);
+
+        transfer.upload(120);
+        transfer.download(35);
+        // Dropping a reply cannot move the receiver's cursor forward.
+        assert_eq!(book.snapshot("g", Some(&cursor)).flows[0].upload, 120);
+        let retry = book.snapshot("g", Some(&cursor));
+        let retry_cursor = retry.cursor.clone().unwrap();
+        assert_eq!(apply(&mut cache, retry, &mut kernel)[0].download, 35);
+        drop(transfer);
+        let closed = book.snapshot("g", Some(&retry_cursor));
+        let closed_cursor = closed.cursor.clone().unwrap();
+        let rows = apply(&mut cache, closed, &mut kernel);
+        assert!(!rows[0].active);
+        kernel.as_mut().unwrap().push(rows[0].clone());
+        let unchanged = book.snapshot("g", Some(&closed_cursor));
+        assert!(apply(&mut cache, unchanged, &mut kernel).is_empty());
+        assert!(kernel.as_ref().unwrap().is_empty());
+
+        let removed_id = book.table.lock().unwrap().rows.pop_front().unwrap().id;
+        let removal = book.snapshot("g", Some(&closed_cursor));
+        assert_eq!(removal.removed, [removed_id]);
+        assert!(apply(&mut cache, removal, &mut kernel).is_empty());
+        let restarted = Book::new().unwrap().snapshot("g", Some(&closed_cursor));
+        assert!(restarted.reset);
+        assert!(apply(&mut cache, restarted, &mut kernel).is_empty());
     }
 }
 

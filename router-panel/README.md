@@ -65,10 +65,10 @@ The internal API binds only to `127.0.0.1:9091` and serves no HTML/assets. LuCI 
 ## Files and maintenance
 
 Collector sources are in the Rust journal. The UI build uses
-`web/`, `luci/` and `build/build-luci.cjs`. The build wraps the UI in a LuCI module and
+`web/`, `luci/adapter/` and `scripts/build-luci.cjs`. The build wraps the UI in a LuCI module and
 scopes the CSS under `.router-panel`. The service is `/etc/init.d/router-panel`.
 The RPC adapter is `/usr/libexec/rpcd/luci.router-panel` and its ACL is
-`/usr/share/rpcd/acl.d/luci-app-router-panel.json`. [Rust journal](../router-manager/native/rust/kedrtm/src/journal.rs)
+`/usr/share/rpcd/acl.d/luci-app-router-panel.json`. [Rust journal](../router-manager/native/rust/kedrtm/src/journal/mod.rs)
 
 Rule contents refresh with the 30-second configuration discovery; unchanged SRS are not decompiled again. Attribution is cached with a 16,000-tuple bound. The read-only cache parser supports the installed Bolt/rule-set v1 record format; an unreadable cache degrades to explicit unknown candidates. Matching implements domain/IP alternatives, network/port constraints, logical rules and inversion; unsupported fields stay unknown. For grouped rules attribution is reconstructed from visible destination metadata and list contents, rather than reported per-list by sing-box. Historical contents after a list update and missing destination metadata can limit attribution accuracy.
 
@@ -89,7 +89,7 @@ The Rust integration test replays DNS packets and restores 6,000 connection
 records and 4,000 DNS records through the standalone service.
 [Rust test](../router-manager/native/rust/kedrtm/tests/contracts/legacy_journal.rs)
 
-Set `KEDRTM_QA_URL` and `KEDRTM_QA_SSH` to the test router’s LuCI origin and SSH target. Use `KEDRTM_QA_SSH_KEY` to select an SSH key. `qa/qa-browser.cjs` uses a temporary headless Edge profile and an ephemeral LuCI session created through the existing SSH root connection. The session is destroyed after checking rendering, direct filters, sorting, details, DNS tabs, JavaScript errors, and mobile overflow. No password or session ID is printed. Desktop and mobile screenshots are written to `.build/screenshots/`. Also checked: unauthenticated page shows login, unauthenticated RPC is denied, LAN port 9091 is inaccessible, CSV works, and invalid bridge requests are rejected.
+Set `KEDRTM_QA_URL` and `KEDRTM_QA_SSH` to the test router’s LuCI origin and SSH target. Use `KEDRTM_QA_SSH_KEY` to select an SSH key. `qa/qa-browser.cjs` uses a temporary headless Edge profile and an ephemeral LuCI session created through the existing SSH root connection. The session is destroyed after checking rendering, direct filters, sorting, details, DNS tabs, JavaScript errors, and mobile overflow. No password or session ID is printed. Desktop and mobile screenshots are written to `build/screenshots/`. Also checked: unauthenticated page shows login, unauthenticated RPC is denied, LAN port 9091 is inaccessible, CSV works, and invalid bridge requests are rejected.
 
 The LuCI build changes the standalone `<header>` to `.panel-header` and isolates
 the dashboard stacking context. This prevents the theme's sticky `header` rule

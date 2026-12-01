@@ -1,5 +1,5 @@
 use crate::{
-    Result, digest, file_digest, historical_source, invalid, json_bytes,
+    Result, digest, file_digest, invalid, json_bytes,
     payload::{Payload, arm64, safe_member},
     read_json, write_atomic,
 };
@@ -74,22 +74,19 @@ fn parse_lock(value: &Value, target: &str) -> Result<Lock> {
     Ok(lock)
 }
 
-pub fn fetch(package: &Path, refresh: bool, native_telegram: bool) -> Result<()> {
+pub fn fetch(package: &Path, refresh: bool) -> Result<()> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(async {
             let client = client(Duration::from_secs(60))?;
-            let lock_path = package.join("sources.lock.json");
+            let lock_path = package.join("inputs/sources.lock.json");
             let value = if refresh {
-                refresh_lock(package, &client, native_telegram).await?
+                refresh_lock(&client).await?
             } else {
                 read_json(&lock_path)?
             };
-            let mut lock = parse_lock(&value, "linux/arm64")?;
-            if native_telegram {
-                lock.inputs.retain(|source| !source.file.ends_with(".whl"));
-            }
+            let lock = parse_lock(&value, "linux/arm64")?;
             acquire(&client, lock, &package.join(".cache")).await?;
             if refresh {
                 write_atomic(&lock_path, &json_bytes(&value)?)?;
@@ -107,7 +104,7 @@ fn client(timeout: Duration) -> reqwest::Result<Client> {
 }
 
 pub fn fetch_lab(package: &Path, destination: &Path) -> Result<()> {
-    let path = package.join("lab-inputs.lock.json");
+    let path = package.join("inputs/lab-inputs.lock.json");
     let lock = parse_lock(&read_json(&path)?, "OpenWrt 25.12.6 armsr/armv8")?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -149,7 +146,7 @@ async fn get(client: &Client, url: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-async fn refresh_lock(package: &Path, client: &Client, native_telegram: bool) -> Result<Value> {
+async fn refresh_lock(client: &Client) -> Result<Value> {
     let mut inputs = Vec::new();
     let pattern = regex::Regex::new(r"^([a-fA-F0-9]{64})\s+\*?(.+)$")?;
     for (project, version, file, checksums) in [
@@ -198,51 +195,6 @@ async fn refresh_lock(package: &Path, client: &Client, native_telegram: bool) ->
         }
         inputs.push(input);
     }
-    if native_telegram {
-        let lock_path = package.join("sources.lock.json");
-        if lock_path.try_exists()? {
-            let previous: Value = read_json(&lock_path)?;
-            inputs.extend(
-                previous["inputs"].as_array().into_iter().flatten()
-                    .filter(|entry| entry["file"].as_str().is_some_and(|name| name.ends_with(".whl")))
-                    .cloned(),
-            );
-        }
-        return Ok(json!({"version": 1, "target": "linux/arm64", "inputs": inputs}));
-    }
-    let project = package
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(|| invalid("Missing project directory"))?;
-    let requirements = "telegram-proxy/flowseal/requirements.lock";
-    let archive = historical_source::read(project)?;
-    let requirements = std::str::from_utf8(historical_source::member(&archive, requirements)?)?;
-    for line in requirements.lines().map(str::trim) {
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let (name, version) = line
-            .split_once("==")
-            .ok_or_else(|| invalid("Invalid Flowseal requirement"))?;
-        let url = format!("https://pypi.org/pypi/{name}/{version}/json");
-        let metadata: Value = serde_json::from_slice(&get(client, &url).await?)?;
-        let files = metadata["urls"]
-            .as_array()
-            .ok_or_else(|| invalid("Missing PyPI artifacts"))?;
-        let mut wheels = files.iter().filter(|file| {
-            file["filename"]
-                .as_str()
-                .is_some_and(|name| name.ends_with("-none-any.whl"))
-        });
-        let wheel = wheels
-            .next()
-            .filter(|_| wheels.next().is_none())
-            .ok_or_else(|| invalid(format!("Expected one pure-Python wheel: {name}")))?;
-        inputs.push(json!({
-            "name": name, "version": version, "file": wheel["filename"], "url": wheel["url"],
-            "sha256": wheel["digests"]["sha256"], "metadata_source": url,
-        }));
-    }
     Ok(json!({"version": 1, "target": "linux/arm64", "inputs": inputs}))
 }
 
@@ -263,20 +215,9 @@ fn read_member(reader: impl Read) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub fn add_archives(package: &Path, payload: &mut Payload, native_telegram: bool) -> Result<()> {
-    let mut lock: Value = read_json(&package.join("sources.lock.json"))?;
-    let parsed = parse_lock(&lock, "linux/arm64")?;
-    if native_telegram {
-        lock["inputs"].as_array_mut().unwrap().retain(|source| {
-            source["file"]
-                .as_str()
-                .is_some_and(|name| !name.ends_with(".whl"))
-        });
-    }
-    for input in parsed.inputs {
-        if native_telegram && input.file.ends_with(".whl") {
-            continue;
-        }
+pub fn add_archives(package: &Path, payload: &mut Payload) -> Result<()> {
+    let lock: Value = read_json(&package.join("inputs/sources.lock.json"))?;
+    for input in parse_lock(&lock, "linux/arm64")?.inputs {
         let path = input.path(package);
         input.verify(&path)?;
         let source = File::open(path)?;
@@ -293,30 +234,6 @@ pub fn add_archives(package: &Path, payload: &mut Payload, native_telegram: bool
                 )?;
             }
             "zapret2" => add_zapret(source, &input, payload)?,
-            _ if input.file.ends_with("-none-any.whl") => {
-                let mut archive = ZipArchive::new(source)?;
-                for index in 0..archive.len() {
-                    let mut entry = archive.by_index(index)?;
-                    let name = safe_member(&entry.name()?)?;
-                    if entry.is_dir() {
-                        continue;
-                    }
-                    if !entry.is_file()
-                        || name.ends_with(".so")
-                        || name.ends_with(".pyd")
-                        || name.contains(".data/")
-                    {
-                        return Err(invalid("Expected only pure-Python wheel contents").into());
-                    }
-                    if !name.ends_with(".pyc") && !name.contains("/__pycache__/") {
-                        payload.add(
-                            &format!("opt/telegram-proxy/flowseal/deps/{name}"),
-                            read_member(&mut entry)?,
-                            0o644,
-                        )?;
-                    }
-                }
-            }
             _ => return Err(invalid(format!("Unsupported build archive: {}", input.file)).into()),
         }
     }

@@ -1,5 +1,5 @@
-use super::{Settings, activation, generation, jobs, openwrt, operating, transports};
-use crate::{catalog::storage, policy, process, profiles::invalid};
+use super::{Settings, activation, generation, jobs, openwrt, operating, transports, update};
+use crate::{catalog::storage, policy, process, transport::profiles::invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -52,7 +52,10 @@ fn enabled(settings: &Settings) -> bool {
 }
 
 fn catalog() -> io::Result<Vec<Module>> {
-    serde_json::from_str(include_str!("../../../module-catalog.json")).map_err(io::Error::from)
+    serde_json::from_str(include_str!(
+        "../../../openwrt/defaults/module-catalog.json"
+    ))
+    .map_err(io::Error::from)
 }
 
 fn work(settings: &Settings) -> PathBuf {
@@ -80,6 +83,7 @@ fn module_files(id: &str) -> io::Result<bool> {
     };
     let paths: &[&str] = match id {
         "xray-rust" => &["/usr/libexec/kedrtm/xray-rust"],
+        "vpn" => &["/usr/libexec/kedrtm/xray-lite", "/etc/init.d/kedrtm-vpn"],
         "compat" => &["/usr/libexec/kedrtm/kedrtm-compat"],
         "telegram_ws" if Path::new(process::TELEGRAM_PROGRAM).is_file() => {
             &[process::TELEGRAM_PROGRAM]
@@ -104,8 +108,16 @@ pub(super) fn for_method(method: &Value) -> Option<&'static str> {
         "telegram_ws" => Some("telegram_ws"),
         "warp" => Some("warp"),
         "zapret" => Some("zapret"),
-        "anytls" | "http" | "shadowtls" | "shadowsocks" | "socks" | "ssh" | "trojan" | "vless"
-        | "vmess" => Some("xray-rust"),
+        "anytls"
+        | "http"
+        | "shadowtls"
+        | "shadowsocks"
+        | "socks"
+        | "ssh"
+        | "trojan"
+        | "vless"
+        | "vmess"
+        | crate::transport::profiles::subscription::KIND => Some("xray-rust"),
         _ => None,
     }
 }
@@ -121,7 +133,7 @@ fn uses(settings: &Settings, document: &Value, module: &Module) -> io::Result<bo
         if module.id == "compat"
             && for_method(method) == Some("xray-rust")
             && !transports::standalone_xray(method)
-            && crate::compat::requires_module(&settings.vault, method)?
+            && crate::transport::compat::requires_module(&settings.vault, method)?
         {
             return Ok(true);
         }
@@ -232,6 +244,9 @@ fn live_payloads() -> io::Result<BTreeSet<&'static str>> {
         };
         let Some(exe) = exe.to_str() else { continue };
         match exe.strip_suffix(" (deleted)").unwrap_or(exe) {
+            "/usr/libexec/kedrtm/xray-lite" => {
+                running.insert("vpn");
+            }
             "/usr/libexec/kedrtm/xray-rust" => {
                 running.insert("xray-rust");
             }
@@ -275,13 +290,13 @@ fn package_named<'a>(rows: &'a [Package], name: &str) -> Option<&'a Package> {
     rows.iter().find(|row| row.name == name)
 }
 
-fn newer(installed: &Package, available: &Package) -> io::Result<bool> {
-    if installed.version == available.version {
+pub(super) fn newer(installed: &str, available: &str) -> io::Result<bool> {
+    if installed == available {
         return Ok(false);
     }
     let raw = checked(
         invoke_apk(
-            &["version", "--test", &available.version, &installed.version],
+            &["version", "--test", available, installed],
             Duration::from_secs(4),
         )?,
         "Could not compare APK versions",
@@ -339,6 +354,7 @@ fn list(settings: &Settings, config: &Path) -> io::Result<Value> {
     let names: Vec<_> = names.into_iter().collect();
     let installed = query(&names, true)?;
     let available = query(&names, false)?;
+    let release_modules = update::module_release(settings)?;
     let baseline: Value = storage::read(Path::new(CATALOG))?;
     let desired = policy_or_empty(settings)?;
     let active = active_policy(settings, config)?;
@@ -347,6 +363,9 @@ fn list(settings: &Settings, config: &Path) -> io::Result<Value> {
     for module in modules {
         let current = package_named(&installed, &module.package);
         let latest = package_named(&available, &module.package);
+        if module.id == "vpn" && current.is_none() && latest.is_none() && baseline["vpn"].is_null() {
+            continue;
+        }
         let in_use = live.contains(module.id.as_str())
             || active
                 .as_ref()
@@ -355,9 +374,17 @@ fn list(settings: &Settings, config: &Path) -> io::Result<Value> {
                 .unwrap_or(false)
             || running(settings, &desired, &module)?;
         let upgrade = match (current, latest) {
-            (Some(current), Some(latest)) => newer(current, latest)?,
+            (Some(current), Some(latest)) => newer(&current.version, &latest.version)?,
             _ => false,
         };
+        let mut release_upgrade = None;
+        let version_floor = if upgrade { latest } else { current };
+        if let (Some(current), Some(release)) = (version_floor, &release_modules)
+            && let Some(version) = release.version(&module.package)
+            && newer(&current.version, version)?
+        {
+            release_upgrade = Some(json!({"version":version,"url":release.url(&module.package)}));
+        }
         let (dependency_bytes, additional_dependency_bytes) =
             module
                 .dependencies
@@ -373,7 +400,7 @@ fn list(settings: &Settings, config: &Path) -> io::Result<Value> {
                     }
                 });
         rows.push(json!({
-            "id":module.id,"installed":current,"available":latest,
+            "id":module.id,"installed":current,"available":latest,"release_upgrade":release_upgrade,
             "release_bytes":baseline[&module.id]["bytes"],
             "ram_mib":module.ram_mib,"dependencies":module.dependencies,
             "dependency_bytes":dependency_bytes,"additional_dependency_bytes":additional_dependency_bytes,
@@ -629,7 +656,7 @@ fn change_package(module: &Module, job: &Job) -> io::Result<()> {
                     invalid("Module release changed or is unavailable. Refresh the list.")
                 })?;
             if let Some(old) = current
-                && !newer(old, selected)?
+                && !newer(&old.version, &selected.version)?
             {
                 return Err(invalid("The module repository has no newer release"));
             }

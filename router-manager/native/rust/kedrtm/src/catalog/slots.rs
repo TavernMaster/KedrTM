@@ -1,9 +1,9 @@
-use super::{SOURCE_LIMIT, digest, frame, storage};
-use crate::profiles::invalid;
+use super::{Format, SOURCE_LIMIT, digest, frame, storage};
+use crate::transport::profiles::invalid;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -155,30 +155,63 @@ pub(crate) struct SlotSnapshot {
     pub policy: PathBuf,
 }
 
-pub(crate) fn initialize_generation(
+pub(crate) struct PreparedSlots {
+    pub hashes: Hashes,
+    pub formats: BTreeMap<String, String>,
+}
+
+pub(crate) fn initialize_generation<'a>(
     directory: &Path,
     revision: &str,
-    hashes: BTreeMap<String, String>,
-    formats: BTreeMap<String, String>,
-) -> io::Result<()> {
-    let entries = formats
-        .iter()
-        .map(|(id, format)| Entry {
-            id: id.to_owned(),
-            format: format.to_owned(),
-            size: 0,
-        })
-        .collect::<Vec<_>>();
-    let record = Record {
-        revision: revision.to_owned(),
-        hashes,
-        rule_slots: SlotFormats {
-            formats: Some(formats),
-        },
-        ..Record::default()
-    };
-    Store::open(directory, &record)?.initialize(revision, &entries, &mut io::empty(), true)?;
-    Ok(())
+    catalogs: impl Iterator<Item = io::Result<(&'a str, Format, Vec<u8>)>>,
+    previous: Option<&Path>,
+) -> io::Result<PreparedSlots> {
+    let lock = storage::dir(directory)?;
+    lock.lock()?;
+    let rules = directory.join("rules");
+    storage::mkdirs(&rules)?;
+    let previous = previous
+        .map(|path| path.join("rules"))
+        .filter(|path| storage::dir(path).is_ok());
+    let live = live_stage(directory)?;
+    let mut files = storage::StagedFiles::default();
+    let mut hashes = Hashes::new();
+    let mut formats = BTreeMap::new();
+    for catalog in catalogs {
+        let (id, format, bytes) = catalog?;
+        let format = match format {
+            Format::Source => "source",
+            Format::Binary => "binary",
+            Format::Auto => return Err(invalid(INVALID)),
+        };
+        if hashes.len() >= 4096 || bytes.len() as u64 > SOURCE_LIMIT || hashes.contains_key(id) {
+            return Err(invalid("Invalid working catalog content"));
+        }
+        let name = filename(id, format)?;
+        let hash = digest::sha256(&bytes);
+        let baseline = rules.join(&name);
+        if !previous
+            .as_ref()
+            .is_some_and(|dir| reuse_snapshot(&dir.join(&name), &baseline, &bytes))
+        {
+            files.write_snapshot(&baseline, &bytes)?;
+        }
+        // Only the read-only baselines can share an inode across generations.
+        files.write(&live.path().join(name), &bytes)?;
+        hashes.insert(id.to_owned(), hash);
+        formats.insert(id.to_owned(), format.to_owned());
+    }
+    files.flush()?;
+    storage::sync_dir(&rules)?;
+    publish_initial(directory, live, revision, &hashes)?;
+    Ok(PreparedSlots { hashes, formats })
+}
+
+fn reuse_snapshot(source: &Path, destination: &Path, expected: &[u8]) -> bool {
+    fs::symlink_metadata(source)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().readonly())
+        && storage::bytes(source).is_ok_and(|bytes| bytes == expected)
+        && fs::hard_link(source, destination).is_ok()
 }
 
 pub(crate) fn read_generation_slots(
@@ -196,7 +229,7 @@ pub(crate) fn read_generation_slots(
     let sources = head
         .hashes
         .keys()
-        .map(|id| Ok((id.clone(), store.slot(id)?)))
+        .map(|id| Ok((id.clone(), store.slot_path(id)?)))
         .collect::<io::Result<BTreeMap<_, _>>>()?;
     Ok(SlotSnapshot {
         revision: head.revision,
@@ -227,6 +260,28 @@ pub(super) fn exact_bytes(input: &mut impl Read, size: u64) -> io::Result<Vec<u8
         .read_exact(&mut bytes)
         .map_err(|_| invalid("Incomplete working catalog input"))?;
     Ok(bytes)
+}
+
+fn live_stage(directory: &Path) -> io::Result<tempfile::TempDir> {
+    tempfile::Builder::new()
+        .prefix(".kedr-live-")
+        .tempdir_in(directory)
+}
+
+fn publish_initial(
+    directory: &Path,
+    live: tempfile::TempDir,
+    revision: &str,
+    hashes: &Hashes,
+) -> io::Result<()> {
+    let head = Head {
+        version: 1,
+        revision: revision.to_owned(),
+        hashes: hashes.clone(),
+        update: None,
+    };
+    storage::write_staged(&live.path().join("head.json"), &serde_json::to_vec(&head)?)?;
+    storage::publish_dir(live, &directory.join("live"))
 }
 
 fn entries_valid(entries: &[Entry]) -> io::Result<()> {
@@ -279,6 +334,10 @@ impl<'a> Store<'a> {
 
     pub fn slot(&self, id: &str) -> io::Result<PathBuf> {
         storage::dir(&self.directory.join("live"))?;
+        self.slot_path(id)
+    }
+
+    fn slot_path(&self, id: &str) -> io::Result<PathBuf> {
         Ok(self.live(&filename(id, self.record.format(id))?))
     }
 
@@ -342,7 +401,7 @@ impl<'a> Store<'a> {
         storage::checked(&path, &current.revision, "Working catalog policy changed")?;
         if verify_files {
             for (id, hash) in &current.hashes {
-                storage::checked(&self.slot(id)?, hash, SLOT_CHANGED)?;
+                storage::checked(&self.slot_path(id)?, hash, SLOT_CHANGED)?;
             }
         }
         Ok(current)
@@ -403,14 +462,13 @@ impl<'a> Store<'a> {
             return Err(invalid(CHECKSUM));
         }
         entries_valid(entries)?;
-        let dir = tempfile::Builder::new()
-            .prefix(".kedr-live-")
-            .tempdir_in(self.directory)?;
+        let dir = live_stage(self.directory)?;
+        let mut files = storage::StagedFiles::default();
         let mut formats = BTreeMap::new();
         let mut hashes = Hashes::new();
         for entry in entries {
             let name = filename(&entry.id, &entry.format)?;
-            let bytes = if snapshots {
+            let (bytes, hash) = if snapshots {
                 let hash = self
                     .record
                     .hashes
@@ -419,26 +477,23 @@ impl<'a> Store<'a> {
                     .ok_or_else(|| invalid(CHECKSUM))?;
                 let rules = self.directory.join("rules");
                 storage::dir(&rules)?;
-                storage::checked(
+                let bytes = storage::checked(
                     &rules.join(&name),
                     hash,
                     "Prepared catalog snapshot changed",
-                )?
+                )?;
+                (bytes, hash.clone())
             } else {
-                exact_bytes(input, entry.size)?
+                let bytes = exact_bytes(input, entry.size)?;
+                let hash = digest::sha256(&bytes);
+                (bytes, hash)
             };
-            storage::write(&dir.path().join(name), &bytes)?;
-            hashes.insert(entry.id.clone(), digest::sha256(&bytes));
+            files.write(&dir.path().join(name), &bytes)?;
+            hashes.insert(entry.id.clone(), hash);
             formats.insert(&entry.id, &entry.format);
         }
-        let head = Head {
-            version: 1,
-            revision: revision.to_owned(),
-            hashes,
-            update: None,
-        };
-        storage::write_json(&dir.path().join("head.json"), &head)?;
-        storage::publish_dir(dir, &self.directory.join("live"))?;
+        files.flush()?;
+        publish_initial(self.directory, dir, revision, &hashes)?;
         Ok(json!({"formats":formats}))
     }
 
@@ -694,4 +749,58 @@ pub fn slots(mut input: impl Read, output: impl Write) -> io::Result<()> {
         .map_err(|_| invalid(INVALID))
         .and_then(|request| request.run(&mut input));
     frame::reply(output, result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    #[test]
+    fn reuses_only_matching_read_only_baselines() -> io::Result<()> {
+        let previous = tempfile::tempdir()?;
+        let next = tempfile::tempdir()?;
+        let revision = "1".repeat(64);
+        let catalogs = |changed: &[u8]| {
+            [
+                ("same", b"same".as_slice()),
+                ("changed", changed),
+                ("writable", b"writable".as_slice()),
+            ]
+            .map(|(id, bytes)| Ok((id, Format::Source, bytes.to_vec())))
+            .into_iter()
+        };
+        initialize_generation(previous.path(), &revision, catalogs(b"before"), None)?;
+        let baseline = |root: &Path, file: &str| root.join("rules").join(file);
+        fs::set_permissions(
+            baseline(previous.path(), "writable.json"),
+            fs::Permissions::from_mode(0o600),
+        )?;
+        initialize_generation(
+            next.path(),
+            &revision,
+            catalogs(b"after"),
+            Some(previous.path()),
+        )?;
+        for (file, linked) in [
+            ("same.json", true),
+            ("changed.json", false),
+            ("writable.json", false),
+        ] {
+            let old = fs::metadata(baseline(previous.path(), file))?;
+            let new = fs::metadata(baseline(next.path(), file))?;
+            assert_eq!(old.ino() == new.ino(), linked);
+            assert!(new.permissions().readonly());
+        }
+        let previous_slot = previous.path().join("live/same.json");
+        let next_slot = next.path().join("live/same.json");
+        fs::write(previous_slot, b"modified")?;
+        assert_eq!(fs::read(&next_slot)?, b"same");
+        fs::write(next_slot, b"edited")?;
+        assert_eq!(fs::read(baseline(next.path(), "same.json"))?, b"same");
+        assert_eq!(fs::read(baseline(next.path(), "changed.json"))?, b"after");
+        previous.close()?;
+        assert_eq!(fs::read(baseline(next.path(), "same.json"))?, b"same");
+        Ok(())
+    }
 }

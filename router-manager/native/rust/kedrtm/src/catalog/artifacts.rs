@@ -1,5 +1,5 @@
 use super::{SOURCE_LIMIT, digest, editor, frame, json_text, origins, overlay, storage};
-use crate::{policy, profiles::invalid};
+use crate::{policy, transport::profiles::invalid};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};

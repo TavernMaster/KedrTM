@@ -1,4 +1,5 @@
-use super::super::{Settings, generation, openwrt};
+use super::super::{Settings, openwrt};
+use super::icons::{Icons, Target};
 use crate::{
     catalog::{self, Format, storage},
     policy, routing,
@@ -20,14 +21,17 @@ pub(super) fn pick(value: &Value, keys: &[&str]) -> Value {
 }
 
 pub(super) fn project(settings: &Settings, document: &Value) -> Value {
+    let icons = Icons::load(settings).unwrap_or_default();
+    project_with_icons(settings, document, &icons)
+}
+
+pub(super) fn project_with_icons(settings: &Settings, document: &Value, icons: &Icons) -> Value {
     let mut methods = vec![json!({"id":"direct","label":"DIRECT","kind":"direct","enabled":true})];
-    methods.extend(
-        document["methods"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| pick(row, &["id", "label", "kind", "enabled"])),
-    );
+    methods.extend(document["methods"].as_array().unwrap().iter().map(|row| {
+        let mut view = pick(row, &["id", "label", "kind", "enabled"]);
+        icons.project(Target::Proxy, row, &mut view);
+        view
+    }));
     let mut selected = HashMap::new();
     for (index, row) in document["assignments"]
         .as_array()
@@ -42,6 +46,7 @@ pub(super) fn project(settings: &Settings, document: &Value) -> Value {
         }
     }
     let metadata = Metadata::load(settings);
+    let revisions = policy::routing_revisions(document);
     let mut items = Vec::new();
     for row in document["catalogs"].as_array().unwrap() {
         let id = row["id"].as_str().unwrap();
@@ -70,14 +75,10 @@ pub(super) fn project(settings: &Settings, document: &Value) -> Value {
             rank
         };
         let custom = row["user_created"] == true || id.starts_with("list_");
+        icons.project(Target::Rule, row, &mut view);
         let descriptor = view.as_object_mut().unwrap();
-        if let Some(icon) = row["icon"].as_str() {
-            descriptor.insert(
-                "icon_sha256".to_owned(),
-                json!(generation::hash(icon.as_bytes())),
-            );
-        }
         descriptor.extend(Map::from_iter([
+            ("routing_revision".to_owned(), json!(revisions[id])),
             ("scope".to_owned(), json!(SCOPES[display_rank])),
             ("ownership_scope".to_owned(), json!(SCOPES[rank])),
             ("address_stats".to_owned(), counts),

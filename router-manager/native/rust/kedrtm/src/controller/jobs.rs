@@ -1,17 +1,19 @@
 use super::{Settings, activation, generation, luci, transports};
 use crate::catalog::{digest, storage};
-use crate::{policy, profiles::invalid};
+use crate::{policy, transport::profiles::invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::collections::HashSet;
+use std::ffi::CString;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::{
-    fs::{DirBuilderExt, OpenOptionsExt},
-    process::CommandExt,
-};
+use std::os::unix::{fs::OpenOptionsExt, process::CommandExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+mod queue;
+pub(super) use queue::resume;
 
 const MAX_JOB: u64 = 6 << 20;
 const MAX_EDITS: usize = 4096;
@@ -52,17 +54,18 @@ impl Request {
         let args = self.arguments.as_object().ok_or_else(invalid)?;
         let output = match self.action.as_str() {
             "apply" if args.is_empty() => Vec::new(),
-            "assign" if args.len() == 1 => args
-                .get("operations")
-                .and_then(Value::as_array)
-                .filter(|rows| !rows.is_empty() && rows.len() <= MAX_EDITS)
-                .filter(|rows| {
-                    rows.iter().all(|row| {
-                        matches!(row["operation"].as_str(), Some("assign" | "unassign_rule"))
-                    })
-                })
-                .ok_or_else(invalid)?
-                .clone(),
+            "assign"
+                if args
+                    .keys()
+                    .all(|key| matches!(key.as_str(), "operations" | "expected")) =>
+            {
+                args.get("operations")
+                    .and_then(Value::as_array)
+                    .filter(|rows| !rows.is_empty() && rows.len() <= MAX_EDITS)
+                    .filter(|rows| rows.iter().all(policy::is_routing_edit))
+                    .ok_or_else(invalid)?
+                    .clone()
+            }
             "dns"
                 if args
                     .keys()
@@ -101,7 +104,55 @@ impl Request {
             }
             _ => return Err(invalid()),
         };
+        if self.action == "assign"
+            && let Some(expected) = args.get("expected")
+        {
+            let touched = output
+                .iter()
+                .map(|row| row["catalog"].as_str().filter(|id| policy::valid_id(id)))
+                .collect::<Option<HashSet<_>>>()
+                .ok_or_else(invalid)?;
+            let expected = expected.as_object().ok_or_else(invalid)?;
+            if expected.len() != touched.len()
+                || !expected.iter().all(|(id, scope)| {
+                    touched.contains(id.as_str()) && scope.as_str().is_some_and(storage::hash)
+                })
+            {
+                return Err(invalid());
+            }
+        }
         Ok(output)
+    }
+
+    fn accepts_revision(&self, revision: &str, policy_at_commit: &Value) -> bool {
+        if self.revision == revision {
+            return true;
+        }
+        // These actions revalidate their inputs against the policy in the worker.
+        match self.action.as_str() {
+            "rule_create" | "rule_fetch" => return true,
+            "rule_edit" | "rule_edit_path" | "rule_refresh" => {
+                return self.arguments["revision"]
+                    .as_str()
+                    .is_some_and(storage::hash);
+            }
+            "rule_scope" | "rule_merge" => {
+                return self.arguments["expected"]
+                    .as_str()
+                    .is_some_and(storage::hash);
+            }
+            _ => (),
+        }
+        let Some(expected) = self.arguments["expected"]
+            .as_object()
+            .filter(|_| self.action == "assign")
+        else {
+            return false;
+        };
+        let current = policy::routing_revisions(policy_at_commit);
+        expected
+            .iter()
+            .all(|(id, scope)| current.get(id.as_str()).map(String::as_str) == scope.as_str())
     }
 
     fn fingerprint(&self) -> io::Result<String> {
@@ -133,10 +184,16 @@ pub(super) fn rpc(
             .ok_or_else(|| invalid("Invalid KedrTM job request"))?;
         row.remove("ubus_rpc_session");
         match operation {
-            "job_status" if row.len() == 1 => job(settings, file, row.get("job"))?.public(),
+            "job_status" if row.len() == 1 || row.len() == 2 && row.contains_key("phase") => {
+                let previous = row
+                    .get("phase")
+                    .map(|value| value.as_str().ok_or_else(|| invalid("Invalid KedrTM job phase")))
+                    .transpose()?;
+                job(settings, file, row.get("job"))?.observe(previous)
+            }
             "job_lookup" if row.len() == 1 => {
                 let token = checked_id(row.get("token"))?;
-                let Some(entry) = optional::<Value>(&token_path(settings, token))? else {
+                let Some(entry) = queue::lookup(settings, token)? else {
                     return Ok(json!({"found":false}));
                 };
                 let mut found = job(settings, file, entry.get("job"))?.public()?;
@@ -172,7 +229,13 @@ pub(super) fn rpc(
             _ => Err(invalid("Invalid KedrTM job request")),
         }
     })();
-    let reply = result.unwrap_or_else(|error| json!({"error":error.to_string()}));
+    let reply = result.unwrap_or_else(|error| {
+        if error.kind() == io::ErrorKind::WouldBlock {
+            json!({"error":"operation_busy"})
+        } else {
+            json!({"error":error.to_string()})
+        }
+    });
     serde_json::to_writer(&mut output, &reply)?;
     writeln!(output)
 }
@@ -199,79 +262,12 @@ fn token_path(settings: &Settings, token: &str) -> PathBuf {
         .join(format!("{token}.json"))
 }
 
-fn duplicate(
-    settings: &Settings,
-    file: &Path,
-    token: &str,
-    fingerprint: &str,
-) -> io::Result<Option<Value>> {
-    let Some(saved) = optional::<Value>(&token_path(settings, token))? else {
-        return Ok(None);
-    };
-    if saved["fingerprint"] != fingerprint {
-        return Err(invalid("Job token was reused for another operation"));
-    }
-    let found = job(settings, file, saved.get("job"))?;
-    let status: Value = storage::read(&found.path("status.json"))?;
-    Ok(Some(
-        json!({"job":found.id,"phase":status["phase"],"duplicate":true}),
-    ))
-}
-
 fn submit(settings: &Settings, file: &Path, token: &str, request: Request) -> io::Result<Value> {
     request.edits()?;
-    let fingerprint = request.fingerprint()?;
-    if let Some(found) = duplicate(settings, file, token, &fingerprint)? {
-        return Ok(found);
-    }
-    storage::mkdirs(&settings.jobs_root.join("tokens"))?;
-    let lock = policy::acquire_lock(&settings.job_lock, None)?;
-    super::operating::require_terminal(settings, file)?;
-    if let Some(found) = duplicate(settings, file, token, &fingerprint)? {
-        return Ok(found);
-    }
-    let active = settings.jobs_root.join("active.json");
-    if let Some(current) = optional::<Value>(&active)? {
-        let prior = job(settings, file, current.get("job"))?;
-        let status: Value = storage::read(&prior.path("status.json"))?;
-        let phase = status["phase"].as_str().unwrap_or_default();
-        if matches!(phase, "queued" | "preparing") {
-            prior.phase("rejected", json!({"reason":"worker_stopped_before_commit"}))?;
-        } else if !terminal(phase) {
-            return Err(invalid("Previous job requires recovery"));
-        }
-    }
-    let (raw, _) = policy::load_file(&settings.policy)?;
-    if generation::hash(&raw) != request.revision {
-        return Err(invalid("Policy changed; preview again"));
-    }
-    if request.apply
-        && activation::dispatch(settings, file, "status", None, None)?["running"] != true
-    {
-        return Err(invalid("Active KedrTM ownership is required"));
-    }
-    let id = storage::uuid()?;
-    let job = Job {
-        settings,
-        control: file,
-        id: &id,
-    };
-    DirBuilder::new().mode(0o700).create(job.path(""))?;
-    storage::write_json(&job.path("request.json"), &request)?;
-    job.phase("queued", json!({}))?;
-    storage::write_json(&active, &json!({"job":id}))?;
-    storage::create_json(
-        &token_path(settings, token),
-        &json!({"job":id,"fingerprint":fingerprint}),
-    )?;
-    if let Err(error) = job.launch("run", &lock) {
-        job.phase("launch_failed", json!({"reason":"operation_failed"}))?;
-        return Err(error);
-    }
-    Ok(json!({"job":id,"phase":"queued"}))
+    queue::submit(settings, file, token, request)
 }
 
-fn terminal(phase: &str) -> bool {
+pub(super) fn terminal(phase: &str) -> bool {
     matches!(
         phase,
         "applied" | "saved" | "ready" | "unchanged" | "rolled_back" | "rejected" | "launch_failed"
@@ -308,24 +304,83 @@ impl Job<'_> {
         Ok(())
     }
 
+    fn observe(&self, previous: Option<&str>) -> io::Result<Value> {
+        // Register before reading the status so an atomic replacement cannot be missed.
+        let watch = previous.and_then(|_| self.watch_status().ok());
+        let mut status = self.public()?;
+        let mut wait_for_phase = previous.is_none() || watch.is_some();
+        if let (Some(previous), Some(watch)) = (previous, watch)
+            && status["phase"] == previous
+            && status["running"] == true
+            && !terminal(previous)
+        {
+            let mut event = libc::pollfd {
+                fd: watch.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: event points to one initialized pollfd. The descriptor stays open.
+            wait_for_phase = unsafe { libc::poll(&raw mut event, 1, 750) } >= 0;
+            status = self.public()?;
+        }
+        status["wait_for_phase"] = json!(wait_for_phase);
+        Ok(status)
+    }
+
+    fn watch_status(&self) -> io::Result<OwnedFd> {
+        let path = self.path("status.json");
+        let name = CString::new(path.as_os_str().as_encoded_bytes())?;
+        // SAFETY: inotify_init1 takes flags and returns an owned descriptor on success.
+        let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: The successful inotify descriptor belongs to this call.
+        let watch = unsafe { OwnedFd::from_raw_fd(fd) };
+        // An atomic replacement removes the watched inode's link at this path.
+        // SAFETY: name is a valid, NUL-terminated path and watch is open.
+        let result = unsafe {
+            libc::inotify_add_watch(
+                watch.as_raw_fd(),
+                name.as_ptr(),
+                libc::IN_ATTRIB | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_DONT_FOLLOW,
+            )
+        };
+        if result < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(watch)
+    }
+
     fn public(&self) -> io::Result<Value> {
-        let status: Value = storage::read(&self.path("status.json"))?;
+        let path = self.path("status.json");
+        let mut status: Value = storage::read(&path)?;
+        milestone("job_status_read");
         let active = optional::<Value>(&self.settings.jobs_root.join("active.json"))?;
         let running =
             active.is_some_and(|row| row["job"] == self.id) && held(&self.settings.job_lock)?;
-        let mut phase = status["phase"]
-            .as_str()
-            .ok_or_else(|| invalid("Invalid job status"))?;
-        if !running
-            && matches!(
+        let in_progress = |phase: &str| {
+            matches!(
                 phase,
                 "queued" | "preparing" | "committing" | "applying" | "rolling_back" | "recovering"
             )
-        {
-            phase = "interrupted";
+        };
+        if !running && status["phase"].as_str().is_some_and(in_progress) {
+            // The worker may have saved a terminal receipt before releasing its lock.
+            status = storage::read(&path)?;
+        }
+        let mut phase = status["phase"]
+            .as_str()
+            .ok_or_else(|| invalid("Invalid job status"))?;
+        if !running && in_progress(phase) {
+            phase = if phase == "queued" && queue::includes_head(self.settings, self.id)? {
+                "waiting"
+            } else {
+                "interrupted"
+            };
         }
         Ok(json!({
-            "job":self.id,"phase":phase,"running":running,
+            "job":self.id,"phase":phase,"running":running || phase == "waiting",
             "saved":status["saved"].as_bool().unwrap_or(false),
             "applied":status["applied"].as_bool().unwrap_or(false),
             "structural_verified":status["structural_verified"].as_bool().unwrap_or(false),
@@ -342,6 +397,10 @@ impl Job<'_> {
         self.require_active()?;
         let old: Value = storage::read(&self.path("status.json"))?;
         let phase = old["phase"].as_str().unwrap_or_default();
+        if matches!(phase, "waiting" | "queued") && queue::includes_head(self.settings, self.id)? {
+            queue::resume(self.settings, self.control)?;
+            return Ok(json!({"job":self.id,"phase":"waiting"}));
+        }
         if terminal(phase) {
             return Ok(json!({"job":self.id,"phase":phase}));
         }
@@ -349,6 +408,9 @@ impl Job<'_> {
         if let Err(error) = self.launch("recover", &lock) {
             storage::write_json(&self.path("status.json"), &old)?;
             return Err(error);
+        }
+        if let Err(error) = queue::resume(self.settings, self.control) {
+            eprintln!("KedrTM job queue: {error}");
         }
         Ok(json!({"job":self.id,"phase":"recovering"}))
     }
@@ -367,14 +429,26 @@ impl Job<'_> {
         let request = storage::read::<Request>(&self.path("request.json"))?;
         let edits = request.edits()?;
         self.phase("preparing", json!({}))?;
+        let routing_job = matches!(request.action.as_str(), "assign" | "rule_unassign");
+        let early_lock = (routing_job
+            || matches!(
+                request.action.as_str(),
+                "rule_create" | "rule_edit" | "rule_edit_path" | "rule_merge" | "rule_scope"
+            ))
+        .then(|| policy::wait_for_lock(&self.settings.policy_lock))
+        .transpose()?;
         let (before, original) = policy::load_file(&self.settings.policy)?;
         let revision = generation::hash(&before);
-        if request.revision != revision {
-            return Err(invalid("Policy changed; preview again"));
+        if !request.accepts_revision(&revision, &original) {
+            return Err(invalid("policy_changed"));
         }
         let mut candidate = original.clone();
-        for edit in edits {
-            policy::apply_edit(&mut candidate, &edit)?;
+        if routing_job {
+            policy::apply_routing_edits(&mut candidate, &edits)?;
+        } else {
+            for edit in edits {
+                policy::apply_edit(&mut candidate, &edit)?;
+            }
         }
         if matches!(
             request.action.as_str(),
@@ -424,13 +498,18 @@ impl Job<'_> {
             content
         };
         let after = generation::hash(&next);
-        let policy_lock = policy::acquire_lock(&self.settings.policy_lock, None)?;
-        let (actual, _) = policy::load_file(&self.settings.policy)?;
-        if generation::hash(&actual) != revision {
-            return Err(invalid("Policy changed before committing"));
-        }
+        let policy_lock = if let Some(lock) = early_lock {
+            lock
+        } else {
+            let lock = policy::wait_for_lock(&self.settings.policy_lock)?;
+            let (actual, _) = policy::load_file(&self.settings.policy)?;
+            if generation::hash(&actual) != revision {
+                return Err(invalid("policy_changed"));
+            }
+            lock
+        };
         let core_lock = (request.apply || retired_method.is_some())
-            .then(|| policy::acquire_lock(&self.settings.core_lock, None))
+            .then(|| policy::wait_for_lock(&self.settings.core_lock))
             .transpose()?;
         if !request.apply
             && let (Some(method), Some(active)) = (
@@ -476,8 +555,8 @@ impl Job<'_> {
         storage::write(&self.path("policy-before.json"), &before)?;
         let draft = self.path("candidate.json");
         storage::write(&draft, &next)?;
-        if checkpoint.previous.is_some() {
-            let ready = generation::prepare(self.settings, &draft)?;
+        if let Some(previous) = checkpoint.previous.as_deref() {
+            let ready = generation::prepare(self.settings, &draft, Some(previous))?;
             checkpoint.generation = Some(checked_id(ready.get("generation"))?.to_owned());
         }
         storage::write_json(&self.path("checkpoint.json"), &checkpoint)?;
@@ -613,9 +692,9 @@ impl Job<'_> {
         let Some(checkpoint) = optional::<Checkpoint>(&self.path("checkpoint.json"))? else {
             return self.phase("rejected", json!({"reason":"worker_stopped_before_commit"}));
         };
-        let policy_lock = policy::acquire_lock(&self.settings.policy_lock, None)?;
+        let policy_lock = policy::wait_for_lock(&self.settings.policy_lock)?;
         let core_lock = (checkpoint.generation.is_some() || checkpoint.retired_method.is_some())
-            .then(|| policy::acquire_lock(&self.settings.core_lock, None))
+            .then(|| policy::wait_for_lock(&self.settings.core_lock))
             .transpose()?;
         self.reconcile(&checkpoint, &policy_lock, core_lock.as_ref(), true)
     }
@@ -690,21 +769,30 @@ pub(super) fn worker(
     action: &str,
     fd: i32,
 ) -> io::Result<()> {
-    if !storage::version(id) || !matches!(action, "run" | "recover") {
+    if !storage::version(id) || !matches!(action, "run" | "recover" | "drain") {
         return Err(invalid("Invalid job worker request"));
     }
-    let _lock = policy::acquire_lock(&settings.job_lock, Some(fd))?;
+    let path = if action == "drain" {
+        queue::dispatch_lock(settings)
+    } else {
+        settings.job_lock.clone()
+    };
+    let lock = policy::acquire_lock(&path, Some(fd))?;
     // SAFETY: acquire_lock verified that this inherited descriptor is open.
     drop(unsafe { OwnedFd::from_raw_fd(fd) });
+    if action == "drain" {
+        return queue::drain(settings, file, lock);
+    }
     let job = Job {
         settings,
         control: file,
         id,
     };
-    job.require_active()?;
     let action = if action == "run" {
+        queue::begin(&job)?;
         job.execute()
     } else {
+        job.require_active()?;
         job.recover()
     };
     if let Err(error) = action {
@@ -725,9 +813,15 @@ pub(super) fn worker(
             } else {
                 "rejected"
             },
-            json!({"reason":if committing { "recovery_unverified" } else if error.to_string()=="duplicate_rule_name" {
-                "duplicate_rule_name"
-            } else { "operation_failed" }}),
+            json!({"reason":if committing { "recovery_unverified" } else if error.kind()==io::ErrorKind::WouldBlock {
+                "operation_busy"
+            } else {
+                match error.to_string().as_str() {
+                    "duplicate_rule_name" => "duplicate_rule_name",
+                    "policy_changed" => "policy_changed",
+                    _ => "operation_failed",
+                }
+            }}),
         )?;
         return Err(error);
     }
@@ -742,7 +836,10 @@ pub(super) fn recover_boot(settings: &Settings, file: &Path) -> io::Result<()> {
     let job = job(settings, file, active.get("job"))?;
     job.require_active()?;
     let status: Value = storage::read(&job.path("status.json"))?;
-    if !terminal(status["phase"].as_str().unwrap_or_default()) {
+    let phase = status["phase"].as_str().unwrap_or_default();
+    if !terminal(phase)
+        && !(matches!(phase, "waiting" | "queued") && queue::includes_head(settings, job.id)?)
+    {
         job.phase("recovering", json!({}))?;
         job.recover()?;
     }
@@ -754,6 +851,14 @@ pub(super) fn launch_worker(
     lock: &File,
     arguments: impl FnOnce(&mut Command),
 ) -> io::Result<()> {
+    spawn_worker(log_path, lock, arguments).map(drop)
+}
+
+fn spawn_worker(
+    log_path: &Path,
+    lock: &File,
+    arguments: impl FnOnce(&mut Command),
+) -> io::Result<std::process::Child> {
     let fd = lock.as_raw_fd();
     let log = OpenOptions::new()
         .create(true)
@@ -779,8 +884,7 @@ pub(super) fn launch_worker(
             Ok(())
         });
     }
-    command.spawn()?;
-    Ok(())
+    command.spawn()
 }
 
 pub(super) fn optional<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {

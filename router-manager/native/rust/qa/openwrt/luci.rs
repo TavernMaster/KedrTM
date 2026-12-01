@@ -46,7 +46,7 @@ fn seed() -> io::Result<Value> {
     ] {
         config[key] = json!(root.join(name));
     }
-    let baseline: Value = serde_json::from_str(include_str!("../baseline-r103.json"))?;
+    let baseline: Value = serde_json::from_str(include_str!("../fixtures/baseline-r103.json"))?;
     let mut policy = baseline["policy"].clone();
     let network = &mut policy["network"];
     network["wan"] = json!("lo");

@@ -1,7 +1,7 @@
 use crate::{
-    EPOCH, Result, USAGE, VERSION, checked_output, digest, file_digest, file_tree,
-    historical_source, inputs, invalid, json_bytes,
-    payload::{Payload, arm64, normalize_text, safe_member, set_mode},
+    EPOCH, Result, USAGE, VERSION, checked_output, digest, file_digest, file_tree, inputs, invalid,
+    json_bytes,
+    payload::{Payload, arm64, safe_member, set_mode},
     read_json, ui, write_atomic,
 };
 use serde::Deserialize;
@@ -20,7 +20,7 @@ pub(crate) const INSTALL: &str = "usr/libexec/kedrtm/";
 pub(crate) const LICENSES: &str = "usr/share/kedrtm/licenses/";
 pub(crate) const SOURCES: &str = "usr/share/kedrtm/sources/";
 pub(crate) const TELEGRAM: &str = "kedrtm-telegram";
-const LEGACY_TELEGRAM_DEPS: &[&str] = &["python3", "libopenssl3"];
+pub(crate) const VPN: &str = "xray-lite";
 pub(crate) const DEPENDENCIES: &[&str] = &[
     "luci-base",
     "uhttpd",
@@ -35,8 +35,6 @@ pub(crate) const DEPENDENCIES: &[&str] = &[
     "ip-full",
     "ca-bundle",
     "tcpdump",
-    "python3",
-    "libopenssl3",
     "kmod-tun",
     "kmod-nft-queue",
     "kmod-nft-tproxy",
@@ -47,14 +45,6 @@ pub(crate) const DEPENDENCIES: &[&str] = &[
     "!luci-app-podkop",
 ];
 
-fn base_dependencies(native_telegram: bool) -> Vec<&'static str> {
-    DEPENDENCIES
-        .iter()
-        .copied()
-        .filter(|name| !native_telegram || !LEGACY_TELEGRAM_DEPS.contains(name))
-        .collect()
-}
-
 struct Options {
     output: PathBuf,
     architecture: String,
@@ -64,7 +54,8 @@ struct Options {
     xray_source: PathBuf,
     compat: PathBuf,
     compat_source: PathBuf,
-    telegram: Option<(PathBuf, PathBuf)>,
+    telegram: (PathBuf, PathBuf),
+    vpn: Option<(PathBuf, PathBuf)>,
     builder: String,
     installer: Option<PathBuf>,
 }
@@ -78,7 +69,7 @@ impl Options {
                 "--components-only" if !audit => audit = true,
                 "--output" | "--architecture" | "--version" | "--wrapper" | "--xray"
                 | "--xray-source" | "--compat" | "--compat-source" | "--builder"
-                | "--installer" | "--telegram" | "--telegram-source"
+                | "--installer" | "--telegram" | "--telegram-source" | "--vpn" | "--vpn-source"
                     if !values.contains_key(&flag) =>
                 {
                     let value = args
@@ -110,17 +101,10 @@ impl Options {
             )
             .into());
         }
-        let telegram = match (
-            values.remove("--telegram"),
-            values.remove("--telegram-source"),
-        ) {
+        let vpn = match (values.remove("--vpn"), values.remove("--vpn-source")) {
             (None, None) => None,
             (Some(binary), Some(source)) => Some((binary.into(), source.into())),
-            _ => {
-                return Err(
-                    invalid("Provide both the Rust Telegram executable and its source").into(),
-                );
-            }
+            _ => return Err(invalid("Provide both the VPN binary and its pinned source").into()),
         };
         let mut take = |key| {
             values
@@ -142,7 +126,11 @@ impl Options {
             xray_source: take("--xray-source")?.into(),
             compat: take("--compat")?.into(),
             compat_source: take("--compat-source")?.into(),
-            telegram,
+            telegram: (
+                take("--telegram")?.into(),
+                take("--telegram-source")?.into(),
+            ),
+            vpn,
         })
     }
 }
@@ -152,45 +140,34 @@ pub fn run(package: &Path, args: impl Iterator<Item = String>) -> Result<()> {
     let manager = package
         .parent()
         .ok_or_else(|| invalid("Missing router-manager directory"))?;
-    let (version, revision) = options.version.split_once("-r").unwrap();
+    let (version, _) = options.version.split_once("-r").unwrap();
     let version: Vec<u32> = version
         .split('.')
         .map(str::parse)
         .collect::<std::result::Result<_, _>>()?;
     let modular = version.as_slice() >= [0, 4, 1].as_slice();
-    let revision: u32 = revision.parse()?;
-    let native_telegram = options.telegram.is_some();
-    if (version.as_slice() > [0, 4, 1].as_slice()
-        || (version.as_slice() == [0, 4, 1].as_slice() && revision >= 9))
-        && !native_telegram
-    {
-        return Err(invalid("Provide the Rust Telegram executable and pinned source for releases starting at 0.4.1-r9").into());
+    if !modular && options.vpn.is_some() {
+        return Err(invalid("The VPN server requires modular packaging").into());
     }
     let destination = &options.output;
     fs::create_dir_all(destination)?;
     let mut payload = Payload::default();
     let receipt = add_components(&mut payload, manager, &options)?;
     add_catalogs(&mut payload, manager)?;
-    if !native_telegram {
-        let project = manager
-            .parent()
-            .ok_or_else(|| invalid("Missing project directory"))?;
-        add_archived_telegram(&mut payload, project)?;
-    }
-    inputs::add_archives(package, &mut payload, native_telegram)?;
+    inputs::add_archives(package, &mut payload)?;
     ui::add(&mut payload, manager, modular)?;
     let (dependencies, modules) = if modular {
-        let catalog = manager.join("native/rust/module-catalog.json");
+        let catalog = manager.join("native/rust/openwrt/defaults/module-catalog.json");
         split(
             &mut payload,
             &catalog,
             destination,
             &options.version,
-            native_telegram,
+            options.vpn.is_some(),
         )?
     } else {
         remove_optional(&destination.join("module-packages"))?;
-        (base_dependencies(native_telegram), BTreeMap::new())
+        (DEPENDENCIES.to_vec(), BTreeMap::new())
     };
     ui::check(&payload, &dependencies)?;
     write_hooks(
@@ -208,7 +185,7 @@ pub fn run(package: &Path, args: impl Iterator<Item = String>) -> Result<()> {
     let mut report = json!({
         "version": options.version, "architecture": options.architecture, "source_date_epoch": EPOCH,
         "payload_sha256": file_digest(&tar)?, "files": payload.files.len(), "license": LICENSE,
-        "dependencies": dependencies, "source_lock_sha256": file_digest(&package.join("sources.lock.json"))?,
+        "dependencies": dependencies, "source_lock_sha256": file_digest(&package.join("inputs/sources.lock.json"))?,
         "native": receipt,
     });
     if !modules.is_empty() {
@@ -253,16 +230,15 @@ fn verify_upstream(source: &Path, pin: &Upstream, patch: Option<&Path>) -> Resul
     }
     let Some(patch) = patch else {
         if !git(source, &["status", "--porcelain", "--untracked-files=all"])?.is_empty() {
-            return Err(
-                invalid("xray-rust must be assembled from pristine upstream source").into(),
-            );
+            return Err(invalid("Expected pristine upstream source").into());
         }
         return Ok(());
     };
     if pin.patch_sha256.as_deref() != Some(file_digest(patch)?.as_str()) {
-        return Err(invalid("Unexpected compatibility patch digest").into());
+        return Err(invalid("Unexpected upstream patch digest").into());
     }
     let baseline = tempfile::tempdir()?;
+    let mut license_links = BTreeSet::new();
     let mut archive = tar::Archive::new(Cursor::new(git(source, &["archive", "HEAD"])?));
     for entry in archive.entries()? {
         let mut entry = entry?;
@@ -271,19 +247,36 @@ fn verify_upstream(source: &Path, pin: &Upstream, patch: Option<&Path>) -> Resul
             continue;
         }
         let path = entry.path()?;
-        safe_member(
+        let name = safe_member(
             path.to_str()
-                .ok_or_else(|| invalid("Non-UTF-8 compatibility source path"))?,
+                .ok_or_else(|| invalid("Non-UTF-8 upstream source path"))?,
         )?;
+        if entry_type.is_symlink()
+            && pin.repository == "https://github.com/undead-undead/xray-lite.git"
+            && let Some(license) = name.strip_prefix("rustls-reality/rustls/")
+            && matches!(license, "LICENSE-APACHE" | "LICENSE-ISC" | "LICENSE-MIT")
+        {
+            let expected = PathBuf::from("..").join(license);
+            let actual = source.join(&name);
+            if entry.link_name()?.as_deref() != Some(expected.as_path())
+                || !fs::read_link(&actual).is_ok_and(|link| link == expected)
+                    && !(fs::symlink_metadata(&actual)?.is_file()
+                        && fs::read_to_string(&actual)? == format!("../{license}"))
+            {
+                return Err(invalid(format!("Unexpected Rustls license link: {name}")).into());
+            }
+            license_links.insert(name);
+            continue;
+        }
         if !(entry_type.is_file() || entry_type.is_dir()) {
             return Err(invalid(format!(
-                "Unexpected compatibility source archive member: {}",
+                "Unexpected upstream source archive member: {}",
                 path.display()
             ))
             .into());
         }
         if !entry.unpack_in(baseline.path())? {
-            return Err(invalid("Compatibility source member escapes its root").into());
+            return Err(invalid("Upstream source member escapes its root").into());
         }
     }
     checked_output(
@@ -294,16 +287,14 @@ fn verify_upstream(source: &Path, pin: &Upstream, patch: Option<&Path>) -> Resul
             .arg(patch),
     )?;
     let expected = file_tree(baseline.path(), |_| true)?;
-    let actual = file_tree(source, |_| true)?;
+    let actual = file_tree(source, |name| !license_links.contains(name))?;
     if expected.keys().ne(actual.keys()) {
-        return Err(
-            invalid("The compatibility source inventory differs from its pinned patch").into(),
-        );
+        return Err(invalid("Upstream source inventory differs from its pinned patch").into());
     }
     for ((name, expected), actual) in expected.iter().zip(actual.values()) {
         if file_digest(expected)? != file_digest(actual)? {
             return Err(invalid(format!(
-                "The compatibility source differs from its pinned patch: {name}"
+                "Upstream source differs from its pinned patch: {name}"
             ))
             .into());
         }
@@ -334,20 +325,34 @@ fn native(path: &Path) -> Result<Vec<u8>> {
 
 fn add_components(payload: &mut Payload, manager: &Path, options: &Options) -> Result<Value> {
     let workspace = manager.join("native/rust");
-    let pin_path = workspace.join("upstream.lock.json");
-    let adapter_path = workspace.join("compat-upstream.lock.json");
+    let pin_path = workspace.join("vendor/xray/upstream.lock.json");
+    let adapter_path = workspace.join("vendor/compat/compat-upstream.lock.json");
     let pin: Upstream = read_json(&pin_path)?;
     let adapter: Upstream = read_json(&adapter_path)?;
+    let xray_patch = pin
+        .patch
+        .as_deref()
+        .map(|name| safe_member(name).map(|name| workspace.join("vendor/xray").join(name)))
+        .transpose()?;
     let patch_name = adapter
         .patch
         .as_deref()
         .ok_or_else(|| invalid("Missing compatibility patch name"))?;
-    let patch = workspace.join(safe_member(patch_name)?);
-    verify_upstream(&options.xray_source, &pin, None)?;
+    let patch = workspace
+        .join("vendor/compat")
+        .join(safe_member(patch_name)?);
+    verify_upstream(&options.xray_source, &pin, xray_patch.as_deref())?;
     verify_upstream(&options.compat_source, &adapter, Some(&patch))?;
 
     let mut sources = BTreeMap::new();
-    for name in ["Cargo.toml", "Cargo.lock", "kedrtm/Cargo.toml"] {
+    for name in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "kedrtm/Cargo.toml",
+        "kedrtm/src/capture/capture.nft",
+        "openwrt/defaults/module-catalog.json",
+        "vendor/xray/upstream.lock.json",
+    ] {
         sources.insert(name.to_owned(), file_digest(&workspace.join(name))?);
     }
     for (name, path) in file_tree(&workspace.join("kedrtm/src"), |name| name.ends_with(".rs"))? {
@@ -369,6 +374,10 @@ fn add_components(payload: &mut Payload, manager: &Path, options: &Options) -> R
             "patch_sha256": adapter.patch_sha256, "features": adapter.features,
         }
     });
+    if let (Some(name), Some(path)) = (&pin.patch, xray_patch) {
+        builds["xray-rust"]["patch_sha256"] = json!(pin.patch_sha256);
+        payload.add(&format!("{SOURCES}{name}"), fs::read(path)?, 0o644)?;
+    }
     let mut binaries = vec![
         ("kedrtm-rust", &options.wrapper),
         ("xray-rust", &options.xray),
@@ -381,7 +390,8 @@ fn add_components(payload: &mut Payload, manager: &Path, options: &Options) -> R
         });
         binaries.push(("kedrtm-package", installer));
     }
-    if let Some((binary, source)) = &options.telegram {
+    {
+        let (binary, source) = &options.telegram;
         let telegram_dir = manager.join("../modules/telegram-proxy");
         let lock = telegram_dir.join("telegram-upstream.lock.json");
         let telegram: Upstream = read_json(&lock)?;
@@ -405,6 +415,49 @@ fn add_components(payload: &mut Payload, manager: &Path, options: &Options) -> R
         )?;
         payload.add(&format!("{SOURCES}{patch_name}"), fs::read(patch)?, 0o644)?;
         binaries.push((TELEGRAM, binary));
+    }
+    if let Some((binary, source)) = &options.vpn {
+        let directory = workspace.join("vendor/vpn");
+        let lock = directory.join("vpn-upstream.lock.json");
+        let vpn: Upstream = read_json(&lock)?;
+        let patch_name = vpn
+            .patch
+            .as_deref()
+            .ok_or_else(|| invalid("Missing VPN source patch"))?;
+        let patch = directory.join(safe_member(patch_name)?);
+        verify_upstream(source, &vpn, Some(&patch))?;
+        let license = fs::read(source.join("LICENSE"))?;
+        builds[VPN] = json!({
+            "upstream": vpn.repository, "commit": vpn.commit,
+            "cargo_lock_sha256": vpn.cargo_lock_sha256, "license": vpn.license,
+            "patch_sha256": vpn.patch_sha256, "license_sha256": digest(&license),
+        });
+        payload.add(&format!("{LICENSES}{VPN}-LICENSE"), license, 0o644)?;
+        payload.source(&lock, &format!("{SOURCES}vpn-upstream.lock.json"), 0o644)?;
+        payload.source(&patch, &format!("{SOURCES}{patch_name}"), 0o644)?;
+        for name in ["LICENSE-APACHE", "LICENSE-ISC", "LICENSE-MIT"] {
+            payload.source(
+                &source.join("rustls-reality").join(name),
+                &format!("{LICENSES}xray-lite-rustls-{name}.txt"),
+                0o644,
+            )?;
+        }
+        for (from, to, mode) in [
+            ("init/kedrtm-vpn", "etc/init.d/kedrtm-vpn", 0o755),
+            (
+                "hotplug/kedrtm-vpn",
+                "etc/hotplug.d/iface/85-kedrtm-vpn",
+                0o755,
+            ),
+            (
+                "firewall/kedrtm-vpn.nft",
+                "usr/share/nftables.d/chain-pre/input_wan/30-kedrtm-vpn.nft",
+                0o644,
+            ),
+        ] {
+            payload.source(&workspace.join("openwrt").join(from), to, mode)?;
+        }
+        binaries.push((VPN, binary));
     }
     for (name, path) in binaries {
         let binary = native(path)?;
@@ -475,53 +528,6 @@ fn stages_current_ui_and_catalogs_from_the_repository() {
     }
 }
 
-pub(crate) fn add_archived_telegram(
-    payload: &mut Payload,
-    project: &Path,
-) -> Result<()> {
-    #[derive(Deserialize)]
-    struct Provenance {
-        core_files: BTreeMap<String, String>,
-    }
-    let sources = historical_source::read(project)?;
-    let member = |name: &str| {
-        historical_source::member(&sources, &format!("telegram-proxy/flowseal/{name}"))
-    };
-    let provenance: Provenance = serde_json::from_slice(member("provenance.json")?)?;
-    for (name, expected) in provenance.core_files {
-        let name = safe_member(&name)?;
-        let data = member(&format!("upstream/{name}"))?;
-        if digest(data) != expected {
-            return Err(invalid(format!("Original Flowseal checksum mismatch: {name}")).into());
-        }
-        payload.add(
-            &format!("opt/telegram-proxy/flowseal/upstream/{name}"),
-            data.to_vec(),
-            0o644,
-        )?;
-    }
-    for name in ["adapter.py", "tg_egress.py"] {
-        payload.add(
-            &format!("opt/telegram-proxy/flowseal/{name}"),
-            normalize_text(std::str::from_utf8(member(name)?)?).into_bytes(),
-            0o644,
-        )?;
-    }
-    payload.add(
-        &format!("{LICENSES}Flowseal-LICENSE"),
-        member("upstream/LICENSE")?.to_vec(),
-        0o644,
-    )?;
-    for name in ["provenance.json", "requirements.lock"] {
-        payload.add(
-            &format!("{SOURCES}Flowseal-{name}"),
-            normalize_text(std::str::from_utf8(member(name)?)?).into_bytes(),
-            0o644,
-        )?;
-    }
-    Ok(())
-}
-
 fn write_hooks(destination: &Path, version: &str, installer: Option<&[u8]>) -> Result<()> {
     for action in [
         "pre-install",
@@ -571,9 +577,16 @@ struct Module {
 
 fn owner(name: &str) -> Option<&'static str> {
     match name {
-        "usr/libexec/kedrtm/xray-rust" | "usr/share/kedrtm/licenses/xray-rust-LICENSE" => {
-            Some("xray-rust")
-        }
+        "usr/libexec/kedrtm/xray-lite"
+        | "etc/init.d/kedrtm-vpn"
+        | "etc/hotplug.d/iface/85-kedrtm-vpn"
+        | "usr/share/nftables.d/chain-pre/input_wan/30-kedrtm-vpn.nft"
+        | "usr/share/kedrtm/sources/vpn-upstream.lock.json"
+        | "usr/share/kedrtm/sources/xray-lite-kedrtm.patch" => Some("vpn"),
+        name if name.starts_with("usr/share/kedrtm/licenses/xray-lite-") => Some("vpn"),
+        "usr/libexec/kedrtm/xray-rust"
+        | "usr/share/kedrtm/licenses/xray-rust-LICENSE"
+        | "usr/share/kedrtm/sources/socks-udp-burst.patch" => Some("xray-rust"),
         "usr/libexec/kedrtm/kedrtm-compat" | "usr/share/kedrtm/licenses/kedrtm-compat-LICENSE" => {
             Some("compat")
         }
@@ -584,12 +597,6 @@ fn owner(name: &str) -> Option<&'static str> {
         | "usr/share/kedrtm/licenses/kedrtm-telegram-LICENSE"
         | "usr/share/kedrtm/sources/telegram-upstream.lock.json"
         | "usr/share/kedrtm/sources/telegram-upstream.patch" => Some("telegram_ws"),
-        name if name.starts_with("opt/telegram-proxy/")
-            || name.starts_with("usr/share/kedrtm/licenses/Flowseal-")
-            || name.starts_with("usr/share/kedrtm/sources/Flowseal-") =>
-        {
-            Some("telegram_ws")
-        }
         _ => None,
     }
 }
@@ -599,17 +606,10 @@ fn split(
     catalog: &Path,
     destination: &Path,
     version: &str,
-    native_telegram: bool,
+    vpn: bool,
 ) -> Result<(Vec<&'static str>, BTreeMap<String, Value>)> {
     let mut catalog: Vec<Module> = read_json(catalog)?;
-    if !native_telegram
-        && let Some(telegram) = catalog.iter_mut().find(|module| module.id == "telegram_ws")
-    {
-        telegram.dependencies = LEGACY_TELEGRAM_DEPS
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect();
-    }
+    catalog.retain(|item| vpn || item.id != "vpn");
     let mut modules = BTreeMap::new();
     let mut packages = BTreeSet::new();
     for item in &catalog {
@@ -672,8 +672,9 @@ fn split(
         .iter()
         .flat_map(|module| module.dependencies.iter().map(String::as_str))
         .collect();
-    let dependencies = base_dependencies(native_telegram)
-        .into_iter()
+    let dependencies = DEPENDENCIES
+        .iter()
+        .copied()
         .filter(|dep| !external.contains(dep))
         .collect();
     Ok((dependencies, baseline))

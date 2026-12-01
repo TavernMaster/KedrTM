@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/undead-undead/xray-lite.git",
+  "tag": "v0.4.6",
+  "commit": "d6525c3d405ef768406f6fc557954d4e2747b72e",
+  "cargo_lock_sha256": "37fb8805485f407ba46c5e4cec7b8efb558022d33aa872855fae373b33876b45",
+  "license": "MIT AND Apache-2.0 AND ISC",
+  "patch": "xray-lite-kedrtm.patch",
+  "patch_sha256": "cc75c2e671679b94accb263de7b1371a9ee7abed1cd6f02567fc7a8afd0457fd"
+}

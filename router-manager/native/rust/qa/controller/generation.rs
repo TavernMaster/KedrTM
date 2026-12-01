@@ -10,6 +10,8 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
+#[cfg(debug_assertions)]
+use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
@@ -17,6 +19,53 @@ use tokio_rustls::TlsAcceptor;
 const SERVER: &str = "proxy.fixture.test";
 const DESTINATION_PORT: u16 = 9443;
 const PAYLOAD: &[u8] = b"through pristine xray";
+
+fn reject_incomplete_generation(controller: &Controller, policy: &Value) -> io::Result<()> {
+    let generations = controller.root.join("core/generations");
+    let existing = fs::read_dir(&generations)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<io::Result<std::collections::HashSet<_>>>()?;
+    let draft = controller.root.join("invalid-candidate.json");
+    let invalid = controller.root.join("invalid-source.json");
+    fs::write(&invalid, b"{")?;
+    let source = Path::new(string(&policy["catalogs"][0], "path")?);
+    let mut document = policy.clone();
+    for index in 0..20 {
+        let id = format!("staged{index}");
+        let path = if index == 19 { &invalid } else { source };
+        document["catalogs"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":id,"path":path,"format":"source"}));
+        document["assignments"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"catalog":id,"method":"direct"}));
+    }
+    write_json(&draft, &document)?;
+    ensure(
+        controller
+            .run("core-prepare", &[draft.to_str().unwrap()])
+            .is_err(),
+        || "An invalid source produced a prepared generation".into(),
+    )?;
+    let mut incomplete = 0;
+    for entry in fs::read_dir(&generations)? {
+        let entry = entry?;
+        if existing.contains(&entry.file_name()) {
+            continue;
+        }
+        let directory = entry.path();
+        incomplete += 1;
+        ensure(
+            fs::read_dir(directory.join("rules"))?.count() >= 17
+                && !directory.join("manifest.json").exists()
+                && !directory.join("live").exists(),
+            || format!("A failed batch published state at {directory:?}"),
+        )?;
+    }
+    ensure(incomplete == 1, || "No staged batch was exercised".into())
+}
 
 fn inspect(controller: &Controller, policy: &Value, dns: SocketAddrV4) -> io::Result<()> {
     let prepared = controller.run("core-prepare", &[])?;
@@ -28,6 +77,28 @@ fn inspect(controller: &Controller, policy: &Value, dns: SocketAddrV4) -> io::Re
             && controller.run("core-inspect", &[generation])? == prepared,
         || format!("Prepared generation differs: {prepared}"),
     )?;
+    let directory = Path::new(string(&prepared, "directory")?);
+    for catalog in policy["catalogs"].as_array().unwrap() {
+        let id = string(catalog, "id")?;
+        let Some(slot) = prepared["slots"][id].as_str().map(Path::new) else {
+            continue;
+        };
+        let original = fs::read(string(catalog, "path")?)?;
+        let baseline = directory.join("rules").join(slot.file_name().unwrap());
+        ensure(
+            fs::read(slot)? == original && fs::read(&baseline)? == original,
+            || format!("Snapshot bytes differ for {id}"),
+        )?;
+        let mut changed = original.clone();
+        changed.push(b'\n');
+        fs::write(slot, changed)?;
+        let rejected = controller.run("core-inspect", &[generation]).is_err();
+        let baseline_intact = fs::read(&baseline)? == original;
+        fs::write(slot, original)?;
+        ensure(rejected && baseline_intact, || {
+            format!("A changed working slot escaped validation or affected the baseline for {id}")
+        })?;
+    }
     let stopped = controller.runtime(&["status"])?;
     ensure(
         stopped["phase"] == "stopped" && stopped["running"] == false,
@@ -41,6 +112,7 @@ fn inspect(controller: &Controller, policy: &Value, dns: SocketAddrV4) -> io::Re
                 && applied["generation"] == generation,
             || format!("Generation did not apply: {applied}"),
         )?;
+        reject_incomplete_generation(controller, policy)?;
         check_dns(dns, "status.fixture.test", LOCAL)?;
         ensure(
             controller.runtime(&["status"])? == applied
@@ -190,6 +262,70 @@ pub(super) fn run(
             .as_u64()
             .and_then(|port| u16::try_from(port).ok())
             .ok_or_else(|| io::Error::other("Invalid SOCKS fixture port"))?;
+        exchange(edge, client.clone())?;
+        let owner = controller
+            .root
+            .join("core/services")
+            .join(&generation)
+            .join("owner.json");
+        let before = fs::read(&owner)?;
+        policy["assignments"][0]["network"] = json!("tcp");
+        write_json(controller.policy(), &policy)?;
+        let next = controller.prepared()?;
+        #[cfg(debug_assertions)]
+        {
+            let mut child = controller
+                .command("core-runtime", &["apply", &next])
+                .env("KEDRTM_TEST_JOB_STOP_AT", "rules_applied")
+                .spawn()?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let state_file = format!("/proc/{}/status", child.id());
+            let reached = loop {
+                if fs::read_to_string(&state_file)
+                    .is_ok_and(|status| status.lines().any(|line| line.starts_with("State:\tT")))
+                {
+                    break true;
+                }
+                if child.try_wait()?.is_some() || Instant::now() >= deadline {
+                    break false;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            };
+            let _ = child.kill();
+            child.wait()?;
+            ensure(reached, || {
+                "Core did not reach the in-place rule switch checkpoint".into()
+            })?;
+            let recovered = controller.runtime(&["recover"])?;
+            ensure(
+                recovered["running"] == true
+                    && recovered["generation"] == generation
+                    && fs::read(&owner)? == before,
+                || {
+                    format!(
+                        "Interrupted rule switch did not restore the plan in the running core: {recovered}"
+                    )
+                },
+            )?;
+        }
+        let active = controller.runtime(&["apply", &next])?;
+        ensure(
+            active["running"] == true
+                && active["generation"] == next
+                && fs::read(&owner)? == before,
+            || {
+                format!(
+                    "Applying the routing policy restarted the core or the xray bundle: {active}"
+                )
+            },
+        )?;
+        exchange(edge, client.clone())?;
+        controller.runtime(&["suspend"])?;
+        let active = controller.runtime(&["boot"])?;
+        ensure(
+            active["running"] == true && active["generation"] == next,
+            || format!("Service restart did not keep the last applied rules: {active}"),
+        )?;
         exchange(edge, client)
     })();
     gate.abort();

@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 
 fn baseline() -> Value {
     let mut fixture: Value =
-        serde_json::from_str(include_str!("../../qa/baseline-r103.json")).unwrap();
+        serde_json::from_str(include_str!("../../qa/fixtures/baseline-r103.json")).unwrap();
     fixture.as_object_mut().unwrap().remove("expected");
     fixture
 }

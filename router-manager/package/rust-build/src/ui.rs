@@ -7,115 +7,81 @@ use std::path::Path;
 
 const RESOURCE: &str = "www/luci-static/resources/";
 
-const UI_MODULES: &[(&str, u32)] = &[
-    ("methods", 83),
-    ("method_editor", 19),
-    ("core_proxy_fields", 1),
-    ("core_proxy_fields", 2),
-    ("dns_editor", 1),
-    ("dns_editor", 2),
-    ("dns_settings", 7),
-    ("jobs", 7),
-    ("service_logos", 3),
-    ("rule_icons", 7),
-    ("proxy_card", 13),
-    ("own_distribution", 62),
-    ("own_catalog", 22),
-    ("catalog_display", 1),
-    ("catalog_display", 4),
-    ("benchmark", 7),
-    ("activation", 4),
+const UI_MODULES: &[(&str, &[u32])] = &[
+    ("dns/dns_editor.js", &[1, 2]),
+    ("dns/dns_settings.js", &[13]),
+    ("icons/rule_icons.js", &[9]),
+    ("icons/service_logos.js", &[3]),
+    ("proxies/benchmark.js", &[7]),
+    ("proxies/core_proxy_fields.js", &[1, 3]),
+    ("proxies/method_editor.js", &[23]),
+    ("proxies/methods.js", &[97]),
+    ("proxies/proxy_card.js", &[18]),
+    ("rules/catalog_display.js", &[1, 4]),
+    ("rules/own_catalog.js", &[33]),
+    ("rules/own_distribution.js", &[75]),
+    ("shell/activation.js", &[10]),
+    ("shell/jobs.js", &[13]),
+    ("shell/operation.js", &[2]),
+    ("shell/vpn.js", &[7]),
 ];
 
-const IMPORTS: &[(&str, &str)] = &[
-    ("routermanager.methods_v77", "routermanager.methods_v83"),
-    (
-        "routermanager.own_distribution_v58",
-        "routermanager.own_distribution_v62",
-    ),
-    (
-        "routermanager.method_editor_v18",
-        "routermanager.method_editor_v19",
-    ),
-    ("routermanager.benchmark_v6", "routermanager.benchmark_v7"),
-    (
-        "routermanager.dns_settings_v5",
-        "routermanager.dns_settings_v7",
-    ),
-    (
-        "routermanager.components.connections_v6",
-        "routermanager.components.connections_v8",
-    ),
-    ("routerpanel.app_v3", "routerpanel.app_v5"),
+// Keep the order used by the installed stylesheet's cascade.
+const STYLES: &[&str] = &[
+    "base.css",
+    "rules.css",
+    "distribution.css",
+    "proxies.css",
+    "journal.css",
+    "modules.css",
+    "vpn.css",
 ];
 
-fn script(payload: &mut Payload, source: &Path, dest: &str, modules: bool) -> Result<()> {
-    let mut data = normalized_text(source)?
-        .replace(
-            "routerpanel/dashboard_v2.html",
-            "routerpanel/dashboard_v3.html",
-        )
-        .replace("routerpanel/style_v2.css", "routerpanel/style_v3.css");
-    for (from, to) in IMPORTS {
-        let pattern = format!("'require {from}");
-        if data.contains(&pattern) {
-            // The module name in a LuCI require directive must end before its alias or quote.
-            let mut updated = String::with_capacity(data.len());
-            for line in data.split_inclusive('\n') {
-                if let Some(rest) = line.strip_prefix(&pattern)
-                    && rest.starts_with(|c: char| c.is_whitespace() || c == '\'')
-                {
-                    updated.push_str("'require ");
-                    updated.push_str(to);
-                    updated.push_str(rest);
-                } else {
-                    updated.push_str(line);
-                }
-            }
-            data = updated;
-        }
-    }
+fn hub_script(source: &Path, modules: bool) -> Result<String> {
+    let mut data = normalized_text(source)?;
     if modules {
         data = data
             .replace(
                 "/* @kedrtm-module-import */",
-                "'require routermanager.modules_v5 as modules';",
+                "'require routermanager.modules_v8 as modules';",
             )
             .replace(
                 "/* @kedrtm-module-tab */",
                 "{ id: 'modules', label: _('Модули'), page: modules },",
             )
-            .replace("kedrtm_v50.css", "kedrtm_v49.css");
+            .replace("kedrtm_v70.css", "kedrtm_v69.css");
     }
-    payload.add(&format!("{RESOURCE}{dest}"), data.into_bytes(), 0o644)
+    Ok(data)
 }
 
 pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
     let luci = manager.join("luci");
     let panel = manager.join("../router-panel/luci");
-    let workspace = manager.join("native/rust");
+    let openwrt = manager.join("native/rust/openwrt");
     let (hub, css) = if modular {
-        ("routermanager/hub_v125", "kedrtm_v49.css")
+        ("routermanager/hub_v159", "kedrtm_v69.css")
     } else {
-        ("routermanager/hub_v126", "kedrtm_v50.css")
+        ("routermanager/hub_v159", "kedrtm_v70.css")
     };
-    script(
-        payload,
-        &luci.join("hub.js"),
-        &format!("view/{hub}.js"),
-        modular,
+    payload.add(
+        &format!("{RESOURCE}view/{hub}.js"),
+        hub_script(&luci.join("shell/hub.js"), modular)?.into_bytes(),
+        0o644,
     )?;
-    payload.source(
-        &luci.join("kedrtm.css"),
+    let mut stylesheet = String::new();
+    for source in STYLES {
+        stylesheet.push_str(&normalized_text(&luci.join("styles").join(source))?);
+    }
+    payload.add(
         &format!("{RESOURCE}routermanager/{css}"),
+        stylesheet.into_bytes(),
         0o644,
     )?;
     if modular {
-        script(
-            payload,
-            &luci.join("modules.js"),
-            "routermanager/modules_v5.js",
-            false,
+        payload.source(
+            &luci.join("shell/modules.js"),
+            &format!("{RESOURCE}routermanager/modules_v8.js"),
+            0o644,
         )?;
     }
     payload.source(
@@ -123,19 +89,31 @@ pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
         &format!("{RESOURCE}routermanager/assets/vless_v2.svg"),
         0o644,
     )?;
-    for (name, version) in UI_MODULES {
-        script(
-            payload,
-            &luci.join(format!("{name}.js")),
-            &format!("routermanager/{name}_v{version}.js"),
-            false,
-        )?;
+    for (source, versions) in UI_MODULES {
+        let name = source.rsplit('/').next().unwrap().trim_end_matches(".js");
+        let data = normalized_text(&luci.join(source))?.into_bytes();
+        for version in *versions {
+            payload.add(
+                &format!("{RESOURCE}routermanager/{name}_v{version}.js"),
+                data.clone(),
+                0o644,
+            )?;
+        }
     }
-    script(
-        payload,
-        &luci.join("generated/connections_v5.js"),
-        "routermanager/components/connections_v8.js",
-        false,
+    let journal = normalized_text(&luci.join("generated/connections_v5.js"))?
+        .replace(
+            "'require routerpanel.app_v3 as panel';",
+            "'require routerpanel.app_v5 as panel';",
+        )
+        .replace(
+            "routerpanel/dashboard_v2.html",
+            "routerpanel/dashboard_v3.html",
+        )
+        .replace("routerpanel/style_v2.css", "routerpanel/style_v3.css");
+    payload.add(
+        &format!("{RESOURCE}routermanager/components/connections_v8.js"),
+        journal.into_bytes(),
+        0o644,
     )?;
     for (from, to) in [
         ("app_v3.js", "app_v5.js"),
@@ -149,8 +127,8 @@ pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
         )?;
     }
     for (source, name) in [
-        (luci.join("acl-kedrtm.json"), "kedrtm"),
-        (panel.join("acl.json"), "router-panel"),
+        (luci.join("rpc/acl-kedrtm.json"), "kedrtm"),
+        (panel.join("adapter/acl.json"), "router-panel"),
     ] {
         payload.source(
             &source,
@@ -167,23 +145,26 @@ pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
         0o644,
     )?;
     for (from, dest) in [
-        ("kedrtm-core-boot", "etc/init.d/kedrtm-core"),
-        ("kedrtm-journal", "etc/init.d/kedrtm-journal"),
-        ("kedrtm-catalog-sync", "etc/init.d/kedrtm-catalog-sync"),
-        ("kedrtm-core-hotplug", "etc/hotplug.d/iface/97-kedrtm-core"),
+        ("init/kedrtm-core-boot", "etc/init.d/kedrtm-core"),
+        ("init/kedrtm-journal", "etc/init.d/kedrtm-journal"),
+        ("init/kedrtm-catalog-sync", "etc/init.d/kedrtm-catalog-sync"),
+        (
+            "hotplug/kedrtm-core-hotplug",
+            "etc/hotplug.d/iface/97-kedrtm-core",
+        ),
     ] {
-        payload.source(&workspace.join("init").join(from), dest, 0o755)?;
+        payload.source(&openwrt.join(from), dest, 0o755)?;
     }
     for name in ["controller.json", "catalog-worker.json"] {
         payload.source(
-            &workspace.join("init").join(name),
+            &openwrt.join("defaults").join(name),
             &format!("usr/share/kedrtm/defaults/{name}"),
             0o644,
         )?;
     }
     for name in ["luci.kedrtm", "luci.router-panel"] {
         payload.source(
-            &workspace.join("rpc").join(name),
+            &openwrt.join("rpc").join(name),
             &format!("usr/libexec/rpcd/{name}"),
             0o755,
         )?;

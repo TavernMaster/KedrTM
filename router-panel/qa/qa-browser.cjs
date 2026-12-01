@@ -40,7 +40,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',...menuPoint});await sleep(200);
   const menuOverlay=await evaluate(`(()=>{const a=document.querySelector('#topmenu a[href$="/services/KedrTM"]').closest('li.dropdown').querySelector(':scope > a');return [...a.parentElement.querySelectorAll('.dropdown-menu a')].map(link=>{const r=link.getBoundingClientRect(),top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {label:link.textContent,visible:r.height>0,uncovered:top===link||link.contains(top)}})})()`);
   if(!menuOverlay.length||menuOverlay.some(x=>!x.visible||!x.uncovered))throw Error('LuCI menu overlapped: '+JSON.stringify(menuOverlay));
-  const screenshots = path.join(__dirname, '../.build/screenshots');
+  const screenshots = path.join(__dirname, '../build/screenshots');
   fs.mkdirSync(screenshots, { recursive: true });
   const menuShot=await call('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(screenshots,'preview-header.png'),Buffer.from(menuShot.data,'base64'));
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});

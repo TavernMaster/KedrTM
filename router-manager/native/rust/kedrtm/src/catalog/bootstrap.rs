@@ -1,6 +1,6 @@
 use super::download;
 use crate::capture::{BYPASS_MARK, DIRECT_MARK};
-use crate::profiles::invalid;
+use crate::transport::profiles::invalid;
 use serde_json::Value;
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::io;

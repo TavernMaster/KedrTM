@@ -1,4 +1,5 @@
 use super::{Row, Validation, check_flag, fields, network, text, valid_id};
+use crate::transport::profiles::subscription;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -29,8 +30,16 @@ pub(super) fn validate<'a>(
             "zapret" => "queue_num strategy dns",
             "telegram_ws" => "socks_port mtproto_port fallback underlay dc_ips",
             "vless" if xray => "dns socks_port",
-            "vless" | "vmess" | "shadowsocks" | "trojan" | "anytls" | "socks" | "http" | "ssh"
-            | "shadowtls" => "dns",
+            "vless"
+            | "vmess"
+            | "shadowsocks"
+            | "trojan"
+            | "anytls"
+            | "socks"
+            | "http"
+            | "ssh"
+            | "shadowtls"
+            | subscription::KIND => "dns",
             _ => return Err("Invalid or duplicate method"),
         };
         if settings == "dns" || xray {

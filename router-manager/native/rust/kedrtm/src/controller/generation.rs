@@ -1,6 +1,9 @@
 use super::{Settings, modules, transports};
 use crate::catalog::{self, Format, SlotSnapshot, storage};
-use crate::{capture, policy, profiles::invalid, routing, xray_config};
+use crate::{
+    capture, policy, routing,
+    transport::{profiles::invalid, xray_config},
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -9,6 +12,7 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const LIMIT: u64 = 8 << 20;
 
@@ -29,6 +33,21 @@ pub(super) fn api_config(directory: &Path, manifest: &Value) -> io::Result<Value
         return Err(invalid("Invalid active core API configuration"));
     }
     serde_json::from_slice(&bytes).map_err(Into::into)
+}
+
+fn read_manifest(settings: &Settings, id: &str) -> io::Result<(PathBuf, Value)> {
+    let directory = settings.generation_path(id)?;
+    storage::dir(&directory)?;
+    let record: Value = storage::read(&directory.join("manifest.json"))?;
+    if record["version"] != 3 || record["generation"] != id {
+        return Err(invalid("Invalid KedrTM Rust generation"));
+    }
+    Ok((directory, record))
+}
+
+pub(super) fn read_api_config(settings: &Settings, id: &str) -> io::Result<Value> {
+    let (directory, record) = read_manifest(settings, id)?;
+    api_config(&directory, &record)
 }
 
 fn addr(network: &Value, host: &str, default: Ipv4Addr, port: &str, fallback: u16) -> SocketAddrV4 {
@@ -53,7 +72,11 @@ pub(super) fn dns_listener(network: &Value) -> SocketAddrV4 {
     )
 }
 
-pub(super) fn prepare(settings: &Settings, candidate: &Path) -> io::Result<Value> {
+pub(super) fn prepare(
+    settings: &Settings,
+    candidate: &Path,
+    previous: Option<&str>,
+) -> io::Result<Value> {
     let (raw, document) = policy::load_file(candidate)?;
     for method in document["methods"]
         .as_array()
@@ -68,9 +91,20 @@ pub(super) fn prepare(settings: &Settings, candidate: &Path) -> io::Result<Value
     let revision = hash(&raw);
     let id = storage::uuid()?;
     let directory = settings.generation_path(&id)?;
+    let previous = previous
+        .map(|id| settings.generation_path(id))
+        .transpose()?;
     storage::mkdirs(directory.parent().unwrap())?;
     DirBuilder::new().mode(0o700).create(&directory)?;
-    create_generation(settings, &id, &directory, &revision, &raw, document)
+    create_generation(
+        settings,
+        &id,
+        &directory,
+        &revision,
+        &raw,
+        document,
+        previous.as_deref(),
+    )
 }
 
 fn create_generation(
@@ -80,40 +114,42 @@ fn create_generation(
     revision: &str,
     raw: &[u8],
     mut document: Value,
+    previous: Option<&Path>,
 ) -> io::Result<Value> {
-    let rules = directory.join("rules");
-    storage::mkdirs(&rules)?;
-    let mut formats = BTreeMap::new();
-    let mut hashes = BTreeMap::new();
-    let mut definitions = HashMap::new();
-    for ident in routing::selected_catalogs(&document) {
-        let item = document["catalogs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|item| item["id"] == ident)
-            .unwrap();
-        let bytes = source(settings, item)?;
-        let (extension, format, kind) = if bytes.starts_with(b"SRS") {
-            ("srs", "binary", Format::Binary)
-        } else {
-            ("json", "source", Format::Source)
-        };
-        let decoded = catalog::decode(&bytes, kind)?;
-        routing::validate_source(&decoded).map_err(invalid)?;
-        storage::write(&rules.join(format!("{ident}.{extension}")), &bytes)?;
-        formats.insert(ident.to_owned(), format.to_owned());
-        hashes.insert(ident.to_owned(), hash(&bytes));
-        definitions.insert(ident.to_owned(), decoded);
-    }
-    let routing = routing::Plan::compile(&document, &definitions).map_err(invalid)?;
+    let local_policy = directory.join("policy.json");
+    // Readers require the manifest, which is published after these files.
+    let mut metadata = storage::StagedFiles::default();
+    metadata.write(&local_policy, raw)?;
+    let mut compiled = HashMap::new();
+    let mut seeds = catalog::Seeds::new(&settings.assets);
+    let selected = routing::selected_catalogs(&document);
+    let catalogs = document["catalogs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| selected.contains(item["id"].as_str().unwrap()))
+        .map(|item| {
+            let id = item["id"].as_str().unwrap();
+            let bytes = source(settings, item, &mut seeds)?;
+            let format = if bytes.starts_with(b"SRS") {
+                Format::Binary
+            } else {
+                Format::Source
+            };
+            let decoded = catalog::decode(&bytes, format)?;
+            let ruleset = routing::RuleSet::compile(&decoded).map_err(invalid)?;
+            compiled.insert(id, Arc::new(ruleset));
+            Ok((id, format, bytes))
+        });
+    let slots = catalog::initialize_generation(directory, revision, catalogs, previous)?;
+    let routing = routing::Plan::compile_resolved(&document, &BTreeMap::new(), |id| {
+        Ok(compiled.get(id).cloned())
+    })
+    .map_err(invalid)?;
     let probed_catalogs = routing
         .probe_groups()
         .map(|group| group.catalog.to_owned())
         .collect::<std::collections::BTreeSet<_>>();
-    let local_policy = directory.join("policy.json");
-    storage::write(&local_policy, raw)?;
-    catalog::initialize_generation(directory, revision, hashes.clone(), formats.clone())?;
 
     let methods = document["methods"].as_array().unwrap();
     let bundled = |method: &Value| {
@@ -149,7 +185,7 @@ fn create_generation(
     }
     let registry = directory.join("listeners.json");
     let registry_bytes = serde_json::to_vec(&json!({"listeners":listeners}))?;
-    storage::write(&registry, &registry_bytes)?;
+    metadata.write(&registry, &registry_bytes)?;
     let network = &document["network"];
     let dns = dns_listener(network);
     // Older policies address the sing-box API on the LAN. The Rust control API is local.
@@ -164,7 +200,7 @@ fn create_generation(
     } else {
         String::new()
     };
-    storage::write(&directory.join("capture.nft"), firewall.as_bytes())?;
+    metadata.write(&directory.join("capture.nft"), firewall.as_bytes())?;
     let token = storage::uuid()?;
     let launch = json!({
         "generation":id,
@@ -174,7 +210,7 @@ fn create_generation(
         "fakeip_cache":settings.fakeip_cache,"listeners":registry,
     });
     let launch_bytes = serde_json::to_vec(&launch)?;
-    storage::write(&directory.join("launch.json"), &launch_bytes)?;
+    metadata.write(&directory.join("launch.json"), &launch_bytes)?;
     let mut digests = BTreeMap::from([
         ("policy.json".to_owned(), revision.to_owned()),
         ("launch.json".to_owned(), hash(&launch_bytes)),
@@ -193,9 +229,10 @@ fn create_generation(
     }
     let manifest = json!({
         "version":3,"generation":id,"policy_revision":revision,"sha256":digests,"api":api,
-        "catalogs":hashes,"rule_slots":{"formats":formats},"proxies":proxied,
+        "catalogs":slots.hashes,"rule_slots":{"formats":slots.formats},"proxies":proxied,
         "probed_catalogs":probed_catalogs,
     });
+    metadata.flush()?;
     storage::create_json(&directory.join("manifest.json"), &manifest)?;
     storage::sync_dir(directory.parent().unwrap())?;
     let prepared = Generation::read(settings, id)?;
@@ -203,7 +240,11 @@ fn create_generation(
     Ok(prepared.summary())
 }
 
-pub(super) fn source(settings: &Settings, item: &Value) -> io::Result<Vec<u8>> {
+pub(super) fn source(
+    settings: &Settings,
+    item: &Value,
+    seeds: &mut catalog::Seeds<'_>,
+) -> io::Result<Vec<u8>> {
     if let Some(path) = item["path"].as_str() {
         return policy::read_regular(&Path::new(path).canonicalize()?, LIMIT);
     }
@@ -211,11 +252,67 @@ pub(super) fn source(settings: &Settings, item: &Value) -> io::Result<Vec<u8>> {
     {
         return Ok(bytes);
     }
-    catalog::seed_catalog(&settings.assets, item)?
+    seeds.get(item)?
         .ok_or_else(|| invalid("A remote catalog requires a working snapshot"))
 }
 
 impl Generation {
+    fn adapter_config(&self, name: &str) -> io::Result<Value> {
+        let mut config: Value = storage::read(&self.directory.join(name))?;
+        // SSH sidecars store the private key beside their settings, under the generation path.
+        if let Some(key) = config.pointer_mut("/proxies/0/private-key")
+            && let Some(path) = key.as_str().map(Path::new)
+            && let Ok(relative) = path.strip_prefix(&self.directory)
+            && let Some(relative) = relative.to_str()
+            && self.record["sha256"].get(relative).is_some()
+        {
+            *key = json!(relative);
+        }
+        Ok(config)
+    }
+
+    pub fn hot_compatible(&self, previous: &Self) -> io::Result<bool> {
+        let left = self.record["sha256"].as_object().unwrap();
+        let right = previous.record["sha256"].as_object().unwrap();
+        let is_proxy = |name: &&String| name.starts_with("proxies/");
+        if left
+            .keys()
+            .filter(is_proxy)
+            .ne(right.keys().filter(is_proxy))
+            || left.get("capture.nft") != right.get("capture.nft")
+            || left.get("listeners.json") != right.get("listeners.json")
+        {
+            return Ok(false);
+        }
+        for name in left.keys().filter(is_proxy) {
+            if left[name] != right[name]
+                && !(name.starts_with("proxies/compat-")
+                    && name.ends_with(".json")
+                    && self.adapter_config(name)? == previous.adapter_config(name)?)
+            {
+                return Ok(false);
+            }
+        }
+        let (_, next) = policy::load_file(&self.slots.policy)?;
+        let (_, before) = policy::load_file(&previous.slots.policy)?;
+        let next_launch = api_config(&self.directory, &self.record)?;
+        let before_launch = api_config(&previous.directory, &previous.record)?;
+        Ok(next["network"] == before["network"]
+            && next["methods"] == before["methods"]
+            && [
+                "control",
+                "transparent",
+                "socks",
+                "dns",
+                "lan_dns",
+                "dns_check_name",
+                "journal",
+                "fakeip_cache",
+            ]
+            .iter()
+            .all(|key| next_launch[*key] == before_launch[*key]))
+    }
+
     pub fn runtime_config(&self) -> io::Result<Value> {
         let mut config = api_config(&self.directory, &self.record)?;
         config["policy"] = json!(self.slots.policy);
@@ -225,12 +322,7 @@ impl Generation {
     }
 
     pub fn read(settings: &Settings, id: &str) -> io::Result<Self> {
-        let directory = settings.generation_path(id)?;
-        storage::dir(&directory)?;
-        let record: Value = storage::read(&directory.join("manifest.json"))?;
-        if record["version"] != 3 || record["generation"] != id {
-            return Err(invalid("Invalid KedrTM Rust generation"));
-        }
+        let (directory, record) = read_manifest(settings, id)?;
         let digests = record["sha256"]
             .as_object()
             .ok_or_else(|| invalid("Missing prepared generation checksums"))?;

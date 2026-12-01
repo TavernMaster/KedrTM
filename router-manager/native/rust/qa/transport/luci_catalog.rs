@@ -24,7 +24,17 @@ fn save(
     token: &str,
 ) -> io::Result<Value> {
     let job = ui.submit(action, revision, &data, false, token)?;
-    ui.wait_job(&job, 14, |row| row["running"] == false)
+    let result = ui.wait_job(&job, 14, |row| row["running"] == false)?;
+    if result["phase"] == "interrupted" {
+        let logs = ui.controller.root.join("jobs").join(&job);
+        return Err(io::Error::other(format!(
+            "{action} interrupted: {result}; status={}; queue={}; worker={}",
+            fs::read_to_string(logs.join("status.json")).unwrap_or_default(),
+            fs::read_to_string(ui.controller.root.join("jobs/queue.json")).unwrap_or_default(),
+            fs::read_to_string(logs.join("worker.log")).unwrap_or_default(),
+        )));
+    }
+    Ok(result)
 }
 
 pub(super) fn editor(ui: &Luci<'_>, path: &Path) -> io::Result<()> {
@@ -71,17 +81,39 @@ pub(super) fn editor(ui: &Luci<'_>, path: &Path) -> io::Result<()> {
             && ui.raw("rule_preview", args)?.get("error").is_some(),
         || format!("Catalog edit did not preserve revision checks: {edited}"),
     )?;
+    let unrelated = save(
+        ui,
+        "rule_create",
+        &initial["revision"],
+        json!({"id":"independent","label":"Independent","field":"domain_suffix","text":"independent.catalog-fixture.test"}),
+        &"37".repeat(16),
+    )?;
+    ensure(unrelated["phase"] == "saved", || {
+        format!("Creation failed after an unrelated policy edit: {unrelated}")
+    })?;
     ensure(
         save(
             ui,
             "rule_scope",
             &edited["revision"],
-            json!({"id":"list_fixture","scope":"category"}),
+            json!({"id":"list_fixture","scope":"category","expected":current["scope_revision"]}),
             &"8".repeat(32),
         )?["saved"]
             == true
             && read(ui, "list_fixture")?["ownership_scope"] == "category",
         || "Catalog scope did not save".into(),
+    )?;
+    let scope_conflict = save(
+        ui,
+        "rule_scope",
+        &edited["revision"],
+        json!({"id":"list_fixture","scope":"service","expected":current["scope_revision"]}),
+        &"38".repeat(16),
+    )?;
+    ensure(
+        scope_conflict["reason"] == "policy_changed"
+            && read(ui, "list_fixture")?["ownership_scope"] == "category",
+        || format!("A stale scope overwrote the same definition: {scope_conflict}"),
     )?;
 
     let mut revision = ui.call("routing_read", json!({}))?["revision"].clone();
@@ -111,22 +143,88 @@ pub(super) fn editor(ui: &Luci<'_>, path: &Path) -> io::Result<()> {
         })?;
         revision = scoped["revision"].clone();
     }
+    let routes = |excluded: &[&str]| {
+        let operations = ["meta", "catalog_meta"].map(|id| json!({
+            "operation":"assign","catalog":id,"network":"tcp","method":"direct","exclude_devices":excluded
+        }));
+        json!({"operations":operations})
+    };
+    let routed = save(ui, "assign", &revision, routes(&[]), &"39".repeat(16))?;
     let merge = ui.call("rule_merge_preview", json!({}))?;
+    let family = &merge["families"][0];
     ensure(
-        merge["families"]
-            == json!([{"id":"meta","members":["meta","catalog_meta"],"compatible":true,"conflicts":[]}]),
+        routed["phase"] == "saved"
+            && merge["families"]
+                .as_array()
+                .is_some_and(|families| families.len() == 1)
+            && family["id"] == "meta"
+            && family["members"] == json!(["meta", "catalog_meta"])
+            && family["compatible"] == true
+            && family["conflicts"] == json!([])
+            && family["routed"] == true
+            && family["revision"]
+                .as_str()
+                .is_some_and(|value| value.len() == 64),
         || format!("Wrong merge preview: {merge}"),
+    )?;
+    let updated = save(
+        ui,
+        "assign",
+        &merge["revision"],
+        routes(&["192.168.47.10"]),
+        &"3a".repeat(16),
+    )?;
+    ensure(updated["phase"] == "saved", || {
+        format!("Could not update both merge input routes: {updated}")
+    })?;
+    let stale = save(
+        ui,
+        "rule_merge",
+        &merge["revision"],
+        json!({"id":"meta","expected":family["revision"]}),
+        &"3b".repeat(16),
+    )?;
+    let merge = ui.call("rule_merge_preview", json!({}))?;
+    let family = &merge["families"][0];
+    ensure(
+        updated["phase"] == "saved"
+            && stale["reason"] == "policy_changed"
+            && family["compatible"] == true,
+        || format!("Merge used a stale plan: {updated}, {stale}, {merge}"),
+    )?;
+    let unrelated = read(ui, "independent")?;
+    let changed = save(
+        ui,
+        "rule_scope",
+        &unrelated["policy_revision"],
+        json!({"id":"independent","scope":"category","expected":unrelated["scope_revision"]}),
+        &"3c".repeat(16),
+    )?;
+    ensure(
+        changed["phase"] == "saved" && changed["revision"] != merge["revision"],
+        || format!("Independent rule did not move the policy revision: {changed}"),
     )?;
     let saved = save(
         ui,
         "rule_merge",
         &merge["revision"],
-        json!({"id":"meta"}),
+        json!({"id":"meta","expected":family["revision"]}),
         &"b".repeat(32),
     )?;
     let merged = read(ui, "meta")?;
+    let policy = read_json(path)?;
+    let merged_routes = policy["assignments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["catalog"] == "meta" || row["catalog"] == "catalog_meta")
+        .collect::<Vec<_>>();
     ensure(
         saved["phase"] == "saved"
+            && merged_routes.len() == 1
+            && merged_routes[0]["catalog"] == "meta"
+            && merged_routes[0]["network"] == "tcp"
+            && merged_routes[0]["exclude_devices"] == json!(["192.168.47.10"])
             && merged["ruleset"]["rules"]
                 .as_array()
                 .is_some_and(|rows| rows.len() == 2),
@@ -259,9 +357,20 @@ pub(super) async fn update(root: &Path, wrapper: &Path, xray: &Path) -> io::Resu
         ui.call("rule_sync_status", json!({}))?["worker_phase"] == "not_started",
         || "New worker appears active before its first update".into(),
     )?;
+    let stale_fetch_revision = sha(&fs::read(&path)?);
+    let other = save(
+        &ui,
+        "rule_create",
+        &json!(stale_fetch_revision),
+        json!({"id":"unrelated","label":"Unrelated","field":"domain_suffix","text":"unrelated.manual-fixture.test"}),
+        &"3d".repeat(16),
+    )?;
+    ensure(other["phase"] == "saved", || {
+        format!("Could not save an independent rule before fetching: {other}")
+    })?;
     let fetching = ui.call(
         "rule_fetch",
-        json!({"id":"local","revision":sha(&fs::read(&path)?),"token":"f".repeat(32)}),
+        json!({"id":"local","revision":stale_fetch_revision,"token":"f".repeat(32)}),
     )?;
     let job = fetching["job"]
         .as_str()
@@ -309,6 +418,48 @@ pub(super) async fn update(root: &Path, wrapper: &Path, xray: &Path) -> io::Resu
             || {
                 format!(
                     "Catalog worker did not complete a live update in the same process: {updated}"
+                )
+            },
+        )?;
+        let current = read(&ui, "local")?;
+        let unrelated = read(&ui, "unrelated")?;
+        let changed = save(
+            &ui,
+            "rule_scope",
+            &unrelated["policy_revision"],
+            json!({"id":"unrelated","scope":"category","expected":unrelated["scope_revision"]}),
+            &"3e".repeat(16),
+        )?;
+        ensure(
+            changed["phase"] == "saved" && changed["revision"] != current["policy_revision"],
+            || format!("Independent scope did not change the policy: {changed}"),
+        )?;
+        *value.write().unwrap() = "third.example.test";
+        let request = json!({"id":"local","revision":current["revision"]});
+        let refreshed = save(
+            &ui,
+            "rule_refresh",
+            &current["policy_revision"],
+            request.clone(),
+            &"3f".repeat(16),
+        )?;
+        let stale = save(
+            &ui,
+            "rule_refresh",
+            &current["policy_revision"],
+            request,
+            &"40".repeat(16),
+        )?;
+        ensure(
+            refreshed["phase"] == "saved"
+                && stale["reason"] == "policy_changed"
+                && read(&ui, "local")?["ruleset"]
+                    .to_string()
+                    .contains("third.example.test")
+                && read(&ui, "unrelated")?["ownership_scope"] == "category",
+            || {
+                format!(
+                    "Manual refresh did not preserve independent changes or reject stale source: {refreshed}, {stale}"
                 )
             },
         )

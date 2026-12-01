@@ -103,7 +103,7 @@ impl Controller {
 }
 
 fn read_baseline() -> io::Result<Value> {
-    let value: Value = serde_json::from_str(include_str!("baseline-r103.json"))?;
+    let value: Value = serde_json::from_str(include_str!("fixtures/baseline-r103.json"))?;
     Ok(value["policy"].clone())
 }
 

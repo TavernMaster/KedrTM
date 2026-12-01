@@ -1,6 +1,6 @@
 use super::{SOURCE_LIMIT, editor, reply};
 use crate::capture::{BYPASS_MARK, zapret_mark};
-use crate::{policy, profiles::invalid};
+use crate::{policy, transport::profiles::invalid};
 use reqwest::{Proxy, Url, redirect};
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};

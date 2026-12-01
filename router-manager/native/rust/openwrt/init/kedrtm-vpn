@@ -1,0 +1,305 @@
+#!/bin/sh /etc/rc.common
+
+START=96
+STOP=09
+USE_PROCD=1
+
+EXTRA_COMMANDS="account check sync_wan listener_port"
+EXTRA_HELP="        account   Prepare the VPN service account
+        check     Validate the VPN settings
+        sync_wan  Update the WAN interface set"
+
+name=kedrtm-vpn
+engine=/usr/libexec/kedrtm/xray-lite
+data=/etc/kedrtm-vpn
+runtime=/var/run/kedrtm-vpn
+allow="$runtime/input-wan.nft"
+lease=kedrtm_vpn_share_ready
+lease_comment=kedrtm-vpn-shared
+
+# Inspect the effective fw4 rule so address and source restrictions are retained.
+find_forward() {
+    nft -s -n -a list chain inet fw4 dstnat_wan 2>/dev/null | awk -v port="$1" '
+        function matches(list,    n,items,i,range) {
+            gsub(/[{} ,]/," ",list)
+            n=split(list,items,/[[:space:]]+/)
+            for(i=1;i<=n;i++) {
+                if(items[i] ~ /^[0-9]+$/ && items[i]+0==port) return 1
+                if(items[i] ~ /^[0-9]+-[0-9]+$/ && split(items[i],range,"-")==2 && port>=range[1]+0 && port<=range[2]+0) return 1
+            }
+            return 0
+        }
+        / dnat (ip|ip6) to / {
+            if (!match($0,/(tcp|th) dport ([0-9]+(-[0-9]+)?|\{[^}]+\})/)) next
+            list=substr($0,RSTART,RLENGTH); sub(/^(tcp|th) dport /,"",list)
+            if (!matches(list)) next
+            count++
+            line=$0; sub(/^[[:space:]]+/,"",line)
+            if (!match(line,/ dnat (ip|ip6) to /)) next
+            predicate=substr(line,1,RSTART-1)
+            family=substr(line,RSTART+6,RLENGTH-10); gsub(/ /,"",family)
+            rest=substr(line,RSTART+RLENGTH); split(rest,fields,/[[:space:]]+/); target=fields[1]
+            handle=$NF
+            if (handle !~ /^[0-9]+$/) next
+            if (family=="ip" && target ~ /^[0-9.]+(:[0-9]+)?$/) {
+                n=split(target,endpoint,":"); address=endpoint[1]; backend=(n==1?port:endpoint[2])
+            } else if (family=="ip6" && target ~ /^\[[0-9a-fA-F:]+\]:[0-9]+$/) {
+                address=target; sub(/^\[/,"",address); sub(/\].*$/,"",address)
+                backend=target; sub(/^.*\]:/,"",backend)
+            } else if (family=="ip6" && target ~ /^[0-9a-fA-F:]+$/) {
+                address=target; backend=port
+            } else next
+            if(backend<1 || backend>65535) next
+            row=handle "|" family "|" address "|" backend "|" predicate
+        }
+        END { if (count>1 || (count==1 && row=="")) print "unsupported"; else if (count==1) print row }
+    '
+}
+
+forward_fields() {
+    IFS='|' read -r forward_handle forward_family forward_ip forward_port forward_match <<EOF
+$1
+EOF
+}
+
+listener_port() {
+    settings || return 1
+    if [ -n "$shared" ]; then
+        local attempt
+        for attempt in 1 2 3 4 5; do
+            if nft get element inet fw4 "$lease" "{ $port }" >/dev/null 2>&1; then
+                printf '%s\n' "$listen_port"
+                return 0
+            fi
+            sleep 1
+        done
+        return 1
+    fi
+    printf '%s\n' "$listen_port"
+}
+
+account() {
+    local gid
+    . /lib/functions.sh
+    gid="$(group_add_next "$name")" || return 1
+    if ! user_exists "$name"; then
+        user_add "$name" "" "$gid" "KedrTM VPN" /var/empty /bin/false || return 1
+    fi
+    [ "$(id -u "$name")" -gt 0 ] && [ "$gid" -gt 0 ] && [ "$(id -g "$name")" = "$gid" ]
+}
+
+settings() {
+    port="$(jsonfilter -i "$data/state.json" -e '@.network.port')" || return 1
+    listen_port="$port"
+    sub_port=
+    sub_host="$(jsonfilter -i "$data/state.json" -e '@.network.subscription_host' 2>/dev/null || true)"
+    if [ -n "$sub_host" ]; then
+        sub_port="$(jsonfilter -i "$data/state.json" -e '@.network.subscription_port')" || return 1
+    fi
+    case "$port" in ''|*[!0-9]*) return 1;; esac
+    case "$sub_port" in *[!0-9]*) return 1;; esac
+    [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 1
+    [ -z "$sub_port" ] || { [ "$sub_port" -ge 1024 ] && [ "$sub_port" -le 65535 ] && [ "$sub_port" != "$port" ]; } || return 1
+    shared="$(find_forward "$port")"
+    if [ "$shared" = unsupported ]; then
+        echo 'The WAN port has overlapping or unsupported forwarding rules' >&2
+        return 1
+    fi
+    if [ -n "$shared" ]; then
+        forward_fields "$shared"
+        case "$forward_family" in
+            ip) forward_target="$forward_ip:$forward_port" ;;
+            ip6) forward_target="[$forward_ip]:$forward_port" ;;
+            *) return 1 ;;
+        esac
+        # Keep the application unprivileged even when the external port is 443.
+        for listen_port in 16443 16444 16445; do
+            [ "$port" != "$listen_port" ] && [ "$sub_port" != "$listen_port" ] && break
+        done
+    elif [ "$port" -lt 1024 ]; then
+        echo 'A VPN port below 1024 needs an existing WAN TCP port forward' >&2
+        return 1
+    fi
+    tcp_ports="$listen_port${sub_port:+, $sub_port}"
+}
+
+check() {
+    settings || return 1
+    set -- -c "$data/engine.json" --users-file "$data/state.json" --public-only
+    [ -z "$shared" ] || set -- "$@" --listen-port "$listen_port" --lan-fallback "$forward_target"
+    [ -z "$sub_port" ] || set -- "$@" --subscription-port "$sub_port"
+    "$engine" "$@" --check >/dev/null
+}
+
+wan_elements() {
+    local interface device list
+    list=
+    . /lib/functions/network.sh
+    network_flush_cache
+    for interface in wan wan6; do
+        network_is_up "$interface" || continue
+        network_get_device device "$interface" || continue
+        case "$device" in ''|lo|*[!a-zA-Z0-9_.:@-]*) continue;; esac
+        case "$list" in *\""$device"\"*) continue;; esac
+        list="$list${list:+, }\"$device\""
+    done
+    [ -z "$list" ] || printf 'elements = { %s };' "$list"
+}
+
+guard() {
+    local mode="$1" uid devices
+    local shared_accept= shared_drop= fallback=
+    uid="$(id -u "$name")" || return 1
+    devices=
+    [ "$mode" = closed ] || devices="$(wan_elements)"
+    if [ -n "$shared" ]; then
+        shared_accept="tcp dport $listen_port ct status dnat ct original proto-dst $port accept"
+        shared_drop="tcp dport $listen_port counter drop"
+        if [ "$mode" = open ]; then
+            fallback="ct direction original $forward_family daddr $forward_ip tcp dport $forward_port fib daddr type unicast oifname != @wan_devices accept"
+        fi
+    fi
+    {
+        if nft list table inet kedrtm_vpn >/dev/null 2>&1; then
+            printf 'delete table inet kedrtm_vpn\n'
+        fi
+        cat <<EOF
+table inet kedrtm_vpn {
+    set wan_devices { type ifname; $devices }
+    chain input {
+        type filter hook input priority -5; policy accept;
+        tcp dport { $tcp_ports } iifname != @wan_devices counter drop
+        $shared_accept
+        $shared_drop
+    }
+    chain output {
+        type filter hook output priority 10; policy accept;
+        meta skuid $uid jump vpn_output
+    }
+    chain vpn_output {
+        ct direction reply oifname @wan_devices tcp sport { $tcp_ports } accept
+        oifname "lo" ip daddr 127.0.0.1 meta l4proto { tcp, udp } th dport 53 accept
+        oifname "lo" ip6 daddr ::1 meta l4proto { tcp, udp } th dport 53 accept
+        fib daddr type local counter reject
+        $fallback
+        ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
+            169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24,
+            192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15,
+            198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 } counter reject
+        ip6 daddr != 2000::/3 counter reject
+        ip6 daddr { 2001::/23, 2001:db8::/32, 2002::/16, 3fff::/20 } counter reject
+        oifname @wan_devices accept
+        counter reject
+    }
+}
+EOF
+    } | nft -f -
+}
+
+sync_wan() {
+    [ -f "$allow" ] || return 0
+    settings || return 0
+    [ "${shared#*|}" = "$(cat "$runtime/shared" 2>/dev/null)" ] || return 0
+    guard open
+}
+
+shared_rule_handle() {
+    nft -s -n -a list chain inet fw4 dstnat_wan 2>/dev/null | awk -v tag="$lease_comment" 'index($0," comment \"" tag "\"") { print $NF; exit }'
+}
+
+clear_lease() {
+    local handle
+    handle="$(shared_rule_handle)"
+    [ -z "$handle" ] || nft delete rule inet fw4 dstnat_wan handle "$handle" >/dev/null 2>&1
+    nft delete set inet fw4 "$lease" >/dev/null 2>&1 || true
+}
+
+watch_shared() {
+    local external_port="$1" internal_port="$2" target="$3" current pid handle previous=
+    trap 'clear_lease; exit 0' INT TERM
+    while [ -f "$allow" ]; do
+        current="$(find_forward "$external_port")"
+        pid="$(ubus call service list '{"name":"kedrtm-vpn"}' | jsonfilter -e '@["kedrtm-vpn"].instances.server.pid')"
+        if [ "${current#*|}" = "$target" ] && [ -n "$pid" ] && \
+            netstat -lntp 2>/dev/null | awk -v port="$internal_port" -v owner="$pid/xray-lite" '$4 ~ (":" port "$") && $7==owner { found=1 } END {exit !found}'; then
+            forward_fields "$current"
+            handle="$(shared_rule_handle)"
+            if [ -z "$handle" ] || [ "$current" != "$previous" ]; then
+                clear_lease
+                nft -f - <<EOF
+add set inet fw4 $lease { type inet_service; flags timeout; }
+insert rule inet fw4 dstnat_wan position $forward_handle $forward_match tcp dport $external_port tcp dport @$lease redirect to :$internal_port comment "$lease_comment"
+EOF
+                previous="$current"
+            fi
+            nft -f - <<EOF
+flush set inet fw4 $lease
+add element inet fw4 $lease { $external_port timeout 6s }
+EOF
+        elif [ -n "$previous" ]; then
+            clear_lease
+            previous=
+        fi
+        sleep 2
+    done
+    clear_lease
+}
+
+start_service() {
+    account && check || return 1
+    mkdir -p "$runtime" || return 1
+    chmod 700 "$runtime" || return 1
+    (umask 077
+        if [ -n "$shared" ]; then
+            printf 'tcp dport %s ct status dnat ct original proto-dst %s counter accept comment "KedrTM shared VPN"\n' "$listen_port" "$port"
+            [ -z "$sub_port" ] || printf 'tcp dport %s counter accept comment "KedrTM subscriptions"\n' "$sub_port"
+        else
+            printf 'tcp dport { %s } counter accept comment "KedrTM VPN"\n' "$tcp_ports"
+        fi > "$allow.new"
+        printf '%s' "${shared#*|}" > "$runtime/shared"
+    ) || return 1
+    guard open || return 1
+    mv "$allow.new" "$allow" || return 1
+    if ! fw4 reload; then
+        rm -f "$allow"
+        guard closed
+        return 1
+    fi
+    set -- "$engine" -c "$data/engine.json" --users-file "$data/state.json" --public-only -l warn
+    [ -z "$shared" ] || set -- "$@" --listen-port "$listen_port" --lan-fallback "$forward_target"
+    [ -z "$sub_port" ] || set -- "$@" --subscription-port "$sub_port"
+    procd_open_instance server
+    procd_set_param command "$@"
+    procd_set_param user "$name"
+    procd_set_param group "$name"
+    procd_set_param respawn 3600 3 5
+    procd_set_param term_timeout 3
+    procd_set_param stderr 1
+    procd_close_instance
+    if [ -n "$shared" ]; then
+        procd_open_instance shared
+        # The long-lived lease worker must not hold the rc.common service lock.
+        procd_set_param command /bin/sh -c '. /etc/init.d/kedrtm-vpn; watch_shared "$@"' \
+            kedrtm-vpn "$port" "$listen_port" "${shared#*|}"
+        procd_set_param respawn 3600 2 5
+        procd_set_param term_timeout 3
+        procd_set_param stderr 1
+        procd_close_instance
+    fi
+}
+
+stop_service() {
+    if [ -f "$allow" ]; then
+        rm -f "$allow"
+        clear_lease
+        settings && guard closed
+        fw4 reload
+    fi
+}
+
+service_stopped() {
+    clear_lease
+    if nft list table inet kedrtm_vpn >/dev/null 2>&1; then
+        nft delete table inet kedrtm_vpn
+    fi
+}

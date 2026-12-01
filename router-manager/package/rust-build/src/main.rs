@@ -1,5 +1,4 @@
 mod check;
-mod historical_source;
 mod inputs;
 mod lab;
 mod payload;
@@ -20,13 +19,14 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-const VERSION: &str = "0.4.1-r12";
+const VERSION: &str = "0.4.1-r73";
 // Fixed timestamp for reproducible archives.
 const EPOCH: u64 = 946_684_800;
-const USAGE: &str = "kedrtm-build fetch [--refresh-lock] [--native-telegram]\n\
+const USAGE: &str = "kedrtm-build fetch [--refresh-lock]\n\
 kedrtm-build stage --output PATH [--architecture ARCH] [--version VERSION] \
 --wrapper PATH --xray PATH --xray-source PATH --compat PATH --compat-source PATH \
---builder IMAGE (--installer PATH | --components-only) [--telegram PATH --telegram-source PATH]\n\
+--builder IMAGE (--installer PATH | --components-only) --telegram PATH --telegram-source PATH \
+[--vpn PATH --vpn-source PATH]\n\
 kedrtm-build check (--stage PATH | --tar PATH | --root PATH)\n\
 kedrtm-build prepare-lab [--directory PATH]\n\
 kedrtm-build lab-console COMMAND\n\
@@ -46,15 +46,13 @@ fn run() -> Result<()> {
     match arguments.next().as_deref() {
         Some("fetch") => {
             let mut refresh = false;
-            let mut native_telegram = false;
             for argument in arguments {
                 match argument.as_str() {
                     "--refresh-lock" if !refresh => refresh = true,
-                    "--native-telegram" if !native_telegram => native_telegram = true,
                     _ => return Err(invalid(USAGE).into()),
                 }
             }
-            inputs::fetch(&package, refresh, native_telegram)
+            inputs::fetch(&package, refresh)
         }
         Some("stage") => stage::run(&package, arguments),
         Some("check") => check::run(arguments),
