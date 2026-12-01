@@ -183,6 +183,7 @@ jobs:
             dependencies=$(jq -er '.dependencies | join(" ")' "$receipt")
             license=$(jq -er .license "$receipt")
             docker run --rm --network none \
+              -e KEDRTM_OUTPUT_OWNER="$(id -u):$(id -g)" \
               -v "$stage:/input:ro" -v "$dest:/out" -v "$GITHUB_WORKSPACE/router-manager/scripts/apk:/recipe:ro" \
               "$APK_BUILDER" sh /recipe/build-apk.sh "$version" "$arch" "$epoch" "$dependencies" "$license"
 

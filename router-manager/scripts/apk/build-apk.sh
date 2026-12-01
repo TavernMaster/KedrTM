@@ -6,6 +6,9 @@ architecture="$2"
 epoch="$3"
 dependencies="$4"
 license="${5:-LicenseRef-KedrTM-Local AND GPL-3.0-or-later AND MIT AND Apache-2.0 AND BSD-3-Clause}"
+if [ -n "${KEDRTM_OUTPUT_OWNER:-}" ]; then
+    trap 'chown -R "$KEDRTM_OUTPUT_OWNER" /out' EXIT
+fi
 mkdir -p /tmp/kedrtm-root /out
 tar -xf /input/payload.tar -C /tmp/kedrtm-root
 set -- apk mkpkg --compat 3.0.0 --compression deflate:9 --xattrs=no \
