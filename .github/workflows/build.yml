@@ -42,6 +42,13 @@ jobs:
               rustup target add --toolchain 1.96.1 aarch64-unknown-linux-gnu && \
               rm -rf /var/lib/apt/lists/*
           DOCKERFILE
+          targets=$KEDRTM_CI_WORK
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            image=$(docker image inspect --format '{{.Id}}' "$BUILDER")
+            targets="$RUNNER_TOOL_CACHE/kedrtm/${image#sha256:}"
+            mkdir -p "$targets"
+          fi
+          echo "KEDRTM_CI_TARGETS=$targets" >> "$GITHUB_ENV"
 
       - name: Check out pinned transport sources
         run: |
@@ -68,9 +75,10 @@ jobs:
       - name: Test and cross-compile Rust binaries
         run: |
           work="$KEDRTM_CI_WORK"
+          targets="$KEDRTM_CI_TARGETS"
           kedr="$GITHUB_WORKSPACE/router-manager/native/rust"
           build="$GITHUB_WORKSPACE/router-manager/package/rust-build"
-          mkdir -p "$work/cargo" "$work/bin"
+          mkdir -p "$targets/cargo" "$work/bin"
 
           cargo_for() {
             local network=$1 source=$2 output=$3
@@ -87,54 +95,56 @@ jobs:
                 --inh-caps +net_raw --ambient-caps +net_raw -- "${command[@]}")
             fi
             docker run --rm --network "$network" "${identity[@]}" \
-              -v "$source:/src:ro" -v "$work/cargo:/cargo" -v "$output:/target" \
+              -v "$source:/src:ro" -v "$targets/cargo:/cargo" -v "$output:/target" \
               -e HOME=/tmp -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target \
-              -e CARGO_BUILD_JOBS=2 -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_PROFILE_TEST_DEBUG=0 \
+              -e CARGO_BUILD_JOBS=3 -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_PROFILE_TEST_DEBUG=0 \
               -e CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
               -e CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS='-C target-feature=+crt-static' \
               -w /src "$BUILDER" "${command[@]}" "$@"
           }
 
-          cargo_for bridge "$build" "$work/target-build" fetch --locked
-          cargo_for bridge "$kedr" "$work/target-kedr" fetch --locked
+          cargo_for bridge "$build" "$targets/target-build" fetch --locked
+          cargo_for bridge "$kedr" "$targets/target-kedr" fetch --locked
           # Cross-compilation also builds procedural macros for the host.
-          cargo_for bridge "$work/xray" "$work/target-xray" fetch --locked
-          cargo_for bridge "$work/vpn" "$work/target-vpn" fetch --locked
-          cargo_for bridge "$work/compat" "$work/target-compat" fetch --locked
-          cargo_for bridge "$work/telegram" "$work/target-telegram" fetch --locked
+          cargo_for bridge "$work/xray" "$targets/target-xray" fetch --locked
+          cargo_for bridge "$work/vpn" "$targets/target-vpn" fetch --locked
+          cargo_for bridge "$work/compat" "$targets/target-compat" fetch --locked
+          cargo_for bridge "$work/telegram" "$targets/target-telegram" fetch --locked
 
           # The package and contract tests use files outside the Cargo workspaces.
-          cargo_for none "$GITHUB_WORKSPACE" "$work/target-build" test --locked --offline \
+          cargo_for none "$GITHUB_WORKSPACE" "$targets/target-build" test --locked --offline \
             --manifest-path router-manager/package/rust-build/Cargo.toml
-          KEDRTM_SOCKET_TESTS=1 cargo_for none "$GITHUB_WORKSPACE" "$work/target-kedr" test --locked --offline \
+          KEDRTM_SOCKET_TESTS=1 cargo_for none "$GITHUB_WORKSPACE" "$targets/target-kedr" test --locked --offline \
             --manifest-path router-manager/native/rust/Cargo.toml -p kedrtm-rust --bin kedrtm-rust --bin kedrtm-package --test contracts
-          cargo_for none "$work/vpn" "$work/target-vpn" test --locked --offline --lib --bin vless-server
-          cargo_for none "$build" "$work/target-build" build --locked --offline
-          cargo_for none "$kedr" "$work/target-kedr" build --locked --offline -p kedrtm-rust --bin kedrtm-rust
+          cargo_for none "$work/vpn" "$targets/target-vpn" test --locked --offline --lib --bin vless-server
+          cargo_for none "$GITHUB_WORKSPACE" "$targets/target-build" build --locked --offline \
+            --manifest-path router-manager/package/rust-build/Cargo.toml
+          cargo_for none "$GITHUB_WORKSPACE" "$targets/target-kedr" build --locked --offline \
+            --manifest-path router-manager/native/rust/Cargo.toml -p kedrtm-rust --bin kedrtm-rust
 
           flags=(--locked --offline --release --target "$TARGET")
           for bin in kedrtm-rust kedrtm-package; do
-            cargo_for none "$kedr" "$work/target-kedr" rustc "${flags[@]}" -p kedrtm-rust --bin "$bin" -- -C relocation-model=static
+            cargo_for none "$kedr" "$targets/target-kedr" rustc "${flags[@]}" -p kedrtm-rust --bin "$bin" -- -C relocation-model=static
           done
-          cargo_for none "$kedr" "$work/target-kedr" rustc "${flags[@]}" -p kedrtm-panel --bin kedrtm-panel -- -C relocation-model=static
-          cargo_for none "$work/vpn" "$work/target-vpn" rustc "${flags[@]}" --bin vless-server -- -C relocation-model=static
-          cargo_for none "$work/xray" "$work/target-xray" rustc "${flags[@]}" -p xray-cli --bin xray-rust -- -C relocation-model=static
+          cargo_for none "$kedr" "$targets/target-kedr" rustc "${flags[@]}" -p kedrtm-panel --bin kedrtm-panel -- -C relocation-model=static
+          cargo_for none "$work/vpn" "$targets/target-vpn" rustc "${flags[@]}" --bin vless-server -- -C relocation-model=static
+          cargo_for none "$work/xray" "$targets/target-xray" rustc "${flags[@]}" -p xray-cli --bin xray-rust -- -C relocation-model=static
           features=$(jq -er '.features | join(",")' "$kedr/vendor/compat/compat-upstream.lock.json")
-          cargo_for none "$work/compat" "$work/target-compat" rustc "${flags[@]}" -p clash-rs --no-default-features \
+          cargo_for none "$work/compat" "$targets/target-compat" rustc "${flags[@]}" -p clash-rs --no-default-features \
             --features "$features" -- -C relocation-model=static
-          cargo_for none "$work/telegram" "$work/target-telegram" rustc "${flags[@]}" --bin tg-ws-proxy -- -C relocation-model=static
+          cargo_for none "$work/telegram" "$targets/target-telegram" rustc "${flags[@]}" --bin tg-ws-proxy -- -C relocation-model=static
 
-          install -m755 "$work/target-kedr/$TARGET/release/"{kedrtm-rust,kedrtm-package,kedrtm-panel} "$work/bin/"
-          install -m755 "$work/target-xray/$TARGET/release/xray-rust" "$work/bin/xray-rust"
-          install -m755 "$work/target-vpn/$TARGET/release/vless-server" "$work/bin/xray-lite"
-          install -m755 "$work/target-compat/$TARGET/release/clash-rs" "$work/bin/kedrtm-compat"
-          install -m755 "$work/target-telegram/$TARGET/release/tg-ws-proxy" "$work/bin/kedrtm-telegram"
+          install -m755 "$targets/target-kedr/$TARGET/release/"{kedrtm-rust,kedrtm-package,kedrtm-panel} "$work/bin/"
+          install -m755 "$targets/target-xray/$TARGET/release/xray-rust" "$work/bin/xray-rust"
+          install -m755 "$targets/target-vpn/$TARGET/release/vless-server" "$work/bin/xray-lite"
+          install -m755 "$targets/target-compat/$TARGET/release/clash-rs" "$work/bin/kedrtm-compat"
+          install -m755 "$targets/target-telegram/$TARGET/release/tg-ws-proxy" "$work/bin/kedrtm-telegram"
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/bin:/bin-out" "$BUILDER" \
             sh -ec 'aarch64-linux-gnu-strip /bin-out/*'
 
       - name: Generate catalog and LuCI resources
         run: |
-          KEDRTM_CATALOG_TOOL="$KEDRTM_CI_WORK/target-kedr/debug/kedrtm-rust" \
+          KEDRTM_CATALOG_TOOL="$KEDRTM_CI_TARGETS/target-kedr/debug/kedrtm-rust" \
             node router-manager/scripts/build-inventory.cjs
           node router-manager/scripts/build-components.cjs
           node router-panel/scripts/build-luci.cjs
@@ -143,22 +153,29 @@ jobs:
         working-directory: router-manager/package
         run: |
           work="$KEDRTM_CI_WORK"
-          tool="$work/target-build/debug/kedrtm-build"
+          targets="$KEDRTM_CI_TARGETS"
           builder=$(docker image inspect --format '{{.Id}}' "$BUILDER")
           output="$GITHUB_WORKSPACE/router-manager/build/ci"
-          "$tool" fetch
+          "$targets/target-build/debug/kedrtm-build" fetch
+
+          package_tool() {
+            docker run --rm --network none --user "$(id -u):$(id -g)" \
+              -v "$GITHUB_WORKSPACE:/src:ro" -v "$work:/work" \
+              -v "$targets/target-build:/build-target:ro" \
+              -w /src/router-manager/package "$BUILDER" /build-target/debug/kedrtm-build "$@"
+          }
 
           for arch in aarch64_cortex-a53 aarch64_generic; do
             stage="$work/stage-$arch"
             dest="$output/$arch"
             mkdir -p "$dest"
-            "$tool" stage --architecture "$arch" --output "$stage" --builder "$builder" \
-              --wrapper "$work/bin/kedrtm-rust" --installer "$work/bin/kedrtm-package" \
-              --xray "$work/bin/xray-rust" --xray-source "$work/xray" \
-              --vpn "$work/bin/xray-lite" --vpn-source "$work/vpn" \
-              --compat "$work/bin/kedrtm-compat" --compat-source "$work/compat" \
-              --telegram "$work/bin/kedrtm-telegram" --telegram-source "$work/telegram"
-            "$tool" check --stage "$stage" | tee "$dest/verification.json"
+            package_tool stage --architecture "$arch" --output "/work/stage-$arch" --builder "$builder" \
+              --wrapper /work/bin/kedrtm-rust --installer /work/bin/kedrtm-package \
+              --xray /work/bin/xray-rust --xray-source /work/xray \
+              --vpn /work/bin/xray-lite --vpn-source /work/vpn \
+              --compat /work/bin/kedrtm-compat --compat-source /work/compat \
+              --telegram /work/bin/kedrtm-telegram --telegram-source /work/telegram
+            package_tool check --stage "/work/stage-$arch" | tee "$dest/verification.json"
 
             receipt="$stage/payload.json"
             version=$(jq -er .version "$receipt")
