@@ -1,0 +1,1708 @@
+{
+  "version": 1,
+  "source_revision": "metacubex-itdog-icons-v1",
+  "catalogs": [
+    {
+      "id": "russia_inside",
+      "label": "Community / russia_inside",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/russia_inside.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/russia_inside.srs",
+      "seed_sha256": "b14105d17273ed6084334bf6fa1a781a5e95d66c2fff1f345c4cd8fe1836dc7b"
+    },
+    {
+      "id": "russia_outside",
+      "label": "Community / russia_outside",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/russia_outside.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/russia_outside.srs",
+      "seed_sha256": "792f961204ca9bd7d7438888e77ab673dc82ebfce82662267cb8181bf04d2a30"
+    },
+    {
+      "id": "ukraine_inside",
+      "label": "Community / ukraine_inside",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/ukraine_inside.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/ukraine_inside.srs",
+      "seed_sha256": "751273b54bc575c92b3a4599abe4205f2d9c7fd4da3e55dd4050b8f6e03d84d9"
+    },
+    {
+      "id": "geoblock",
+      "label": "Community / geoblock",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/geoblock.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/geoblock.srs",
+      "seed_sha256": "2f041e1797e4e8b8ec2b7a816a602b8fe3153bf0b3714d023a62747bf4672b71"
+    },
+    {
+      "id": "block",
+      "label": "Community / block",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/block.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/block.srs",
+      "seed_sha256": "12f30ee95cb5d6d3c0d0ad937b0b6aa2ef04ac1c553c2b048fcad106eec0429f"
+    },
+    {
+      "id": "porn",
+      "label": "Categories / Porn",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-porn.srs",
+      "seed_file": "seeds/porn.srs",
+      "seed_sha256": "4f8fa0051408fbf717095290bb3d95dcc15b1109694e25f5a13106c9b342bae6"
+    },
+    {
+      "id": "youtube",
+      "label": "Community / youtube",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/youtube.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/youtube.srs",
+      "seed_sha256": "dd90c07b226531bd4b4b10d53abb0f8812d2e51c01d98491c38f4b44e1449bf6"
+    },
+    {
+      "id": "hdrezka",
+      "label": "Community / hdrezka",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/hdrezka.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/hdrezka.srs",
+      "seed_sha256": "f8f6405d2c8e0ed196da65250c38d451d54ed03898cc6798223883a2aa07314a"
+    },
+    {
+      "id": "tiktok",
+      "label": "Community / tiktok",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/tiktok.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/tiktok.srs",
+      "seed_sha256": "353fdd658bd48c88885a2ff97ec27da30934c28f43172fb003a7c5e58392002d"
+    },
+    {
+      "id": "google_play",
+      "label": "Community / google_play",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/google_play.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/google_play.srs",
+      "seed_sha256": "e823a3ea075cc8adff83f60bfef37f0ad935067d59b5fd26971be5e07ad71a6c"
+    },
+    {
+      "id": "discord",
+      "label": "Community / discord",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/discord.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/discord.srs",
+      "seed_sha256": "516b6812514646a8e740ed37c474407583a95d469881ec600a4f421a58d01a06"
+    },
+    {
+      "id": "meta",
+      "label": "Community / meta",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/meta.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/meta.srs",
+      "seed_sha256": "0c85419410a3e51a88ae9c6a1d3925587ccb56846216fdedb7542ec81cdb1fc3"
+    },
+    {
+      "id": "twitter",
+      "label": "Community / twitter",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/twitter.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/twitter.srs",
+      "seed_sha256": "f31736c1c591fd5d4dc80a0cd97a7f4285da863a0125216b48552244bbf4adf8"
+    },
+    {
+      "id": "cloudflare",
+      "label": "Community / cloudflare",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/cloudflare.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/cloudflare.srs",
+      "seed_sha256": "fbf51d38de31d609385363434d2018351911a59ba87b23ecba772105479cb28a"
+    },
+    {
+      "id": "cloudfront",
+      "label": "Community / cloudfront",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/cloudfront.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/cloudfront.srs",
+      "seed_sha256": "ac73fb5664b727d2d896359d1243024db89a28a08bcbd03abd165c29e5213b50"
+    },
+    {
+      "id": "digitalocean",
+      "label": "Community / digitalocean",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/digitalocean.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/digitalocean.srs",
+      "seed_sha256": "0171468473bcba676685f90603f6cd649b2069f62f565467ce631279168cbde1"
+    },
+    {
+      "id": "hetzner",
+      "label": "Community / hetzner",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/hetzner.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/hetzner.srs",
+      "seed_sha256": "e875b517d01f6b1dda90171ccca3fa126f37b19f8e7c8b75a2559c50b21202ff"
+    },
+    {
+      "id": "ovh",
+      "label": "Community / ovh",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/ovh.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/ovh.srs",
+      "seed_sha256": "55cb3babf124e054ed08126561fad012bac0c493593b9d5998d0a7abd041f5fa"
+    },
+    {
+      "id": "telegram",
+      "label": "Community / telegram",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/telegram.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/telegram.srs",
+      "seed_sha256": "87f6bf28fd5586329abfeb4a856a7515df6ab852e2b39a2c26266881e2f38ba6"
+    },
+    {
+      "id": "roblox",
+      "label": "Community / roblox",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/roblox.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/roblox.srs",
+      "seed_sha256": "aaae11347e4ded3882ed1185cbb87cdc2001b9405c209d134fcfd55fd006492d"
+    },
+    {
+      "id": "catalog_openai",
+      "label": "AI / OpenAI & ChatGPT",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/openai.srs",
+      "seed_file": "seeds/catalog_openai.srs",
+      "seed_sha256": "347e916a62aeac6932bdc84bac952dfcbdb65f71462a8da428fd4987c164e166"
+    },
+    {
+      "id": "catalog_anthropic",
+      "label": "AI / Anthropic & Claude",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/anthropic.srs",
+      "seed_file": "seeds/catalog_anthropic.srs",
+      "seed_sha256": "75692a78a8ce5a1b0c0058b70e7c115b2a8539a4b145a964db692f2197c86881"
+    },
+    {
+      "id": "catalog_google_gemini",
+      "label": "AI / Google Gemini",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/google-gemini.srs",
+      "seed_file": "seeds/catalog_google_gemini.srs",
+      "seed_sha256": "1cec2f93b7999f98ee391a96abfe7efbec5aa0af268f9cc0ab0835bc7e8549f8"
+    },
+    {
+      "id": "catalog_perplexity",
+      "label": "AI / Perplexity",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/perplexity.srs",
+      "seed_file": "seeds/catalog_perplexity.srs",
+      "seed_sha256": "b39dc6166314f3789723c8c6cb234f2939c6e82fb3328af41fc9b2aa42eb09cb"
+    },
+    {
+      "id": "catalog_xai",
+      "label": "AI / xAI & Grok",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/xai.srs",
+      "seed_file": "seeds/catalog_xai.srs",
+      "seed_sha256": "f1a4382667633961f6888235991b425c3e6b0f1775cf891f7c8113c6c6e22623"
+    },
+    {
+      "id": "catalog_deepseek",
+      "label": "AI / DeepSeek",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/deepseek.srs",
+      "seed_file": "seeds/catalog_deepseek.srs",
+      "seed_sha256": "9c42fa7633de8e3ffe66c9bdab528ce0525f76f91a322711fb820d554ef443aa"
+    },
+    {
+      "id": "catalog_huggingface",
+      "label": "AI / Hugging Face",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/huggingface.srs",
+      "seed_file": "seeds/catalog_huggingface.srs",
+      "seed_sha256": "5b281328abcc078fa081cd9799a556da569bcf8d1f68436ffdacc90a02589b6e"
+    },
+    {
+      "id": "catalog_groq",
+      "label": "AI / Groq",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/groq.srs",
+      "seed_file": "seeds/catalog_groq.srs",
+      "seed_sha256": "f0929b68ade358317b11ad18e84eb63d3add551af2dcecc4898971eb6290c865"
+    },
+    {
+      "id": "catalog_poe",
+      "label": "AI / Poe",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/poe.srs",
+      "seed_file": "seeds/catalog_poe.srs",
+      "seed_sha256": "cd7419e8e7a47ab2e3ed9ec972f2ef51ae22eaa63a3befd0d75e966a723a0790"
+    },
+    {
+      "id": "catalog_bing",
+      "label": "AI / Bing & Copilot",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/bing.srs",
+      "seed_file": "seeds/catalog_bing.srs",
+      "seed_sha256": "ca84424f473eb847c09191554dbd4505e9af338616894e675a93464bd98031e7"
+    },
+    {
+      "id": "catalog_github_copilot",
+      "label": "AI / GitHub Copilot",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/github-copilot.srs",
+      "seed_file": "seeds/catalog_github_copilot.srs",
+      "seed_sha256": "c7e3a3b26260fb882b44987dc11f6b9be89afd05eccac83caac57c0746bea436"
+    },
+    {
+      "id": "catalog_apple_intelligence",
+      "label": "AI / Apple Intelligence",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple-intelligence.srs",
+      "seed_file": "seeds/catalog_apple_intelligence.srs",
+      "seed_sha256": "c017146f43c467507c25d137bd93d90e37ab7034a7e0f38344b5199b6b16142b"
+    },
+    {
+      "id": "catalog_cursor",
+      "label": "AI / Cursor",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cursor.srs",
+      "seed_file": "seeds/catalog_cursor.srs",
+      "seed_sha256": "7474ccd0b42e2be49035fd356065268f52c0b81421abf4a7d0bfbf7e7578d312"
+    },
+    {
+      "id": "catalog_windsurf",
+      "label": "AI / Windsurf",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/windsurf.srs",
+      "seed_file": "seeds/catalog_windsurf.srs",
+      "seed_sha256": "e7669fb7e2266ec518c80cc8f85fb56879bcf3cb26aab1a065c688b2c9626dec"
+    },
+    {
+      "id": "catalog_elevenlabs",
+      "label": "AI / ElevenLabs",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/elevenlabs.srs",
+      "seed_file": "seeds/catalog_elevenlabs.srs",
+      "seed_sha256": "7e7aec7004c048de19f3734e45525e844b5521acf6d44a86b33bd2d875cc87f2"
+    },
+    {
+      "id": "catalog_twitch",
+      "label": "Streaming / Twitch",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/twitch.srs",
+      "seed_file": "seeds/catalog_twitch.srs",
+      "seed_sha256": "de69ef16d0822eff79b7a1ac2d4b66cbf72646797dfbdb6a7314d796b1d7e805"
+    },
+    {
+      "id": "catalog_netflix",
+      "label": "Streaming / Netflix",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/netflix.srs",
+      "seed_file": "seeds/catalog_netflix.srs",
+      "seed_sha256": "e0691de1344e2715ffc323412b820b7d877fd493cec929fb18cf1256cf9479b7"
+    },
+    {
+      "id": "catalog_spotify",
+      "label": "Streaming / Spotify",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/spotify.srs",
+      "seed_file": "seeds/catalog_spotify.srs",
+      "seed_sha256": "586ead22ab0325cc85cb8ac0397734945891c787b23614365e331f64083e0fdd"
+    },
+    {
+      "id": "catalog_disney",
+      "label": "Streaming / Disney+",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/disney.srs",
+      "seed_file": "seeds/catalog_disney.srs",
+      "seed_sha256": "8a3c9a6b8b3c82d593e42bf42d8ca78a8d8ab4e9d9029f354103bf0ebbf8ff12"
+    },
+    {
+      "id": "catalog_hbo",
+      "label": "Streaming / HBO / Max",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/hbo.srs",
+      "seed_file": "seeds/catalog_hbo.srs",
+      "seed_sha256": "2c6cb7714a31a70f55b8ae91b0191cb0ce74ea4d418d57e247bd519ba8daa627"
+    },
+    {
+      "id": "catalog_hulu",
+      "label": "Streaming / Hulu",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/hulu.srs",
+      "seed_file": "seeds/catalog_hulu.srs",
+      "seed_sha256": "f8abaed00660b80e2f94666ea28b24a2b775a1d26d6b0e91f0002efabf6cbc56"
+    },
+    {
+      "id": "catalog_primevideo",
+      "label": "Streaming / Prime Video",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/primevideo.srs",
+      "seed_file": "seeds/catalog_primevideo.srs",
+      "seed_sha256": "92b480adb3924e7183f6ed68d0daef4952ace6d9258696abd2eeb2b062c8de23"
+    },
+    {
+      "id": "catalog_apple_tvplus",
+      "label": "Streaming / Apple TV+",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple-tvplus.srs",
+      "seed_file": "seeds/catalog_apple_tvplus.srs",
+      "seed_sha256": "71a3092f7d2ce06c14ca8868a810de1c5be0dc3d04d1a2bfc5245b41c6e86c69"
+    },
+    {
+      "id": "catalog_apple_music",
+      "label": "Streaming / Apple Music",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple-music.srs",
+      "seed_file": "seeds/catalog_apple_music.srs",
+      "seed_sha256": "426f05a4cecb96b6ef2e1003a92440e859c659abf155b34576a6ae061d38c573"
+    },
+    {
+      "id": "catalog_apple_podcasts",
+      "label": "Streaming / Apple Podcasts",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple-podcasts.srs",
+      "seed_file": "seeds/catalog_apple_podcasts.srs",
+      "seed_sha256": "f906bd56b107a16b18d77c6a7b91799d6c8f526acfd0112d6badba5482a390f2"
+    },
+    {
+      "id": "catalog_deezer",
+      "label": "Streaming / Deezer",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/deezer.srs",
+      "seed_file": "seeds/catalog_deezer.srs",
+      "seed_sha256": "0b976f6e0a23015524fd658e49d158022f2ce23fd960243ca2f1e9b36a030648"
+    },
+    {
+      "id": "catalog_tidal",
+      "label": "Streaming / Tidal",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/tidal.srs",
+      "seed_file": "seeds/catalog_tidal.srs",
+      "seed_sha256": "fbaf14addf07cbabcbc5684875108b12ab94e201fcf67ebf8f8efa334d4d1e50"
+    },
+    {
+      "id": "catalog_soundcloud",
+      "label": "Streaming / SoundCloud",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/soundcloud.srs",
+      "seed_file": "seeds/catalog_soundcloud.srs",
+      "seed_sha256": "c39d2acf5302e8ca5d396bfcf46ffa17faff7cfd5df8a7cbe9c9605ea5b49a33"
+    },
+    {
+      "id": "catalog_kick",
+      "label": "Streaming / Kick",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/kick.srs",
+      "seed_file": "seeds/catalog_kick.srs",
+      "seed_sha256": "7c31731b5f6057efab1533117817aea10359ea927363b8cd3463e7ed36d2bfaf"
+    },
+    {
+      "id": "catalog_vimeo",
+      "label": "Streaming / Vimeo",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/vimeo.srs",
+      "seed_file": "seeds/catalog_vimeo.srs",
+      "seed_sha256": "1a06aa5dbe1dc1a732ac6c288a56de6c4b9a4d2c527fd8ea1d39431edcb6e53e"
+    },
+    {
+      "id": "catalog_dailymotion",
+      "label": "Streaming / Dailymotion",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/dailymotion.srs",
+      "seed_file": "seeds/catalog_dailymotion.srs",
+      "seed_sha256": "9477649b20377a3fd020b1ff2143018e30d422a3e0168bded3d4ea207a704858"
+    },
+    {
+      "id": "catalog_bilibili",
+      "label": "Streaming / Bilibili",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/bilibili.srs",
+      "seed_file": "seeds/catalog_bilibili.srs",
+      "seed_sha256": "217555916f18df6f399b8e335465369678732a1efaf34e6c737430c54b39e028"
+    },
+    {
+      "id": "catalog_dazn",
+      "label": "Streaming / DAZN",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/dazn.srs",
+      "seed_file": "seeds/catalog_dazn.srs",
+      "seed_sha256": "370a1a8d31596dd6941e7c0f65f3ad2828bd035eeb4b03dac54a15b7e37983fa"
+    },
+    {
+      "id": "catalog_instagram",
+      "label": "Social / Instagram",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/instagram.srs",
+      "seed_file": "seeds/catalog_instagram.srs",
+      "seed_sha256": "3170880684d30b3a2b4bc79279d9eb0aa35aeef171c4a6dd910f74a645911b48"
+    },
+    {
+      "id": "catalog_facebook",
+      "label": "Social / Facebook",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/facebook.srs",
+      "seed_file": "seeds/catalog_facebook.srs",
+      "seed_sha256": "c5b91d4ed45e7b7d06de351a2f29e1907782fad8e937d5ed0461121e4c0a977b"
+    },
+    {
+      "id": "catalog_twitter",
+      "label": "Social / X / Twitter",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/twitter.srs",
+      "seed_file": "seeds/catalog_twitter.srs",
+      "seed_sha256": "a2da69babdc2441e8ac487ddf91a5259e4628de74f44bb9bcd6a2113841bac0f"
+    },
+    {
+      "id": "catalog_reddit",
+      "label": "Social / Reddit",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/reddit.srs",
+      "seed_file": "seeds/catalog_reddit.srs",
+      "seed_sha256": "4677ea3324d082ca9a47c2bae79f27f04fdf008e1a5946ec6a4485887559b521"
+    },
+    {
+      "id": "catalog_tiktok",
+      "label": "Social / TikTok",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/tiktok.srs",
+      "seed_file": "seeds/catalog_tiktok.srs",
+      "seed_sha256": "2670b2760fbf16f777c2496d539615de88900dd21d8397bc10ae7e6e10ead0f4"
+    },
+    {
+      "id": "catalog_snap",
+      "label": "Social / Snapchat / Snap",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/snap.srs",
+      "seed_file": "seeds/catalog_snap.srs",
+      "seed_sha256": "4cef1c86b34c4461f501d60a9516c973b290531c350a0e6a93883f618516752f"
+    },
+    {
+      "id": "catalog_pinterest",
+      "label": "Social / Pinterest",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/pinterest.srs",
+      "seed_file": "seeds/catalog_pinterest.srs",
+      "seed_sha256": "6cc3cb87b423c9ec6f07d760e50fe6b384dbd6eedc83804899eca33229a0fc9f"
+    },
+    {
+      "id": "catalog_linkedin",
+      "label": "Social / LinkedIn",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/linkedin.srs",
+      "seed_file": "seeds/catalog_linkedin.srs",
+      "seed_sha256": "77948f44f3585740003af76bd1a08c33023f48e72d49e8d471ade59b46e6a501"
+    },
+    {
+      "id": "catalog_bluesky",
+      "label": "Social / Bluesky",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/bluesky.srs",
+      "seed_file": "seeds/catalog_bluesky.srs",
+      "seed_sha256": "d5d106b434d5ba6498708f6e0fde6a3f908030bbb32d5dc4c07e956edae9994f"
+    },
+    {
+      "id": "catalog_threads",
+      "label": "Social / Threads",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/threads.srs",
+      "seed_file": "seeds/catalog_threads.srs",
+      "seed_sha256": "20cbb49c138124ed2ab4548bf79595f2e92b89706ef6b8e81812147577d7a5b4"
+    },
+    {
+      "id": "catalog_vk",
+      "label": "Social / VK",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/vk.srs",
+      "seed_file": "seeds/catalog_vk.srs",
+      "seed_sha256": "008df4f3eab3d9a8811a9b367047e23c51fc77e40f156d43b7b43a8dd803ac3c"
+    },
+    {
+      "id": "catalog_tumblr",
+      "label": "Social / Tumblr",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/tumblr.srs",
+      "seed_file": "seeds/catalog_tumblr.srs",
+      "seed_sha256": "03af323417bfd006ee6196e53188bcb287faf32f1a421f581bfb52f18326327c"
+    },
+    {
+      "id": "catalog_whatsapp",
+      "label": "Messaging / WhatsApp",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/whatsapp.srs",
+      "seed_file": "seeds/catalog_whatsapp.srs",
+      "seed_sha256": "69c3a413c97070f9db7ea836c48998217e2fbfb2535b887e312424da843554a3"
+    },
+    {
+      "id": "catalog_telegram",
+      "label": "Messaging / Telegram",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/telegram.srs",
+      "seed_file": "seeds/catalog_telegram.srs",
+      "seed_sha256": "30cd392b1d79b0569af077874b36c6892bf13a94dce0d8e4410c3b1976d62ea2"
+    },
+    {
+      "id": "catalog_signal",
+      "label": "Messaging / Signal",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/signal.srs",
+      "seed_file": "seeds/catalog_signal.srs",
+      "seed_sha256": "af33624fd3aa85bda7c090d7b01eaa74d904473ba355b761d6b74f4c7b4ff2d2"
+    },
+    {
+      "id": "catalog_viber",
+      "label": "Messaging / Viber",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/viber.srs",
+      "seed_file": "seeds/catalog_viber.srs",
+      "seed_sha256": "c9230f5edf23bd13b555419be7d17bb5eedf8c608ce657f4a1b8a909129ffc23"
+    },
+    {
+      "id": "catalog_line",
+      "label": "Messaging / LINE",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/line.srs",
+      "seed_file": "seeds/catalog_line.srs",
+      "seed_sha256": "9b630abcf81a28f780e4dd7f41ae6845d93eb7291797e05421e7e7cd8223719c"
+    },
+    {
+      "id": "catalog_kakao",
+      "label": "Messaging / KakaoTalk / Kakao",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/kakao.srs",
+      "seed_file": "seeds/catalog_kakao.srs",
+      "seed_sha256": "c5e20bc17c7bfc807f88b1fba6f30b50e049899b82dfc9c83d1dac704d84400f"
+    },
+    {
+      "id": "catalog_messenger",
+      "label": "Messaging / Messenger",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/messenger.srs",
+      "seed_file": "seeds/catalog_messenger.srs",
+      "seed_sha256": "39ccfcfbc8617efe47a6563904e6d5ccdbb6fe1c0252cc08440894232870ef5e"
+    },
+    {
+      "id": "catalog_zoom",
+      "label": "Messaging / Zoom",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/zoom.srs",
+      "seed_file": "seeds/catalog_zoom.srs",
+      "seed_sha256": "bac79af63859762fb1f9257b269515d5cad52b5639c8b09557ee6bae4d8d8cc9"
+    },
+    {
+      "id": "catalog_slack",
+      "label": "Messaging / Slack",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/slack.srs",
+      "seed_file": "seeds/catalog_slack.srs",
+      "seed_sha256": "e46249bbc512ca3c5c1f49a83c2fb477e4dafeeffcc3b675710298c33d219782"
+    },
+    {
+      "id": "catalog_webex",
+      "label": "Messaging / Cisco Webex",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/webex.srs",
+      "seed_file": "seeds/catalog_webex.srs",
+      "seed_sha256": "d82dceeb6b648baafa8f68d8104c8c16ab0f7ae85cfd086e210cb4a7d146f2a3"
+    },
+    {
+      "id": "catalog_github",
+      "label": "Development / GitHub",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/github.srs",
+      "seed_file": "seeds/catalog_github.srs",
+      "seed_sha256": "d63d6c10f29bc6f5003079397d334a11ee5913c58180c461faa243021a741e6b"
+    },
+    {
+      "id": "catalog_gitlab",
+      "label": "Development / GitLab",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/gitlab.srs",
+      "seed_file": "seeds/catalog_gitlab.srs",
+      "seed_sha256": "2f99efe3f68d03671c168101c8a33aeabfb3e58f761a92e7e8aa804badcd8909"
+    },
+    {
+      "id": "catalog_docker",
+      "label": "Development / Docker",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/docker.srs",
+      "seed_file": "seeds/catalog_docker.srs",
+      "seed_sha256": "ed47d702ba34fd9a75fd981fa6c8e87fafa7cdc616d4eafde7b215bb1b34fdc1"
+    },
+    {
+      "id": "catalog_npmjs",
+      "label": "Development / npm",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/npmjs.srs",
+      "seed_file": "seeds/catalog_npmjs.srs",
+      "seed_sha256": "1d4f9228d3a0af89a5ddcfedad52cc059efc61cffa4fccb70d78df88e1553c3c"
+    },
+    {
+      "id": "catalog_python",
+      "label": "Development / Python",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/python.srs",
+      "seed_file": "seeds/catalog_python.srs",
+      "seed_sha256": "32ca10e97d8c89dd8353806f13f560fa77320f772ccc4bf84dd16a00c9da4c7e"
+    },
+    {
+      "id": "catalog_nodejs",
+      "label": "Development / Node.js",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/nodejs.srs",
+      "seed_file": "seeds/catalog_nodejs.srs",
+      "seed_sha256": "78f1330abfbcc6e98121af6295feb8af944451dbb02994fab61604c73a3639a5"
+    },
+    {
+      "id": "catalog_golang",
+      "label": "Development / Go",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/golang.srs",
+      "seed_file": "seeds/catalog_golang.srs",
+      "seed_sha256": "6a483298b5fb0bcbfcf12cccdf68b7d7c90d5efd8449ed1fa091a5a63e601b42"
+    },
+    {
+      "id": "catalog_rust",
+      "label": "Development / Rust",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/rust.srs",
+      "seed_file": "seeds/catalog_rust.srs",
+      "seed_sha256": "32f0fc6685681b68b35243ca14f0a311d3cdaec12ced97677ab012ec86d7af26"
+    },
+    {
+      "id": "catalog_jetbrains",
+      "label": "Development / JetBrains",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/jetbrains.srs",
+      "seed_file": "seeds/catalog_jetbrains.srs",
+      "seed_sha256": "5b4ed5aa0cfbaf6f07b50e96f1d1da1fd51b70c006573ad4476dee223be6f91d"
+    },
+    {
+      "id": "catalog_atlassian",
+      "label": "Development / Atlassian",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/atlassian.srs",
+      "seed_file": "seeds/catalog_atlassian.srs",
+      "seed_sha256": "0fe072d14fc7f199560c247e0e6638c27290a3807f449a46763032fead95d43b"
+    },
+    {
+      "id": "catalog_stackexchange",
+      "label": "Development / Stack Exchange",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/stackexchange.srs",
+      "seed_file": "seeds/catalog_stackexchange.srs",
+      "seed_sha256": "363d4f895961df61d1ae964ceab85e4a16fc91ca348da0b828afdbe5c9914b33"
+    },
+    {
+      "id": "catalog_sentry",
+      "label": "Development / Sentry",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/sentry.srs",
+      "seed_file": "seeds/catalog_sentry.srs",
+      "seed_sha256": "7f35fa51b561da49bb4ff5c1dc4fe06bf937d8b7239f295441e2d3b8e62b820c"
+    },
+    {
+      "id": "catalog_grafanalabs",
+      "label": "Development / Grafana Labs",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/grafanalabs.srs",
+      "seed_file": "seeds/catalog_grafanalabs.srs",
+      "seed_sha256": "2e50e098e4f2c2dffe34db9e981b7f688fecc8d6c43d659d0429138dcc978969"
+    },
+    {
+      "id": "catalog_mongodb",
+      "label": "Development / MongoDB",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/mongodb.srs",
+      "seed_file": "seeds/catalog_mongodb.srs",
+      "seed_sha256": "ca002881366689895874e8c180b667d4387f4b3ccae19c0b25f48a8e206b1265"
+    },
+    {
+      "id": "catalog_redis",
+      "label": "Development / Redis",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/redis.srs",
+      "seed_file": "seeds/catalog_redis.srs",
+      "seed_sha256": "921d8da8181ac49acbe31faf101c6e019edf5edd5f8944846ac2fcdda24e776a"
+    },
+    {
+      "id": "catalog_hashicorp",
+      "label": "Development / HashiCorp",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/hashicorp.srs",
+      "seed_file": "seeds/catalog_hashicorp.srs",
+      "seed_sha256": "ba2c30671c3a0d6ffb9a1378545e9f8199accf6383b71fad8ec0d5b7fc8bde10"
+    },
+    {
+      "id": "catalog_cloudflare",
+      "label": "Cloud / Cloudflare",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cloudflare.srs",
+      "seed_file": "seeds/catalog_cloudflare.srs",
+      "seed_sha256": "6ffa3c6c9e223b4c70dc1a3b9bd4cb665989ee98c06c32187436a2f74466af4c"
+    },
+    {
+      "id": "catalog_amazon",
+      "label": "Cloud / Amazon / AWS",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/amazon.srs",
+      "seed_file": "seeds/catalog_amazon.srs",
+      "seed_sha256": "03300f8d65bbce51a7c188ae6359fc1331be9fc0eb4aac849dbe97e5262bc272"
+    },
+    {
+      "id": "catalog_digitalocean",
+      "label": "Cloud / DigitalOcean",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/digitalocean.srs",
+      "seed_file": "seeds/catalog_digitalocean.srs",
+      "seed_sha256": "3accbaeb2b1b2cc1ab9cd09dad347bdbf1b5086975e2e2b575f75b1312e5ec45"
+    },
+    {
+      "id": "catalog_hetzner",
+      "label": "Cloud / Hetzner",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/hetzner.srs",
+      "seed_file": "seeds/catalog_hetzner.srs",
+      "seed_sha256": "5ce548f1a3658979cdef88f81c535533d2952331f201dfe54879ac6175b4094a"
+    },
+    {
+      "id": "catalog_oracle",
+      "label": "Cloud / Oracle",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/oracle.srs",
+      "seed_file": "seeds/catalog_oracle.srs",
+      "seed_sha256": "6239b4f3d724ab9d49441f4ff88740b24d93c134c602c4588bf211ccc63177e1"
+    },
+    {
+      "id": "catalog_vultr",
+      "label": "Cloud / Vultr",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/vultr.srs",
+      "seed_file": "seeds/catalog_vultr.srs",
+      "seed_sha256": "f2fdfbfd43eb0fc2f80148368fa4a25782132a5d2e7c3b8cd131997fea6b0a8f"
+    },
+    {
+      "id": "catalog_vercel",
+      "label": "Cloud / Vercel",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/vercel.srs",
+      "seed_file": "seeds/catalog_vercel.srs",
+      "seed_sha256": "468b4451cb09580475cbcb64e02ed3557cd1c5b0b08270d1e96b7860fc826cab"
+    },
+    {
+      "id": "catalog_netlify",
+      "label": "Cloud / Netlify",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/netlify.srs",
+      "seed_file": "seeds/catalog_netlify.srs",
+      "seed_sha256": "ea3eb30d22fe2aae27d3821b9d238940faf5febc3b17747df24376efe25aa18a"
+    },
+    {
+      "id": "catalog_heroku",
+      "label": "Cloud / Heroku",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/heroku.srs",
+      "seed_file": "seeds/catalog_heroku.srs",
+      "seed_sha256": "00f7c4c0c62a5254b4b8437e9e3edba4a92bc3a2e4323cfadf74d6f096e36ed4"
+    },
+    {
+      "id": "catalog_firebase",
+      "label": "Cloud / Firebase",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/firebase.srs",
+      "seed_file": "seeds/catalog_firebase.srs",
+      "seed_sha256": "dbed3db8784cd90e23f19543e668fa9bda6102d53a09386425511df4f4892b15"
+    },
+    {
+      "id": "catalog_fastly",
+      "label": "Cloud / Fastly",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/fastly.srs",
+      "seed_file": "seeds/catalog_fastly.srs",
+      "seed_sha256": "a151214d4a127316e18c468d47fa8147f3e887b080a9490f967350df1ff4f0f0"
+    },
+    {
+      "id": "catalog_akamai",
+      "label": "Cloud / Akamai",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/akamai.srs",
+      "seed_file": "seeds/catalog_akamai.srs",
+      "seed_sha256": "d27b534c5bff44d2e85712637d602ce261cf3f89f867b6f2a753f6d5ef280843"
+    },
+    {
+      "id": "catalog_steam",
+      "label": "Gaming / Steam",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/steam.srs",
+      "seed_file": "seeds/catalog_steam.srs",
+      "seed_sha256": "8a19fa63f5c4cb3d3d716fd04ab8dfa1dffcefadd95b52c68c7f64d2d61feefc"
+    },
+    {
+      "id": "catalog_epicgames",
+      "label": "Gaming / Epic Games",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/epicgames.srs",
+      "seed_file": "seeds/catalog_epicgames.srs",
+      "seed_sha256": "181fd3555f6a832d81a4d08e7ca7cc46c8e78548e9b9bd0871d6f4f13bc7a794"
+    },
+    {
+      "id": "catalog_ea",
+      "label": "Gaming / EA",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/ea.srs",
+      "seed_file": "seeds/catalog_ea.srs",
+      "seed_sha256": "4f778f52d197041555969b1c3b623734f69fb6294f8eda26120beae178d35032"
+    },
+    {
+      "id": "catalog_origin",
+      "label": "Gaming / EA Origin",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/origin.srs",
+      "seed_file": "seeds/catalog_origin.srs",
+      "seed_sha256": "df1e42fd1768bd8436a5599adf4008be523434c64183fbda1771ebe2aae8ae58"
+    },
+    {
+      "id": "catalog_ubisoft",
+      "label": "Gaming / Ubisoft",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/ubisoft.srs",
+      "seed_file": "seeds/catalog_ubisoft.srs",
+      "seed_sha256": "47f45b0210137f9935f9835c7c5813664d37657c5b20951ec3349cbf6b4e8741"
+    },
+    {
+      "id": "catalog_blizzard",
+      "label": "Gaming / Blizzard / Battle.net",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/blizzard.srs",
+      "seed_file": "seeds/catalog_blizzard.srs",
+      "seed_sha256": "d2e11f369dca6c6a76fcfa35a3179c28ff9b088d7bde5809b792b229e543e715"
+    },
+    {
+      "id": "catalog_gog",
+      "label": "Gaming / GOG",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/gog.srs",
+      "seed_file": "seeds/catalog_gog.srs",
+      "seed_sha256": "5f7418e7a234d1e55375e3e39f5ffcec123900fd4e406ed795f60d1df606a62c"
+    },
+    {
+      "id": "catalog_riot",
+      "label": "Gaming / Riot Games",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/riot.srs",
+      "seed_file": "seeds/catalog_riot.srs",
+      "seed_sha256": "7b438812230af5de0abbe9b4695c0bf07f8230c0ef07c3547b06d88e3526ba07"
+    },
+    {
+      "id": "catalog_xbox",
+      "label": "Gaming / Xbox",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/xbox.srs",
+      "seed_file": "seeds/catalog_xbox.srs",
+      "seed_sha256": "a7984a444946313a9fb8e39dc7dd5dceaa8adf1423d7e36e1ec73a21170d54ec"
+    },
+    {
+      "id": "catalog_playstation",
+      "label": "Gaming / PlayStation",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/playstation.srs",
+      "seed_file": "seeds/catalog_playstation.srs",
+      "seed_sha256": "92cdd7fa8144ed6dce29f0ecc8c2b7499dbbda5a6388cf7a98626ff1eb342c6a"
+    },
+    {
+      "id": "catalog_nintendo",
+      "label": "Gaming / Nintendo",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/nintendo.srs",
+      "seed_file": "seeds/catalog_nintendo.srs",
+      "seed_sha256": "49fad514a8a57ad0dd90bc1e901ece15def630464732410027ffe65a29b6098a"
+    },
+    {
+      "id": "catalog_rockstar",
+      "label": "Gaming / Rockstar Games",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/rockstar.srs",
+      "seed_file": "seeds/catalog_rockstar.srs",
+      "seed_sha256": "c45e804a88e3adc92b08678e7d95144f915f479a853226fed212ef489e967992"
+    },
+    {
+      "id": "catalog_roblox",
+      "label": "Gaming / Roblox",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/roblox.srs",
+      "seed_file": "seeds/catalog_roblox.srs",
+      "seed_sha256": "660b21ccc14637c5c8851d094f5267d3cc91ff96ce063b159a85e9d558c3a78c"
+    },
+    {
+      "id": "catalog_supercell",
+      "label": "Gaming / Supercell",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/supercell.srs",
+      "seed_file": "seeds/catalog_supercell.srs",
+      "seed_sha256": "18c7da16e81339cbc33862ea0c5d467089697cbf13fcfa726ae605c9a4b8eb13"
+    },
+    {
+      "id": "catalog_wargaming",
+      "label": "Gaming / Wargaming",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/wargaming.srs",
+      "seed_file": "seeds/catalog_wargaming.srs",
+      "seed_sha256": "61260e252fe9ba9a916f91c5b33262532d14f38cea7532cc4e62c5e5eb380757"
+    },
+    {
+      "id": "catalog_faceit",
+      "label": "Gaming / FACEIT",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/faceit.srs",
+      "seed_file": "seeds/catalog_faceit.srs",
+      "seed_sha256": "e76b0991c84b6ccc8a6e677469f59284b3edde2155d88f90bfa11a11f373d7a5"
+    },
+    {
+      "id": "catalog_notion",
+      "label": "Productivity / Notion",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/notion.srs",
+      "seed_file": "seeds/catalog_notion.srs",
+      "seed_sha256": "5888ab752aa9b2b52ef0e77bbd6888013f2c80903feb411a69ff3a09dd837b6a"
+    },
+    {
+      "id": "catalog_figma",
+      "label": "Productivity / Figma",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/figma.srs",
+      "seed_file": "seeds/catalog_figma.srs",
+      "seed_sha256": "2400418aed375e16c70dfa43789c270a86f0a79bba878fa31eba8ed63c65e9ac"
+    },
+    {
+      "id": "catalog_canva",
+      "label": "Productivity / Canva",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/canva.srs",
+      "seed_file": "seeds/catalog_canva.srs",
+      "seed_sha256": "d0ff9ba927027b090aa61d5bddcf9768ac27d69819d5b5bb7a96ef1e0f768625"
+    },
+    {
+      "id": "catalog_adobe",
+      "label": "Productivity / Adobe",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/adobe.srs",
+      "seed_file": "seeds/catalog_adobe.srs",
+      "seed_sha256": "436cd4e058e1dafb5951beaf1585c2bb39155bb49da223cd7b3d46310e2db9f0"
+    },
+    {
+      "id": "catalog_autodesk",
+      "label": "Productivity / Autodesk",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/autodesk.srs",
+      "seed_file": "seeds/catalog_autodesk.srs",
+      "seed_sha256": "6ce3478b3f4ea6140164f20f9abd9535ed3dbc21f0dfa9965f84b903d7bfafec"
+    },
+    {
+      "id": "catalog_dropbox",
+      "label": "Productivity / Dropbox",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/dropbox.srs",
+      "seed_file": "seeds/catalog_dropbox.srs",
+      "seed_sha256": "cadda568887c7970942506014fcee5285ec4241fc99435b34bb96258faf32a9f"
+    },
+    {
+      "id": "catalog_onedrive",
+      "label": "Productivity / OneDrive",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/onedrive.srs",
+      "seed_file": "seeds/catalog_onedrive.srs",
+      "seed_sha256": "ecf26c6c2f999cc409fd2053128e361b48c1d7cdce130056f3cd2a6a74b0251c"
+    },
+    {
+      "id": "catalog_trello",
+      "label": "Productivity / Trello",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/trello.srs",
+      "seed_file": "seeds/catalog_trello.srs",
+      "seed_sha256": "5e582c4d5e775787b3040605ddb82415484c9044eac10cbdea38811eb1e24fb0"
+    },
+    {
+      "id": "catalog_evernote",
+      "label": "Productivity / Evernote",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/evernote.srs",
+      "seed_file": "seeds/catalog_evernote.srs",
+      "seed_sha256": "634d606678c4c073284c194a0e1c5f07e7f93fd35ab7ee88d125c81e915894ca"
+    },
+    {
+      "id": "catalog_protonmail",
+      "label": "Productivity / Proton Mail",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/protonmail.srs",
+      "seed_file": "seeds/catalog_protonmail.srs",
+      "seed_sha256": "8f537291c7f6f06839b75689a626e8bb62c76f9a64ea815687aae00fd65b26e5"
+    },
+    {
+      "id": "catalog_google",
+      "label": "Ecosystems / Google",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/google.srs",
+      "seed_file": "seeds/catalog_google.srs",
+      "seed_sha256": "c4984283c71cab362637e030f46f37cdb4340e4ced1545e1ab6c4bcbb2c6fdb1"
+    },
+    {
+      "id": "catalog_microsoft",
+      "label": "Ecosystems / Microsoft",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/microsoft.srs",
+      "seed_file": "seeds/catalog_microsoft.srs",
+      "seed_sha256": "9c4f3ef5cd7a5193788c2a6b0750605af32f41bd2ce6a240107413a50e776961"
+    },
+    {
+      "id": "catalog_apple",
+      "label": "Ecosystems / Apple",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple.srs",
+      "seed_file": "seeds/catalog_apple.srs",
+      "seed_sha256": "467e60e58659492bd48afe849fcbd685910e28e16765d73f17aeb0752660035f"
+    },
+    {
+      "id": "catalog_samsung",
+      "label": "Ecosystems / Samsung",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/samsung.srs",
+      "seed_file": "seeds/catalog_samsung.srs",
+      "seed_sha256": "13f894c23c078c938fd9d99e2c577020c10ae31f2987e8da46ccf7dc5a54aa3f"
+    },
+    {
+      "id": "catalog_huawei",
+      "label": "Ecosystems / Huawei",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/huawei.srs",
+      "seed_file": "seeds/catalog_huawei.srs",
+      "seed_sha256": "f764feea71918f7d1a1601ec5f8512c0b24439264e5e5ecc31c443bc69392ef1"
+    },
+    {
+      "id": "catalog_meta",
+      "label": "Ecosystems / Meta",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/meta.srs",
+      "seed_file": "seeds/catalog_meta.srs",
+      "seed_sha256": "8da082f35747e97f627cc1ff7a72b08190cb629820e0dfbd92cf70d09279d314"
+    },
+    {
+      "id": "catalog_bbc",
+      "label": "News / BBC",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/bbc.srs",
+      "seed_file": "seeds/catalog_bbc.srs",
+      "seed_sha256": "2c08b81e201aac9f3f15f72fbe67b9ebbdfbc7fcf4ff09cc70b64949aba17326"
+    },
+    {
+      "id": "catalog_dw",
+      "label": "News / Deutsche Welle",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/dw.srs",
+      "seed_file": "seeds/catalog_dw.srs",
+      "seed_sha256": "df6d6e0baed18a5ea1acd9b072fd06d69b079be0568d0a4bb9376feaa8cb0a80"
+    },
+    {
+      "id": "catalog_cnn",
+      "label": "News / CNN",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cnn.srs",
+      "seed_file": "seeds/catalog_cnn.srs",
+      "seed_sha256": "dc3b2ad2f8f4f3f0ed7c2f17c61138ebc93254fa96185553b96a87de6dc86121"
+    },
+    {
+      "id": "catalog_nytimes",
+      "label": "News / New York Times",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/nytimes.srs",
+      "seed_file": "seeds/catalog_nytimes.srs",
+      "seed_sha256": "2b34e821d7aa651cb4260a2631d223906047e9f8c1f9d3679b5d6ee37ab75906"
+    },
+    {
+      "id": "catalog_bloomberg",
+      "label": "News / Bloomberg",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/bloomberg.srs",
+      "seed_file": "seeds/catalog_bloomberg.srs",
+      "seed_sha256": "98c734c4e19b07e960f9abaca03f99c9190673d82bc9574eba198e551b8ea95b"
+    },
+    {
+      "id": "catalog_reuters",
+      "label": "News / Reuters",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/reuters.srs",
+      "seed_file": "seeds/catalog_reuters.srs",
+      "seed_sha256": "cd151e1e4396ce36e6d257bb1bf8f6c182083ef5938c580c51e9b837bd330907"
+    },
+    {
+      "id": "catalog_theguardian",
+      "label": "News / The Guardian",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/theguardian.srs",
+      "seed_file": "seeds/catalog_theguardian.srs",
+      "seed_sha256": "096c1b664652f3eb5a7b3851057e6da3a1ba2ca859ec132be9285bd94897364f"
+    },
+    {
+      "id": "catalog_meduza",
+      "label": "News / Meduza",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/meduza.srs",
+      "seed_file": "seeds/catalog_meduza.srs",
+      "seed_sha256": "7ad9183b725a230fcfe05cf8fa79b04e2095dfc499296c76c1bb20bc4d4fbc88"
+    },
+    {
+      "id": "catalog_coursera",
+      "label": "Learning / Coursera",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/coursera.srs",
+      "seed_file": "seeds/catalog_coursera.srs",
+      "seed_sha256": "3387bbcd994c258d795045b74107f18f665ef167c22412cc126d14a6ed7e7fbb"
+    },
+    {
+      "id": "catalog_udemy",
+      "label": "Learning / Udemy",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/udemy.srs",
+      "seed_file": "seeds/catalog_udemy.srs",
+      "seed_sha256": "b346c861aa382102d2c6322927669b055bae01b088f8fb3b0c0f3d8f4ea283e5"
+    },
+    {
+      "id": "catalog_duolingo",
+      "label": "Learning / Duolingo",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/duolingo.srs",
+      "seed_file": "seeds/catalog_duolingo.srs",
+      "seed_sha256": "77a0c8e63d73244e2a1ee44fbe954d7e89e2c6895c88a68599363396796c79fe"
+    },
+    {
+      "id": "catalog_khanacademy",
+      "label": "Learning / Khan Academy",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/khanacademy.srs",
+      "seed_file": "seeds/catalog_khanacademy.srs",
+      "seed_sha256": "141b4d8ad6ab5f3996a40f2707a462586a0441708ec9b202179f530eaae9b710"
+    },
+    {
+      "id": "catalog_wikimedia",
+      "label": "Learning / Wikipedia / Wikimedia",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/wikimedia.srs",
+      "seed_file": "seeds/catalog_wikimedia.srs",
+      "seed_sha256": "01ac69a077ef9c01bc083d57042fd186efd48791a25cbf1aa939bd2b13d42a2c"
+    },
+    {
+      "id": "catalog_archive",
+      "label": "Learning / Internet Archive",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/archive.srs",
+      "seed_file": "seeds/catalog_archive.srs",
+      "seed_sha256": "6d4574bff82ea7938f067de28d440023bc617bc59d866878ad1c6e13284302db"
+    },
+    {
+      "id": "catalog_ai_coderabbit",
+      "label": "AI / CodeRabbit",
+      "format": "binary",
+      "fakeip": true,
+      "file": "seeds/catalog_ai_coderabbit.srs",
+      "sha256": "585863f99a48ab9356e8894ffe0521ab142965ac2d170391d0b62f5c9112d558"
+    },
+    {
+      "id": "catalog_ai_crewai",
+      "label": "AI / CrewAI",
+      "format": "binary",
+      "fakeip": true,
+      "file": "seeds/catalog_ai_crewai.srs",
+      "sha256": "5c217009e469ac0a9ecb61b7e91e8e5a44082291a9b9c4563fd1935ec1690e03"
+    },
+    {
+      "id": "catalog_ai_duckai",
+      "label": "AI / Duck.ai",
+      "format": "binary",
+      "fakeip": true,
+      "file": "seeds/catalog_ai_duckai.srs",
+      "sha256": "1286076056f631e95eebf9593b32cd2137f04b9d0a33978bc5167d1ae6b523ae"
+    },
+    {
+      "id": "catalog_ai_envato",
+      "label": "AI / Envato",
+      "format": "binary",
+      "fakeip": true,
+      "file": "seeds/catalog_ai_envato.srs",
+      "sha256": "263fda6a792b51add15fbbffc1857d4b85fa651b6ab6818f6948fed5240f3f89"
+    },
+    {
+      "id": "catalog_ai_cloudflare_gateway",
+      "label": "AI / Cloudflare AI Gateway",
+      "format": "binary",
+      "fakeip": true,
+      "file": "seeds/catalog_ai_cloudflare_gateway.srs",
+      "sha256": "fdf0b89c6451a916d180e66a0cdd274e388e7917ffcabe7645bf268818405bff"
+    },
+    {
+      "id": "catalog_ai_jetbrains",
+      "label": "AI / JetBrains AI",
+      "format": "binary",
+      "fakeip": true,
+      "file": "seeds/catalog_ai_jetbrains.srs",
+      "sha256": "b13afab2d0323f31d2072f7c0256e548e21886e96b5d90057fb4196ae538e4d2"
+    },
+    {
+      "id": "catalog_ai_langchain",
+      "label": "AI / LangChain",
+      "format": "binary",
+      "fakeip": true,
+      "file": "seeds/catalog_ai_langchain.srs",
+      "sha256": "1c38b09da010fc18d0d6e8523361d2614522f0dd17d9b9fc9091d71596b71482"
+    },
+    {
+      "id": "catalog_ai_meta",
+      "label": "AI / Meta AI",
+      "format": "binary",
+      "fakeip": true,
+      "file": "seeds/catalog_ai_meta.srs",
+      "sha256": "f9dd7039e5f452b13424e6674acd444b9f9f4d41a970c3cfaf8e6df40f55f35f"
+    },
+    {
+      "id": "catalog_ai_mistral",
+      "label": "AI / Mistral AI",
+      "format": "binary",
+      "fakeip": true,
+      "file": "seeds/catalog_ai_mistral.srs",
+      "sha256": "9da34775061b041b1a7b093e385e74735ea60555918f2d333daf774caf9c578d"
+    },
+    {
+      "id": "catalog_ai_mozilla",
+      "label": "AI / Mozilla.ai",
+      "format": "binary",
+      "fakeip": true,
+      "file": "seeds/catalog_ai_mozilla.srs",
+      "sha256": "7adc9828af6ad8305e0621bea2e3842551bcea9b1ea52bbfea98525b07d53acc"
+    },
+    {
+      "id": "catalog_ai_ollama",
+      "label": "AI / Ollama",
+      "format": "binary",
+      "fakeip": true,
+      "file": "seeds/catalog_ai_ollama.srs",
+      "sha256": "e271305ebe47928472d5689d8f39c27c0b6cef941d7391ea12cb4c1261244dab"
+    },
+    {
+      "id": "catalog_ai_openrouter",
+      "label": "AI / OpenRouter",
+      "format": "binary",
+      "fakeip": true,
+      "file": "seeds/catalog_ai_openrouter.srs",
+      "sha256": "df55a1849a47ea749573c22fd993e203144d3198e210c2a5db645c81053899bc"
+    }
+  ],
+  "legacy_catalogs": [
+    {
+      "id": "news",
+      "label": "Community / news",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/news.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/news.srs",
+      "seed_sha256": "c89648d6f274147073a706f5bd23cd8c5dd493764cf0dcfb4f6dbeb289308ea1"
+    },
+    {
+      "id": "anime",
+      "label": "Community / anime",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/anime.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/anime.srs",
+      "seed_sha256": "0bc97d59066be1c860d67e5ec7edd806be7d8e6d9a9773d8a8edd3f6ececa087"
+    },
+    {
+      "id": "hodca",
+      "label": "Community / hodca",
+      "url": "https://github.com/itdoginfo/allow-domains/releases/latest/download/hodca.srs",
+      "format": "binary",
+      "fakeip": true,
+      "seed_file": "seeds/hodca.srs",
+      "seed_sha256": "1f04ea4e1cf2223d4ffa042573117a937970e8098bab002ca65ba7a3ee9e797d"
+    },
+    {
+      "id": "catalog_category_dev",
+      "label": "Categories / Development",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-dev.srs",
+      "seed_file": "seeds/catalog_category_dev.srs",
+      "seed_sha256": "4fb177a7033a343881478b31443e7391aca5325b5e3aca406c3f78232cab86b6"
+    },
+    {
+      "id": "catalog_category_games",
+      "label": "Categories / Games",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-games.srs",
+      "seed_file": "seeds/catalog_category_games.srs",
+      "seed_sha256": "423ca100eb3ca59366442c9166666ec75f31895be680757115a729f56d34cdae"
+    },
+    {
+      "id": "catalog_category_game_platforms_download",
+      "label": "Categories / Game downloads",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-game-platforms-download.srs",
+      "seed_file": "seeds/catalog_category_game_platforms_download.srs",
+      "seed_sha256": "585de57fa33833134f277e65aff2fe737b28361f6f0215886d5bc52cf5ea2adf"
+    },
+    {
+      "id": "catalog_category_media",
+      "label": "Categories / Media",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-media.srs",
+      "seed_file": "seeds/catalog_category_media.srs",
+      "seed_sha256": "b051a3154098dcad3a61d6856770aa123180b9a40e5e9cb53557a5fac35530c8"
+    },
+    {
+      "id": "catalog_category_entertainment",
+      "label": "Categories / Entertainment",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-entertainment.srs",
+      "seed_file": "seeds/catalog_category_entertainment.srs",
+      "seed_sha256": "44474aa8f0386d8b723ac7b1b71719d4eab007c4d8b938e6e08abc683710eec5"
+    },
+    {
+      "id": "catalog_category_communication",
+      "label": "Categories / Communication",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-communication.srs",
+      "seed_file": "seeds/catalog_category_communication.srs",
+      "seed_sha256": "7b292804e63b4fb39f46177af225383e10668c94600ca718ce63f12306a2621c"
+    },
+    {
+      "id": "catalog_category_social_media_not_cn",
+      "label": "Categories / Social networks",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-social-media-!cn.srs",
+      "seed_file": "seeds/catalog_category_social_media_not_cn.srs",
+      "seed_sha256": "50272c2e93a910889a97c5beb102e4683e0a27590426d8364a9b34827698096a"
+    },
+    {
+      "id": "catalog_category_scholar_not_cn",
+      "label": "Categories / Science & research",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-scholar-!cn.srs",
+      "seed_file": "seeds/catalog_category_scholar_not_cn.srs",
+      "seed_sha256": "5dbc0d67426827c94e589624e396546678d5adc22ec226309125915a92c3a5d6"
+    },
+    {
+      "id": "catalog_category_netdisk_not_cn",
+      "label": "Categories / Cloud storage",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-netdisk-!cn.srs",
+      "seed_file": "seeds/catalog_category_netdisk_not_cn.srs",
+      "seed_sha256": "9d5136d9bb7d6925bf370a65ac2966e8d70f1c0f3dfe69c31158b7d58808f1b3"
+    },
+    {
+      "id": "catalog_category_cdn_not_cn",
+      "label": "Categories / CDNs",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-cdn-!cn.srs",
+      "seed_file": "seeds/catalog_category_cdn_not_cn.srs",
+      "seed_sha256": "70ba6c564957b0164abe04dfcc1e43cb76fcdeae7e0ebdb909ea64c67f352e76"
+    },
+    {
+      "id": "catalog_category_cryptocurrency",
+      "label": "Categories / Cryptocurrency",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-cryptocurrency.srs",
+      "seed_file": "seeds/catalog_category_cryptocurrency.srs",
+      "seed_sha256": "a11a3a7642848605ce10b128cd987417d74b0b126ff1b59aeaff9573ca595308"
+    },
+    {
+      "id": "catalog_category_finance",
+      "label": "Categories / Finance",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-finance.srs",
+      "seed_file": "seeds/catalog_category_finance.srs",
+      "seed_sha256": "59a0022d446b707dd66e1ba2349f0a2529c88fb53a68addf668de2db692f67d6"
+    },
+    {
+      "id": "catalog_category_ecommerce",
+      "label": "Categories / Shopping",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ecommerce.srs",
+      "seed_file": "seeds/catalog_category_ecommerce.srs",
+      "seed_sha256": "8546a1ceff5a716b5754d24d5e6d7621be66a8d447f0f87a828d78ea0f019cf9"
+    },
+    {
+      "id": "catalog_category_antivirus",
+      "label": "Categories / Antivirus",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-antivirus.srs",
+      "seed_file": "seeds/catalog_category_antivirus.srs",
+      "seed_sha256": "d6e4ff9e9e890be7480fe48275f7bd4b0455ba0de522d2afe979f0e79672ecc9"
+    },
+    {
+      "id": "catalog_category_password_management",
+      "label": "Categories / Password managers",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-password-management.srs",
+      "seed_file": "seeds/catalog_category_password_management.srs",
+      "seed_sha256": "36589118b0becd67ebd609f6e3241324c8d4c43916fef9c9db903bf648b90383"
+    },
+    {
+      "id": "catalog_category_ads_all",
+      "label": "Categories / Advertising",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ads-all.srs",
+      "seed_file": "seeds/catalog_category_ads_all.srs",
+      "seed_sha256": "f84a2c7e157c647007584bcdd4af5857cb2f1998253dc38e6b561d614ae02647"
+    },
+    {
+      "id": "catalog_category_ads_and_telemetry",
+      "label": "Categories / Advertising & telemetry",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ads-and-telemetry.srs",
+      "seed_file": "seeds/catalog_category_ads_and_telemetry.srs",
+      "seed_sha256": "0f109724d5300ded798164bcf531bfdb5be2d9e89ade6fa2a25ab4502286efb9"
+    },
+    {
+      "id": "catalog_category_doh",
+      "label": "Categories / Encrypted DNS",
+      "format": "binary",
+      "fakeip": true,
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-doh.srs",
+      "seed_file": "seeds/catalog_category_doh.srs",
+      "seed_sha256": "caa28943a82287c48bd1f260af6970ac85d8a9fcaac15d8961f041585f805ad9"
+    }
+  ],
+  "retired": [
+    "anime",
+    "catalog_ai_agent_client_protocol",
+    "catalog_ai_anythingllm",
+    "catalog_ai_arena",
+    "catalog_ai_artificial_analysis",
+    "catalog_ai_cerebras",
+    "catalog_ai_chutes",
+    "catalog_ai_cici",
+    "catalog_ai_clawhub",
+    "catalog_ai_cline",
+    "catalog_ai_cognition",
+    "catalog_ai_cohere",
+    "catalog_ai_comfyui",
+    "catalog_ai_commandcode",
+    "catalog_ai_context7",
+    "catalog_ai_coze",
+    "catalog_ai_dia",
+    "catalog_ai_dify",
+    "catalog_ai_dola",
+    "catalog_ai_dreamgen",
+    "catalog_ai_h2o",
+    "catalog_ai_host_31_76_110_142",
+    "catalog_ai_jasper",
+    "catalog_ai_jev",
+    "catalog_ai_kimi",
+    "catalog_ai_kiro",
+    "catalog_ai_liveperson",
+    "catalog_ai_lmstudio",
+    "catalog_ai_lovart",
+    "catalog_ai_magnific",
+    "catalog_ai_manus",
+    "catalog_ai_midjourney",
+    "catalog_ai_minimax",
+    "catalog_ai_muse",
+    "catalog_ai_notegpt",
+    "catalog_ai_nous",
+    "catalog_ai_novelai",
+    "catalog_ai_openart",
+    "catalog_ai_openclaw",
+    "catalog_ai_opencode",
+    "catalog_ai_openspec",
+    "catalog_ai_oystermercury",
+    "catalog_ai_plannotator",
+    "catalog_ai_qoder",
+    "catalog_ai_sider",
+    "catalog_ai_spicywriter",
+    "catalog_ai_syntx",
+    "catalog_ai_talkai",
+    "catalog_ai_tapnow",
+    "catalog_ai_trae",
+    "catalog_ai_tripo",
+    "catalog_ai_youmind",
+    "catalog_category_ads_all",
+    "catalog_category_ads_and_telemetry",
+    "catalog_category_antivirus",
+    "catalog_category_cdn_not_cn",
+    "catalog_category_communication",
+    "catalog_category_cryptocurrency",
+    "catalog_category_dev",
+    "catalog_category_doh",
+    "catalog_category_ecommerce",
+    "catalog_category_entertainment",
+    "catalog_category_finance",
+    "catalog_category_game_platforms_download",
+    "catalog_category_games",
+    "catalog_category_media",
+    "catalog_category_netdisk_not_cn",
+    "catalog_category_password_management",
+    "catalog_category_scholar_not_cn",
+    "catalog_category_social_media_not_cn",
+    "hodca",
+    "news"
+  ]
+}

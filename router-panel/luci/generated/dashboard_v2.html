@@ -1,0 +1,23 @@
+
+<div class="panel-header"><strong>Соединения и DNS</strong><div class="top-actions"><span id="live" class="live"><i></i>Подключение</span><button id="about">Что видно</button></div></div>
+<main>
+<div class="heading"><div><h1>Трафик под наблюдением</h1><p>Устройства, адреса и маршруты — в одном месте.</p></div><div class="refresh-control"><button id="pause" aria-pressed="false">Ⅱ Пауза</button><select id="refresh" aria-label="Период обновления"><option value="2000">Каждые 2 с</option><option value="5000">Каждые 5 с</option><option value="10000">Каждые 10 с</option></select></div></div>
+<section class="stats" aria-label="Сводка"><article><span>Активные соединения</span><strong id="stat-active">—</strong><small id="stat-stored">Ожидание данных</small></article><article><span>Напрямую / LAN</span><strong id="stat-direct">—</strong><small>Без VPN и zapret</small></article><article><span>VPN / zapret</span><strong id="stat-routed">—</strong><small id="stat-routed-sub">Маршруты KedrTM</small></article><article><span>Скорость сейчас</span><strong class="speed" id="stat-speed">—</strong><small id="stat-up">↑ —</small></article></section>
+<section class="workspace">
+<div class="toolbar"><nav class="tabs" aria-label="Данные"><button class="selected" data-tab="connections">Соединения <span id="count-connections">0</span></button><button data-tab="dns">DNS-запросы <span id="count-dns">0</span></button></nav><button id="export">↓ CSV</button></div>
+<div class="filters">
+<label class="search"><span>⌕</span><input id="search" type="search" placeholder="Домен, IP, имя устройства, маршрут…" aria-label="Поиск"></label>
+<select id="device" aria-label="Устройство"><option value="">Все устройства</option></select>
+<select id="route" aria-label="Цепочка"><option value="">Все цепочки</option></select>
+<select id="collection" aria-label="Коллекция" title="Все коллекции — только строки с определённой коллекцией"><option value="">Без фильтра коллекций</option><option value="__defined__">Все коллекции</option><option value="__undefined__">Без определённой коллекции</option></select>
+<select id="protocol" aria-label="Протокол"><option value="">Все протоколы</option><option value="tcp">TCP</option><option value="udp">UDP</option><option value="icmp">ICMP</option><option value="icmpv6">ICMPv6</option></select>
+<select id="connection_state" aria-label="Состояние"><option value="">Все состояния</option><option value="active">Активно</option><option value="closed">Завершено</option><option value="failed">Ошибки</option></select>
+<select id="since" aria-label="Период"><option value="21600">За 6 часов</option><option value="3600">За час</option><option value="900">За 15 минут</option><option value="300">За 5 минут</option></select>
+<button id="reset" title="Сбросить фильтры" aria-label="Сбросить фильтры">↺</button></div>
+<div id="notice" class="notice" hidden></div>
+<div class="table-scroll"><table><thead id="thead"></thead><tbody id="tbody"><tr><td class="empty">Получаем соединения с роутера…</td></tr></tbody></table></div>
+<footer class="pagination"><span id="result-count" aria-live="polite">Загрузка…</span><div><label>Строк <select id="limit"><option>50</option><option selected>100</option><option>250</option></select></label><button id="previous" aria-label="Предыдущая страница">←</button><span id="page">1</span><button id="next" aria-label="Следующая страница">→</button></div></footer>
+</section>
+<footer class="page-footer"><span><i class="dot"></i>Только наблюдение · настройки сети не изменяются</span><span id="updated">—</span></footer>
+</main>
+<dialog id="details"><div class="dialog-top"><h2 id="dialog-title">Соединение</h2><button id="close-dialog" aria-label="Закрыть">×</button></div><div id="dialog-body"></div></dialog>

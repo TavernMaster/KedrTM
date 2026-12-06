@@ -1,0 +1,912 @@
+diff --git a/crates/xray-core-rs/src/socks.rs b/crates/xray-core-rs/src/socks.rs
+index 9db16d2..ec66b5a 100644
+--- a/crates/xray-core-rs/src/socks.rs
++++ b/crates/xray-core-rs/src/socks.rs
+@@ -5,6 +5,7 @@ use std::collections::HashMap;
+ use std::future::Future;
+ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+ use std::pin::Pin;
++use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::{Arc, OnceLock};
+ use std::time::Duration;
+
+@@ -17,15 +18,15 @@ use xray_config::{
+     CoreConfig, DomainStrategy, InboundSniffingConfig, RouteContext, SocksInboundSettings,
+ };
+ use xray_proxy::inbound::{
+-    encode_socks5_udp_datagram, negotiate_socks5, parse_socks4_connect, parse_socks5_udp_datagram,
+-    read_socks5_command, read_socks5_target, write_socks5_command_not_supported,
++    encode_socks5_udp_datagram_into, negotiate_socks5, parse_socks4_connect, read_socks5_command,
++    read_socks5_target, split_socks5_udp_datagram, write_socks5_command_not_supported,
+     write_socks5_failure, write_socks5_success, write_socks5_success_with_bind,
+     HttpInboundAccounts, InboundUser, SocksCommand, SocksInboundAuth, SocksParseError,
+     SOCKS4_GRANTED, SOCKS4_REJECTED, SOCKS4_VERSION,
+ };
+ use xray_proxy::vless::{encode_xudp_keep_packet, encode_xudp_new_packet, UdpResponseReader};
+ use xray_routing::{Target, TargetAddr};
+-use xray_transport::{protect_udp_socket, TransportDialer};
++use xray_transport::{protect_udp_socket, TransportDialer, TransportError};
+
+ use crate::outbound::{
+     absorb_udp_datagrams, absorb_udp_datagrams_until, final_rules,
+@@ -43,8 +44,8 @@ use crate::{
+     },
+     runtime_log::{monotonic_millis, LogThrottle},
+     udp_ingress::{sniff_udp_flow, UdpIngress},
+-    ConnectionRegistry, OutboundRouter, RuntimeLogger, TcpOutbound, UdpOutbound, VlessTcpOutbound,
+-    VlessUdpFraming,
++    ConnectionRegistry, CoreError, OutboundRouter, RuntimeLogger, TcpOutbound, UdpOutbound,
++    VlessTcpOutbound, VlessUdpFraming,
+ };
+
+ // On Linux the download of a TCP relay leaves user space where it can.
+@@ -54,8 +55,17 @@ use crate::policy::copy_bidirectional_with_idle_timeout_and_traffic as relay_tcp
+ use crate::policy::copy_bidirectional_with_splice as relay_tcp;
+
+ const SOCKS_UDP_BUFFER_SIZE: usize = 65_536;
++#[cfg(target_os = "linux")]
++const SOCKS_UDP_FREEDOM_RECEIVE_BUFFER: usize = 512 << 10;
++#[cfg(target_os = "linux")]
++const SOCKS_UDP_LOOPBACK_RECEIVE_BUFFER: usize = 1 << 20;
+ const SOCKS_DNS_UDP_PATH_PAYLOAD_CAP: usize = 65_245;
+ const SOCKS_UDP_FLOW_QUEUE: usize = 32;
++const SOCKS_UDP_ASSOCIATE_FLOW_QUEUE: usize = 64;
++const SOCKS_UDP_MANAGED_FLOW_QUEUE: usize = 256;
++const SOCKS_UDP_BURST_BYTES: usize = 2 << 20;
++const SOCKS_UDP_RECEIVE_BATCH: usize = 16;
++const SOCKS_UDP_REPLY_REUSE_LIMIT: usize = 2048;
+ const SOCKS_UDP_MAX_FLOWS_PER_ASSOCIATION: usize = 128;
+ const SOCKS_UDP_MAX_FLOWS_GLOBAL: usize = 1024;
+ const SOCKS_UDP_MAX_PENDING_OPENS_GLOBAL: usize = 64;
+@@ -67,6 +77,7 @@ const SOCKS_TCP_SNIFF_BUFFER_SIZE: usize = 8 * 1024;
+ const SOCKS_TCP_SNIFF_TIMEOUT: Duration = Duration::from_millis(250);
+ static SOCKS_UDP_GLOBAL_FLOWS: OnceLock<Arc<Semaphore>> = OnceLock::new();
+ static SOCKS_UDP_GLOBAL_PENDING_OPENS: OnceLock<Arc<Semaphore>> = OnceLock::new();
++static SOCKS_UDP_GLOBAL_BURST: OnceLock<Arc<Semaphore>> = OnceLock::new();
+ static SOCKS_UDP_BUDGET_EXHAUSTION_LOG: OnceLock<Arc<SocksUdpBudgetExhaustionLog>> =
+     OnceLock::new();
+
+@@ -101,6 +112,8 @@ struct SocksUdpBudgetExhaustionLog {
+     global_flow_evictions: LogThrottle,
+     global_flow_drops: LogThrottle,
+     pending_open_drops: LogThrottle,
++    association_queue_drops: LogThrottle,
++    association_burst_budget_drops: LogThrottle,
+ }
+
+ impl SocksUdpBudgetExhaustionLog {
+@@ -109,6 +122,24 @@ impl SocksUdpBudgetExhaustionLog {
+             global_flow_evictions: LogThrottle::new(SOCKS_UDP_BUDGET_LOG_INTERVAL),
+             global_flow_drops: LogThrottle::new(SOCKS_UDP_BUDGET_LOG_INTERVAL),
+             pending_open_drops: LogThrottle::new(SOCKS_UDP_BUDGET_LOG_INTERVAL),
++            association_queue_drops: LogThrottle::new(SOCKS_UDP_BUDGET_LOG_INTERVAL),
++            association_burst_budget_drops: LogThrottle::new(SOCKS_UDP_BUDGET_LOG_INTERVAL),
++        }
++    }
++
++    fn association_drop(&self, error: SocksUdpEnqueueError, logger: &RuntimeLogger) {
++        let (reason, events) = match error {
++            SocksUdpEnqueueError::Full => ("flow queue full", &self.association_queue_drops),
++            SocksUdpEnqueueError::BurstBudget => (
++                "burst byte budget exhausted",
++                &self.association_burst_budget_drops,
++            ),
++            SocksUdpEnqueueError::Closed => return,
++        };
++        if logger.is_enabled() {
++            if let Some(drops) = events.register(monotonic_millis()) {
++                logger.error(|| format!("socks udp {reason}: {drops} drops since last report"));
++            }
+         }
+     }
+ }
+@@ -116,6 +147,7 @@ impl SocksUdpBudgetExhaustionLog {
+ #[derive(Clone)]
+ struct SocksUdpFlowContext {
+     reply: UdpReply,
++    transport_failed: Option<Arc<AtomicBool>>,
+     /// Where a SOCKS or transparent reply goes. A reverse session's client
+     /// is read through [`SocksUdpFlowContext::source`] instead.
+     client_addr: SocketAddr,
+@@ -149,12 +181,45 @@ enum UdpReply {
+     },
+ }
+ impl SocksUdpFlowContext {
+-    async fn deliver(&self, source: &Target, payload: &[u8]) -> std::io::Result<()> {
++    fn note_transport_failure(&self, error: &std::io::Error) -> bool {
++        use std::io::ErrorKind;
++        let Some(failed) = &self.transport_failed else {
++            return false;
++        };
++        let terminal = matches!(
++            error.kind(),
++            ErrorKind::ConnectionAborted
++                | ErrorKind::ConnectionRefused
++                | ErrorKind::ConnectionReset
++                | ErrorKind::NetworkUnreachable
++                | ErrorKind::HostUnreachable
++                | ErrorKind::BrokenPipe
++                | ErrorKind::UnexpectedEof
++                | ErrorKind::TimedOut
++        );
++        if terminal {
++            failed.store(true, Ordering::Release);
++        }
++        terminal
++    }
++
++    async fn deliver(
++        &self,
++        source: &Target,
++        payload: &[u8],
++        reply_buffer: &mut Vec<u8>,
++    ) -> std::io::Result<()> {
+         match &self.reply {
+             UdpReply::Socks(socket) => {
+-                let packet =
+-                    encode_socks5_udp_datagram(source, payload).map_err(std::io::Error::other)?;
+-                socket.send_to(&packet, self.client_addr).await.map(|_| ())
++                let mut large_packet = Vec::new();
++                let packet = if payload.len() <= SOCKS_UDP_REPLY_REUSE_LIMIT {
++                    reply_buffer
++                } else {
++                    &mut large_packet
++                };
++                encode_socks5_udp_datagram_into(source, payload, packet)
++                    .map_err(std::io::Error::other)?;
++                socket.send_to(packet, self.client_addr).await.map(|_| ())
+             }
+             #[cfg(target_os = "linux")]
+             UdpReply::Transparent(socket) => {
+@@ -227,6 +292,64 @@ struct SocksUdpFlowEntry {
+     /// budget transfers to the replacement flow without a trip through the
+     /// semaphore's free pool.
+     global_permit: OwnedSemaphorePermit,
++    waiting: Option<Arc<AtomicBool>>,
++    transport_failed: Option<Arc<AtomicBool>>,
++}
++
++impl SocksUdpFlowEntry {
++    fn transport_failed(&self) -> bool {
++        self.transport_failed
++            .as_ref()
++            .is_some_and(|failed| failed.load(Ordering::Acquire))
++    }
++}
++
++#[derive(Debug, Eq, PartialEq)]
++enum SocksUdpEnqueueError {
++    Full,
++    BurstBudget,
++    Closed,
++}
++
++struct SocksUdpBurstPayload {
++    bytes: Box<[u8]>,
++    _budget: OwnedSemaphorePermit,
++}
++
++impl AsRef<[u8]> for SocksUdpBurstPayload {
++    fn as_ref(&self) -> &[u8] {
++        &self.bytes
++    }
++}
++
++fn enqueue_socks_udp_datagram(
++    sender: &mpsc::Sender<Bytes>,
++    payload: &[u8],
++    budget: &Arc<Semaphore>,
++    waiting: bool,
++) -> Result<(), SocksUdpEnqueueError> {
++    // One producer owns the channel. The consumer can only free more slots.
++    let queued = sender.max_capacity() - sender.capacity();
++    let burst = waiting || queued >= SOCKS_UDP_FLOW_QUEUE;
++    let slot = sender.try_reserve().map_err(|error| match error {
++        mpsc::error::TrySendError::Full(()) => SocksUdpEnqueueError::Full,
++        mpsc::error::TrySendError::Closed(()) => SocksUdpEnqueueError::Closed,
++    })?;
++    let bytes = if burst {
++        // Account for the payload and its owner. A failed reservation frees the slot.
++        let charge = payload.len() + std::mem::size_of::<SocksUdpBurstPayload>();
++        let permit = Arc::clone(budget)
++            .try_acquire_many_owned(charge as u32)
++            .map_err(|_| SocksUdpEnqueueError::BurstBudget)?;
++        Bytes::from_owner(SocksUdpBurstPayload {
++            bytes: payload.into(),
++            _budget: permit,
++        })
++    } else {
++        Bytes::copy_from_slice(payload)
++    };
++    slot.send(bytes);
++    Ok(())
+ }
+
+ #[expect(
+@@ -250,6 +373,10 @@ pub async fn serve_socks_listener(
+     let mut connections = JoinSet::new();
+     let mut accept_backoff = AcceptBackoff::new();
+     let udp_budgets = SocksUdpBudgets::default();
++    let private_loopback = inbound_tag
++        .as_deref()
++        .is_some_and(|tag| tag.starts_with("kedrtm-local-"))
++        && listener.local_addr().is_ok_and(|addr| addr.ip().is_loopback());
+
+     loop {
+         if *shutdown.borrow() {
+@@ -263,7 +390,7 @@ pub async fn serve_socks_listener(
+                 }
+             }
+             accepted = listener.accept() => {
+-                let (stream, _) = match accepted {
++                let (stream, peer) = match accepted {
+                     Ok(accepted) => accepted,
+                     Err(error) => {
+                         if !accept_error_wants_backoff(error.kind()) {
+@@ -290,6 +417,9 @@ pub async fn serve_socks_listener(
+                     }
+                 };
+                 accept_backoff.reset();
++                if private_loopback && peer.ip().is_loopback() {
++                    let _ = stream.set_nodelay(true);
++                }
+                 let settings = Arc::clone(&settings);
+                 let inbound_tag = inbound_tag.clone();
+                 let config = Arc::clone(&config);
+@@ -1072,6 +1202,34 @@ fn socks_udp_relay_bind(
+     }
+ }
+
++#[cfg(target_os = "linux")]
++fn reserve_socks_udp_loopback_buffer(socket: &UdpSocket) {
++    use std::os::fd::AsRawFd;
++
++    let socket = socket2::SockRef::from(socket);
++    let small = || {
++        socket
++            .recv_buffer_size()
++            .is_ok_and(|size| size < SOCKS_UDP_LOOPBACK_RECEIVE_BUFFER)
++    };
++    if small() {
++        let _ = socket.set_recv_buffer_size(SOCKS_UDP_LOOPBACK_RECEIVE_BUFFER / 2);
++    }
++    if small() {
++        // Linux doubles SO_RCVBUF; try the privileged option if rmem_max clamped it.
++        let size = (SOCKS_UDP_LOOPBACK_RECEIVE_BUFFER / 2) as libc::c_int;
++        unsafe {
++            libc::setsockopt(
++                socket.as_raw_fd(),
++                libc::SOL_SOCKET,
++                libc::SO_RCVBUFFORCE,
++                (&raw const size).cast(),
++                std::mem::size_of_val(&size) as libc::socklen_t,
++            );
++        }
++    }
++}
++
+ #[expect(
+     clippy::too_many_arguments,
+     reason = "connection tasks receive shared runtime dependencies explicitly"
+@@ -1093,6 +1251,11 @@ async fn handle_socks_udp_associate(
+     budgets: SocksUdpBudgets,
+ ) {
+     let relay = socks_udp_relay_bind(relay_ip, control.local_addr().ok());
++    let managed_loopback = inbound_tag
++        .as_deref()
++        .is_some_and(|tag| tag.starts_with("kedrtm-local-"))
++        && relay.ip().is_loopback()
++        && control.peer_addr().is_ok_and(|peer| peer.ip().is_loopback());
+     let socket = match UdpSocket::bind(relay).await {
+         Ok(socket) => Arc::new(socket),
+         Err(_) => {
+@@ -1100,6 +1263,10 @@ async fn handle_socks_udp_associate(
+             return;
+         }
+     };
++    #[cfg(target_os = "linux")]
++    if relay.ip().is_loopback() {
++        reserve_socks_udp_loopback_buffer(&socket);
++    }
+     let bind = match socket.local_addr() {
+         Ok(bind) => bind,
+         Err(_) => {
+@@ -1118,7 +1285,19 @@ async fn handle_socks_udp_associate(
+     let mut flow_tasks = JoinSet::new();
+     let mut activity_sequence = 0u64;
+     let mut buffer = vec![0; SOCKS_UDP_BUFFER_SIZE];
++    let burst_budget =
++        SOCKS_UDP_GLOBAL_BURST.get_or_init(|| Arc::new(Semaphore::new(SOCKS_UDP_BURST_BYTES)));
++    let mut received_in_batch = 0;
++    let flow_capacity = if managed_loopback {
++        SOCKS_UDP_MANAGED_FLOW_QUEUE
++    } else {
++        SOCKS_UDP_ASSOCIATE_FLOW_QUEUE
++    };
+     loop {
++        if received_in_batch == SOCKS_UDP_RECEIVE_BATCH {
++            received_in_batch = 0;
++            tokio::task::yield_now().await;
++        }
+         tokio::select! {
+             changed = shutdown.changed() => {
+                 if changed.is_err() || *shutdown.borrow() {
+@@ -1140,6 +1319,13 @@ async fn handle_socks_udp_associate(
+             joined = flow_tasks.join_next_with_id(), if !flow_tasks.is_empty() => {
+                 match joined {
+                     Some(Ok((task_id, flow_key))) => {
++                        if flows.len() == 1 && flows.get(&flow_key).is_some_and(|entry| {
++                            entry.task_id == task_id && entry.transport_failed()
++                        }) {
++                            // KedrTM uses one destination per association and
++                            // switches to an allowed reserve when control closes.
++                            break;
++                        }
+                         remove_socks_udp_flow_by_task_id(&mut flows, task_id, Some(&flow_key));
+                     }
+                     Some(Err(error)) => {
+@@ -1152,50 +1338,58 @@ async fn handle_socks_udp_associate(
+                 let Ok((len, client_addr)) = received else {
+                     break;
+                 };
++                received_in_batch += 1;
+                 if client_lock.as_mut().is_some_and(|lock| !lock.admits(client_addr)) {
+                     continue;
+                 }
+-                let Ok(datagram) = parse_socks5_udp_datagram(&buffer[..len]) else {
++                let Ok((target, payload)) = split_socks5_udp_datagram(&buffer[..len]) else {
+                     continue;
+                 };
+                 // Xray-core drops a datagram without a payload.
+-                if datagram.payload.is_empty() {
++                if payload.is_empty() {
+                     continue;
+                 }
+-                let flow_key = (client_addr, datagram.target.clone());
++                let flow_key = (client_addr, target);
+                 activity_sequence = activity_sequence.wrapping_add(1);
+
+-                let payload = match flows.get_mut(&flow_key) {
+-                    Some(entry) => {
+-                        entry.last_activity = activity_sequence;
+-                        match entry.sender.try_send(datagram.payload) {
+-                            Ok(()) => continue,
+-                            Err(mpsc::error::TrySendError::Full(_)) => continue,
+-                            Err(mpsc::error::TrySendError::Closed(payload)) => {
+-                                if let Some(entry) = flows.remove(&flow_key) {
+-                                    entry.abort_handle.abort();
+-                                }
+-                                payload
++                let only_flow = flows.len() == 1;
++                if let Some(entry) = flows.get_mut(&flow_key) {
++                    entry.last_activity = activity_sequence;
++                    let waiting = entry.waiting.as_ref().is_some_and(|waiting| waiting.load(Ordering::Relaxed));
++                    match enqueue_socks_udp_datagram(&entry.sender, payload, burst_budget, waiting) {
++                        Ok(()) => continue,
++                        Err(SocksUdpEnqueueError::Closed) => {
++                            if only_flow && entry.transport_failed() {
++                                break;
++                            }
++                            if let Some(entry) = flows.remove(&flow_key) {
++                                entry.abort_handle.abort();
+                             }
+                         }
++                        Err(error) => {
++                            budgets.exhaustion_log.association_drop(error, &runtime_logger);
++                            continue;
++                        }
+                     }
+-                    None => datagram.payload,
+-                };
++                }
+
+-                let Some(SocksUdpFlowPermits {
+-                    global: global_permit,
+-                    pending_open: pending_open_permit,
+-                }) = admit_socks_udp_flow(&mut flows, &budgets, &runtime_logger)
++                let Some(global_permit) = admit_socks_udp_slot(&mut flows, &budgets, &runtime_logger)
+                 else {
+                     continue;
+                 };
+
+-                let (sender, receiver) = mpsc::channel(SOCKS_UDP_FLOW_QUEUE);
+-                if sender.try_send(payload).is_err() {
++                let pending_opens = Arc::clone(&budgets.pending_opens);
++                let permit = Arc::clone(&pending_opens).try_acquire_owned().ok();
++                let waiting = permit.is_none().then(|| Arc::new(AtomicBool::new(true)));
++                let (sender, receiver) = mpsc::channel(flow_capacity);
++                if let Err(error) = enqueue_socks_udp_datagram(&sender, payload, burst_budget, waiting.is_some()) {
++                    budgets.exhaustion_log.association_drop(error, &runtime_logger);
+                     continue;
+                 }
++                let transport_failed = managed_loopback.then(|| Arc::new(AtomicBool::new(false)));
+                 let context = SocksUdpFlowContext {
+                     reply: UdpReply::Socks(Arc::clone(&socket)),
++                    transport_failed: transport_failed.clone(),
+                     client_addr,
+                     local_addr: Some(bind),
+                     user: user.clone(),
+@@ -1208,10 +1402,21 @@ async fn handle_socks_udp_associate(
+                     runtime_logger: runtime_logger.clone(),
+                     connection_registry: Arc::clone(&connection_registry),
+                 };
+-                let target = datagram.target;
++                let target = flow_key.1.clone();
+                 let completion_key = flow_key.clone();
+                 let flow_shutdown = shutdown.clone();
++                let opening = waiting.clone();
+                 let abort_handle = flow_tasks.spawn(async move {
++                    // Hold the first datagram under the shared byte budget until a
++                    // dial slot opens. Waiting never stalls the association socket.
++                    let pending_open_permit = match permit {
++                        Some(permit) => permit,
++                        None => {
++                            let Ok(permit) = pending_opens.acquire_owned().await else { return completion_key };
++                            opening.unwrap().store(false, Ordering::Relaxed);
++                            permit
++                        }
++                    };
+                     bridge_socks_udp_flow(
+                         target,
+                         context,
+@@ -1231,6 +1436,8 @@ async fn handle_socks_udp_associate(
+                         task_id,
+                         last_activity: activity_sequence,
+                         global_permit,
++                        waiting,
++                        transport_failed,
+                     },
+                 );
+             }
+@@ -1262,6 +1469,7 @@ pub(crate) async fn relay_reverse_udp_session(
+             session: session.clone(),
+             source,
+         },
++        transport_failed: None,
+         // Only read through `source`, which keeps a missing client missing.
+         client_addr: source.unwrap_or(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)),
+         local_addr: local,
+@@ -1362,6 +1570,8 @@ pub(crate) async fn relay_reverse_udp_session(
+                         task_id,
+                         last_activity: activity_sequence,
+                         global_permit,
++                        waiting: None,
++                        transport_failed: None,
+                     },
+                 );
+             }
+@@ -1417,6 +1627,18 @@ fn admit_socks_udp_flow(
+         }
+     };
+
++    let global = admit_socks_udp_slot(flows, budgets, runtime_logger)?;
++    Some(SocksUdpFlowPermits {
++        global,
++        pending_open,
++    })
++}
++
++fn admit_socks_udp_slot(
++    flows: &mut HashMap<(SocketAddr, Target), SocksUdpFlowEntry>,
++    budgets: &SocksUdpBudgets,
++    runtime_logger: &RuntimeLogger,
++) -> Option<OwnedSemaphorePermit> {
+     let reclaimed = if flows.len() >= SOCKS_UDP_MAX_FLOWS_PER_ASSOCIATION {
+         evict_oldest_socks_udp_flow(flows)
+     } else {
+@@ -1469,10 +1691,7 @@ fn admit_socks_udp_flow(
+         },
+     };
+
+-    Some(SocksUdpFlowPermits {
+-        global,
+-        pending_open,
+-    })
++    Some(global)
+ }
+
+ fn evict_oldest_socks_udp_flow(
+@@ -1791,10 +2010,11 @@ async fn absorb_socks_udp_blackhole_flow(
+     connection.mark_active();
+     let response = blackhole.response_bytes();
+     if !response.is_empty() {
++        let mut reply_buffer = Vec::new();
+         tokio::select! {
+             biased;
+             () = wait_for_connection_close(&mut connection_close) => {}
+-            _ = context.deliver(client_target, &response) => {}
++            _ = context.deliver(client_target, &response, &mut reply_buffer) => {}
+         }
+     }
+     absorb_udp_datagrams(
+@@ -1823,6 +2043,7 @@ async fn bridge_socks_udp_dns_flow(
+     mut connection_close: watch::Receiver<bool>,
+ ) {
+     let mut pending_payload = Some(first_payload);
++    let mut reply_buffer = Vec::new();
+     let traffic = connection.traffic();
+     connection.mark_active();
+     loop {
+@@ -1879,7 +2100,7 @@ async fn bridge_socks_udp_dns_flow(
+             changed = shutdown.changed() => {
+                 changed.is_ok() && !*shutdown.borrow()
+             }
+-            sent = context.deliver(&client_target, &response) => sent.is_ok(),
++            sent = context.deliver(&client_target, &response, &mut reply_buffer) => sent.is_ok(),
+         };
+         if !sent {
+             break;
+@@ -2057,6 +2278,17 @@ async fn bridge_socks_udp_freedom_flow(
+     let Ok(remote_socket) = bound else {
+         return;
+     };
++    #[cfg(target_os = "linux")]
++    {
++        let socket = socket2::SockRef::from(&remote_socket);
++        if socket
++            .recv_buffer_size()
++            .is_ok_and(|size| size < SOCKS_UDP_FREEDOM_RECEIVE_BUFFER)
++        {
++            // Linux doubles SO_RCVBUF and caps the request at net.core.rmem_max.
++            let _ = socket.set_recv_buffer_size(SOCKS_UDP_FREEDOM_RECEIVE_BUFFER / 2);
++        }
++    }
+     // The socket takes freedom's socket options, as Xray-core's does.
+     let dialer = freedom.dialer(&context.transport_dialer);
+     if protect_udp_socket(&remote_socket, dialer.socket_protector()).is_err() {
+@@ -2113,10 +2345,11 @@ async fn bridge_socks_udp_freedom_flow(
+     traffic.record_uplink(first_payload_len as u64);
+     drop(pending_open_permit);
+     let mut buffer = vec![0; SOCKS_UDP_BUFFER_SIZE];
++    let mut reply_buffer = Vec::new();
+
+     loop {
++        // Poll both directions fairly while the upload queue stays ready.
+         tokio::select! {
+-            biased;
+             () = wait_for_connection_close(&mut connection_close) => break,
+             changed = shutdown.changed() => {
+                 if changed.is_err() || *shutdown.borrow() {
+@@ -2152,7 +2385,7 @@ async fn bridge_socks_udp_freedom_flow(
+                 });
+                 traffic.record_downlink(len as u64);
+                 if context
+-                    .deliver(&source, &buffer[..len])
++                    .deliver(&source, &buffer[..len], &mut reply_buffer)
+                     .await
+                     .is_err()
+                 {
+@@ -2195,8 +2428,16 @@ async fn bridge_socks_udp_vless_flow(
+             ),
+         ) => result,
+     };
+-    let Ok((stream, framing)) = opened else {
+-        return;
++    let (stream, framing) = match opened {
++        Ok(opened) => opened,
++        Err(
++            CoreError::Io(error)
++            | CoreError::Transport(TransportError::Tcp(error) | TransportError::Tls(error)),
++        ) => {
++            context.note_transport_failure(&error);
++            return;
++        }
++        Err(_) => return,
+     };
+     connection.mark_active();
+     let traffic = connection.traffic();
+@@ -2228,8 +2469,12 @@ async fn bridge_socks_udp_vless_flow(
+             true,
+         ) => result,
+     };
+-    let Ok(first_written) = first_write else {
+-        return;
++    let first_written = match first_write {
++        Ok(written) => written,
++        Err(error) => {
++            context.note_transport_failure(&error);
++            return;
++        }
+     };
+     record_write(first_written, first_len);
+     drop(pending_open_permit);
+@@ -2240,6 +2485,7 @@ async fn bridge_socks_udp_vless_flow(
+     // The read below loses to every other branch it is still waiting in;
+     // the bytes it took wait here for the next one.
+     let mut responses = UdpResponseReader::default();
++    let mut reply_buffer = Vec::new();
+     loop {
+         tokio::select! {
+             biased;
+@@ -2253,7 +2499,8 @@ async fn bridge_socks_udp_vless_flow(
+                 break;
+             }
+             () = &mut flush_deadline, if pending_frames > 0 => {
+-                if remote_writer.flush().await.is_err() {
++                if let Err(error) = remote_writer.flush().await {
++                    if context.note_transport_failure(&error) { return; }
+                     break;
+                 }
+                 pending_frames = 0;
+@@ -2264,7 +2511,7 @@ async fn bridge_socks_udp_vless_flow(
+                 };
+                 let flush_now = pending_frames + 1 >= SOCKS_VLESS_UDP_FLUSH_BATCH;
+                 let len = payload.len();
+-                let Ok(written) = write_socks_vless_udp_payload(
++                let written = match write_socks_vless_udp_payload(
+                     &mut remote_writer,
+                     framing,
+                     &target,
+@@ -2274,8 +2521,12 @@ async fn bridge_socks_udp_vless_flow(
+                     flush_now,
+                 )
+                 .await
+-                else {
+-                    break;
++                {
++                    Ok(written) => written,
++                    Err(error) => {
++                        if context.note_transport_failure(&error) { return; }
++                        break;
++                    }
+                 };
+                 record_write(written, len);
+                 if flush_now {
+@@ -2290,15 +2541,19 @@ async fn bridge_socks_udp_vless_flow(
+                 }
+             }
+             packet = read_socks_vless_udp_response(&mut responses, &mut remote_reader, framing, fallback_source.clone()) => {
+-                let Ok((mut source, payload)) = packet else {
+-                    break;
++                let (mut source, payload) = match packet {
++                    Ok(packet) => packet,
++                    Err(error) => {
++                        if context.note_transport_failure(&error) { return; }
++                        break;
++                    }
+                 };
+                 traffic.record_downlink(payload.len() as u64);
+                 if let Some(client_visible_target) = client_visible_target.as_ref() {
+                     source = client_visible_target.clone();
+                 }
+                 if context
+-                    .deliver(&source, &payload)
++                    .deliver(&source, &payload, &mut reply_buffer)
+                     .await
+                     .is_err()
+                 {
+@@ -2596,6 +2851,87 @@ mod tests {
+         ));
+     }
+
++    #[test]
++    fn socks_udp_burst_is_bounded_and_a_full_flow_does_not_block_another() {
++        use super::{
++            enqueue_socks_udp_datagram, SocksUdpBurstPayload, SocksUdpEnqueueError,
++            SOCKS_UDP_ASSOCIATE_FLOW_QUEUE,
++        };
++
++        let charge = 1 + std::mem::size_of::<SocksUdpBurstPayload>();
++        let burst_capacity = SOCKS_UDP_ASSOCIATE_FLOW_QUEUE - SOCKS_UDP_FLOW_QUEUE;
++        let budget = Arc::new(Semaphore::new(charge * burst_capacity));
++        let (busy, mut buffered) = mpsc::channel(SOCKS_UDP_ASSOCIATE_FLOW_QUEUE);
++        let (idle, mut ready) = mpsc::channel(SOCKS_UDP_ASSOCIATE_FLOW_QUEUE);
++        for n in 0..SOCKS_UDP_ASSOCIATE_FLOW_QUEUE {
++            enqueue_socks_udp_datagram(&busy, &[n as u8], &budget, false).unwrap();
++        }
++        assert_eq!(budget.available_permits(), 0);
++        assert_eq!(
++            enqueue_socks_udp_datagram(&busy, b"overflow", &budget, false),
++            Err(SocksUdpEnqueueError::Full)
++        );
++        for _ in 0..SOCKS_UDP_FLOW_QUEUE {
++            enqueue_socks_udp_datagram(&idle, b"x", &budget, false).unwrap();
++        }
++        assert_eq!(
++            enqueue_socks_udp_datagram(&idle, b"overflow", &budget, false),
++            Err(SocksUdpEnqueueError::BurstBudget)
++        );
++        assert_eq!(idle.capacity(), burst_capacity);
++        assert_eq!(ready.try_recv().unwrap(), b"x"[..]);
++        for n in 0..SOCKS_UDP_ASSOCIATE_FLOW_QUEUE {
++            assert_eq!(buffered.try_recv().unwrap(), [n as u8][..]);
++        }
++        assert_eq!(budget.available_permits(), charge * burst_capacity);
++        drop(buffered);
++        assert_eq!(
++            enqueue_socks_udp_datagram(&busy, b"closed", &budget, false),
++            Err(SocksUdpEnqueueError::Closed)
++        );
++    }
++
++    #[test]
++    fn managed_socks_udp_burst_uses_shared_memory_after_the_base_queue() {
++        use super::{enqueue_socks_udp_datagram, SocksUdpBurstPayload, SocksUdpEnqueueError,
++            SOCKS_UDP_ASSOCIATE_FLOW_QUEUE, SOCKS_UDP_MANAGED_FLOW_QUEUE};
++
++        let charge = 1 + std::mem::size_of::<SocksUdpBurstPayload>();
++        let extra = SOCKS_UDP_ASSOCIATE_FLOW_QUEUE;
++        let budget = Arc::new(Semaphore::new(charge * extra));
++        let (sender, mut receiver) = mpsc::channel(SOCKS_UDP_MANAGED_FLOW_QUEUE);
++        for n in 0..SOCKS_UDP_FLOW_QUEUE + extra {
++            enqueue_socks_udp_datagram(&sender, &[n as u8], &budget, false).unwrap();
++        }
++        assert_eq!(budget.available_permits(), 0);
++        assert_eq!(
++            enqueue_socks_udp_datagram(&sender, b"x", &budget, false),
++            Err(SocksUdpEnqueueError::BurstBudget)
++        );
++        for n in 0..SOCKS_UDP_FLOW_QUEUE + extra {
++            assert_eq!(receiver.try_recv().unwrap().as_ref(), &[n as u8]);
++        }
++        assert_eq!(budget.available_permits(), charge * extra);
++    }
++
++    #[test]
++    fn socks_udp_waiting_flow_charges_its_first_packet() {
++        use super::{enqueue_socks_udp_datagram, SocksUdpBurstPayload, SocksUdpEnqueueError};
++        let budget = Arc::new(Semaphore::new(
++            1 + std::mem::size_of::<SocksUdpBurstPayload>(),
++        ));
++        let (sender, mut receiver) = mpsc::channel(64);
++        enqueue_socks_udp_datagram(&sender, b"a", &budget, true).unwrap();
++        assert_eq!(budget.available_permits(), 0);
++        assert_eq!(
++            enqueue_socks_udp_datagram(&sender, b"b", &budget, true),
++            Err(SocksUdpEnqueueError::BurstBudget)
++        );
++        assert_eq!(receiver.try_recv().unwrap().as_ref(), b"a");
++        enqueue_socks_udp_datagram(&sender, b"b", &budget, true).unwrap();
++        assert_eq!(receiver.try_recv().unwrap().as_ref(), b"b");
++    }
++
+     #[tokio::test]
+     async fn vless_udp_writer_can_batch_frames_without_per_frame_flush() {
+         let target = Target::new(
+@@ -2715,6 +3051,8 @@ mod tests {
+                 task_id,
+                 last_activity,
+                 global_permit,
++                waiting: None,
++                transport_failed: None,
+             },
+         );
+     }
+@@ -2863,6 +3201,8 @@ mod tests {
+                 task_id,
+                 last_activity: 1,
+                 global_permit,
++                waiting: None,
++                transport_failed: None,
+             },
+         )]);
+
+@@ -2903,6 +3243,8 @@ mod tests {
+                 task_id,
+                 last_activity: 1,
+                 global_permit,
++                waiting: None,
++                transport_failed: None,
+             },
+         )]);
+
+diff --git a/crates/xray-core-rs/src/socks/datagram.rs b/crates/xray-core-rs/src/socks/datagram.rs
+index bc74fba..10ba679 100644
+--- a/crates/xray-core-rs/src/socks/datagram.rs
++++ b/crates/xray-core-rs/src/socks/datagram.rs
+@@ -56,7 +56,7 @@ pub(super) async fn bridge(
+             |source, payload| {
+                 let source = client_visible_target.clone().unwrap_or(source);
+                 let context = &context;
+-                async move { context.deliver(&source, &payload).await }
++                async move { context.deliver(&source, &payload, &mut Vec::new()).await }
+             },
+         )
+         .await
+diff --git a/crates/xray-core-rs/src/socks/tproxy/linux.rs b/crates/xray-core-rs/src/socks/tproxy/linux.rs
+index 80c1825..004cde5 100644
+--- a/crates/xray-core-rs/src/socks/tproxy/linux.rs
++++ b/crates/xray-core-rs/src/socks/tproxy/linux.rs
+@@ -266,7 +266,7 @@ async fn serve_udp(
+                 let Ok(reply)=reply_socket(destination,mark) else {continue;};
+                 let (sender,receiver)=mpsc::channel(UDP_FLOW_QUEUE);
+                 if sender.try_send(Bytes::copy_from_slice(&buffer[..len])).is_err(){continue;}
+-                let ctx=SocksUdpFlowContext {reply:UdpReply::Transparent(reply),client_addr:client,local_addr:None,user:None,
++                let ctx=SocksUdpFlowContext {reply:UdpReply::Transparent(reply),transport_failed:None,client_addr:client,local_addr:None,user:None,
+                     inbound_tag:context.inbound_tag.clone(),config:context.config.clone(),outbound_router:context.router.clone(),
+                     dns_resolvers:context.dns.clone(),transport_dialer:context.dialer.clone(),sniffing:context.sniffing.clone(),
+                     runtime_logger:context.logger.clone(),connection_registry:context.registry.clone()};
+@@ -275,7 +275,7 @@ async fn serve_udp(
+                     bridge_socks_udp_flow(target,ctx,receiver,close,permits.pending_open).await;
+                     completed_key
+                 });
+-                flows.insert(key,SocksUdpFlowEntry{sender,task_id:abort_handle.id(),abort_handle,last_activity:monotonic_millis(),global_permit:permits.global});
++                flows.insert(key,SocksUdpFlowEntry{sender,task_id:abort_handle.id(),abort_handle,last_activity:monotonic_millis(),global_permit:permits.global,waiting:None,transport_failed:None});
+             }
+         }
+     }
+diff --git a/crates/xray-proxy/src/inbound/mod.rs b/crates/xray-proxy/src/inbound/mod.rs
+index e8a86db..70924e1 100644
+--- a/crates/xray-proxy/src/inbound/mod.rs
++++ b/crates/xray-proxy/src/inbound/mod.rs
+@@ -12,13 +12,13 @@ pub use http_message::{
+     PlainHttpError, PlainHttpRequest,
+ };
+ pub use socks::{
+-    encode_socks5_udp_datagram, negotiate_socks5, negotiate_socks5_no_auth, parse_socks4_connect,
+-    parse_socks5_connect, parse_socks5_request, parse_socks5_request_message,
+-    parse_socks5_udp_datagram, read_socks5_command, read_socks5_target,
+-    write_socks5_command_not_supported, write_socks5_failure, write_socks5_success,
+-    write_socks5_success_with_bind, InboundUser, SocksAccount, SocksCommand, SocksInboundAuth,
+-    SocksParseError, SocksRequest, SocksUdpDatagram, MAX_SOCKS_CREDENTIAL_LENGTH, SOCKS4_GRANTED,
+-    SOCKS4_REJECTED, SOCKS4_VERSION,
++    encode_socks5_udp_datagram, encode_socks5_udp_datagram_into, negotiate_socks5,
++    negotiate_socks5_no_auth, parse_socks4_connect, parse_socks5_connect, parse_socks5_request,
++    parse_socks5_request_message, parse_socks5_udp_datagram, read_socks5_command,
++    read_socks5_target, split_socks5_udp_datagram, write_socks5_command_not_supported,
++    write_socks5_failure, write_socks5_success, write_socks5_success_with_bind, InboundUser,
++    SocksAccount, SocksCommand, SocksInboundAuth, SocksParseError, SocksRequest, SocksUdpDatagram,
++    MAX_SOCKS_CREDENTIAL_LENGTH, SOCKS4_GRANTED, SOCKS4_REJECTED, SOCKS4_VERSION,
+ };
+ pub(crate) use socks::{
+     encode_target_addr, read_socks5_address, AddressReadError, METHOD_NONE_ACCEPTABLE,
+diff --git a/crates/xray-proxy/src/inbound/socks.rs b/crates/xray-proxy/src/inbound/socks.rs
+index 1130553..13b0ce9 100644
+--- a/crates/xray-proxy/src/inbound/socks.rs
++++ b/crates/xray-proxy/src/inbound/socks.rs
+@@ -395,19 +395,40 @@ pub fn encode_socks5_udp_datagram(
+     target: &Target,
+     payload: &[u8],
+ ) -> Result<Vec<u8>, SocksParseError> {
++    let mut datagram = Vec::new();
++    encode_socks5_udp_datagram_into(target, payload, &mut datagram)?;
++    Ok(datagram)
++}
++
++/// Encodes one datagram into a caller-owned buffer.
++pub fn encode_socks5_udp_datagram_into(
++    target: &Target,
++    payload: &[u8],
++    datagram: &mut Vec<u8>,
++) -> Result<(), SocksParseError> {
+     if target.network != Network::Udp {
+         return Err(SocksParseError::UnsupportedCommand(1));
+     }
+-    let mut datagram = vec![0, 0, 0];
+-    encode_target_addr(&mut datagram, &target.addr)?;
++    datagram.clear();
++    datagram.extend_from_slice(&[0, 0, 0]);
++    encode_target_addr(datagram, &target.addr)?;
+     datagram.extend_from_slice(&target.port.to_be_bytes());
+     datagram.extend_from_slice(payload);
+-    Ok(datagram)
++    Ok(())
+ }
+
+ /// Reads a SOCKS5 UDP datagram as Xray-core does: its two reserved bytes are
+ /// not checked, and a fragment is refused.
+ pub fn parse_socks5_udp_datagram(raw: &[u8]) -> Result<SocksUdpDatagram, SocksParseError> {
++    let (target, payload) = split_socks5_udp_datagram(raw)?;
++    Ok(SocksUdpDatagram {
++        target,
++        payload: Bytes::copy_from_slice(payload),
++    })
++}
++
++/// Splits the address and payload without allocating storage for the payload.
++pub fn split_socks5_udp_datagram(raw: &[u8]) -> Result<(Target, &[u8]), SocksParseError> {
+     if raw.len() < 4 {
+         return Err(SocksParseError::TruncatedUdpDatagram);
+     }
+@@ -420,10 +441,7 @@ pub fn parse_socks5_udp_datagram(raw: &[u8]) -> Result<SocksUdpDatagram, SocksPa
+         return Err(SocksParseError::TruncatedUdpDatagram);
+     }
+     let port = u16::from_be_bytes([raw[offset], raw[offset + 1]]);
+-    Ok(SocksUdpDatagram {
+-        target: Target::new(addr, port, Network::Udp),
+-        payload: Bytes::copy_from_slice(&raw[offset + 2..]),
+-    })
++    Ok((Target::new(addr, port, Network::Udp), &raw[offset + 2..]))
+ }
+
+ /// Why a SOCKS5 `ADDR | PORT` field could not be read.

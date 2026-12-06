@@ -1,0 +1,181 @@
+diff --git a/datagram_after_close_test.go b/datagram_after_close_test.go
+new file mode 100644
+index 0000000..dfdb336
+--- /dev/null
++++ b/datagram_after_close_test.go
+@@ -0,0 +1,24 @@
++package quic
++
++import (
++	"errors"
++	"testing"
++
++	"github.com/quic-go/quic-go/internal/utils"
++	"github.com/quic-go/quic-go/internal/wire"
++)
++
++func TestDatagramAfterConnectionClose(t *testing.T) {
++	queued := 0
++	queue := newDatagramQueue(func() { queued++ }, utils.DefaultLogger)
++	reason := errors.New("connection closed before enqueue")
++	queue.CloseWithError(reason)
++	for range maxDatagramSendQueueLen {
++		if err := queue.Add(&wire.DatagramFrame{}); !errors.Is(err, reason) {
++			t.Fatalf("Add on closed connection returned %v, want %v", err, reason)
++		}
++	}
++	if queued != 0 || queue.Peek() != nil {
++		t.Fatal("closed connection retained outbound datagrams")
++	}
++}
+diff --git a/datagram_queue.go b/datagram_queue.go
+index e26285b..a789698 100644
+--- a/datagram_queue.go
++++ b/datagram_queue.go
+@@ -11,7 +11,8 @@ import (
+ 
+ const (
+ 	maxDatagramSendQueueLen = 32
+-	maxDatagramRcvQueueLen  = 128
++	// CONNECT-IP carries the bursts of all clients over a single connection.
++	maxDatagramRcvQueueLen = 512
+ )
+ 
+ type datagramQueue struct {
+@@ -20,7 +21,7 @@ type datagramQueue struct {
+ 	sent      chan struct{} // used to notify Add that a datagram was dequeued
+ 
+ 	rcvMx    sync.Mutex
+-	rcvQueue [][]byte
++	rcvQueue ringbuffer.RingBuffer[[]byte]
+ 	rcvd     chan struct{} // used to notify Receive that a new datagram was received
+ 
+ 	closeErr error
+@@ -48,6 +49,10 @@ func (h *datagramQueue) Add(f *wire.DatagramFrame) error {
+ 	h.sendMx.Lock()
+ 
+ 	for {
++		if h.closeErr != nil {
++			h.sendMx.Unlock()
++			return h.closeErr
++		}
+ 		if h.sendQueue.Len() < maxDatagramSendQueueLen {
+ 			h.sendQueue.PushBack(f)
+ 			h.sendMx.Unlock()
+@@ -91,12 +96,12 @@ func (h *datagramQueue) Pop() {
+ 
+ // HandleDatagramFrame handles a received DATAGRAM frame.
+ func (h *datagramQueue) HandleDatagramFrame(f *wire.DatagramFrame) {
+-	data := make([]byte, len(f.Data))
+-	copy(data, f.Data)
+ 	var queued bool
+ 	h.rcvMx.Lock()
+-	if len(h.rcvQueue) < maxDatagramRcvQueueLen {
+-		h.rcvQueue = append(h.rcvQueue, data)
++	if h.rcvQueue.Len() < maxDatagramRcvQueueLen {
++		data := make([]byte, len(f.Data))
++		copy(data, f.Data)
++		h.rcvQueue.PushBack(data)
+ 		queued = true
+ 		select {
+ 		case h.rcvd <- struct{}{}:
+@@ -113,9 +118,8 @@ func (h *datagramQueue) HandleDatagramFrame(f *wire.DatagramFrame) {
+ func (h *datagramQueue) Receive(ctx context.Context) ([]byte, error) {
+ 	for {
+ 		h.rcvMx.Lock()
+-		if len(h.rcvQueue) > 0 {
+-			data := h.rcvQueue[0]
+-			h.rcvQueue = h.rcvQueue[1:]
++		if !h.rcvQueue.Empty() {
++			data := h.rcvQueue.PopFront()
+ 			h.rcvMx.Unlock()
+ 			return data, nil
+ 		}
+@@ -132,6 +136,8 @@ func (h *datagramQueue) Receive(ctx context.Context) ([]byte, error) {
+ }
+ 
+ func (h *datagramQueue) CloseWithError(e error) {
++	h.sendMx.Lock()
+ 	h.closeErr = e
+ 	close(h.closed)
++	h.sendMx.Unlock()
+ }
+diff --git a/http3/datagram_queue_storage_test.go b/http3/datagram_queue_storage_test.go
+new file mode 100644
+index 0000000..e3aa8a7
+--- /dev/null
++++ b/http3/datagram_queue_storage_test.go
+@@ -0,0 +1,23 @@
++package http3
++
++import (
++	"context"
++	"testing"
++)
++
++func TestDatagramQueueStorageSurvivesDrain(t *testing.T) {
++	stream := stateTrackingStream{hasData: make(chan struct{}, 1)}
++	packet := []byte{7}
++	ctx := context.Background()
++
++	allocations := testing.AllocsPerRun(100, func() {
++		stream.enqueueDatagram(packet)
++		data, err := stream.ReceiveDatagram(ctx)
++		if err != nil || len(data) != 1 || data[0] != 7 {
++			t.Fatalf("ReceiveDatagram returned %v, %v", data, err)
++		}
++	})
++	if allocations != 0 {
++		t.Fatalf("draining the HTTP/3 queue caused %.1f allocation per datagram", allocations)
++	}
++}
+diff --git a/http3/state_tracking_stream.go b/http3/state_tracking_stream.go
+index 6c7fa52..6e44066 100644
+--- a/http3/state_tracking_stream.go
++++ b/http3/state_tracking_stream.go
+@@ -7,9 +7,11 @@ import (
+ 	"sync"
+ 
+ 	"github.com/quic-go/quic-go"
++	"github.com/quic-go/quic-go/internal/utils/ringbuffer"
+ )
+ 
+-const streamDatagramQueueLen = 32
++// Keep room for simultaneous CONNECT-IP replies until the tunnel task runs.
++const streamDatagramQueueLen = 256
+ 
+ // stateTrackingStream is an implementation of quic.Stream that delegates
+ // to an underlying stream
+@@ -23,7 +25,7 @@ type stateTrackingStream struct {
+ 
+ 	sendDatagram func([]byte) error
+ 	hasData      chan struct{}
+-	queue        [][]byte // TODO: use a ring buffer
++	queue        ringbuffer.RingBuffer[[]byte]
+ 
+ 	mx      sync.Mutex
+ 	sendErr error
+@@ -138,19 +140,18 @@ func (s *stateTrackingStream) enqueueDatagram(data []byte) {
+ 	if s.recvErr != nil {
+ 		return
+ 	}
+-	if len(s.queue) >= streamDatagramQueueLen {
++	if s.queue.Len() >= streamDatagramQueueLen {
+ 		return
+ 	}
+-	s.queue = append(s.queue, data)
++	s.queue.PushBack(data)
+ 	s.signalHasDatagram()
+ }
+ 
+ func (s *stateTrackingStream) ReceiveDatagram(ctx context.Context) ([]byte, error) {
+ start:
+ 	s.mx.Lock()
+-	if len(s.queue) > 0 {
+-		data := s.queue[0]
+-		s.queue = s.queue[1:]
++	if !s.queue.Empty() {
++		data := s.queue.PopFront()
+ 		s.mx.Unlock()
+ 		return data, nil
+ 	}

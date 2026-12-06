@@ -1,0 +1,603 @@
+diff --git a/api/tunnel.go b/api/tunnel.go
+index 5f06187..5fb1d79 100644
+--- a/api/tunnel.go
++++ b/api/tunnel.go
+@@ -5,6 +5,7 @@ import (
+ 	"crypto/tls"
+ 	"errors"
+ 	"fmt"
++	"io"
+ 	"log"
+ 	"net"
+ 	"sync"
+@@ -12,7 +13,7 @@ import (
+ 
+ 	connectip "github.com/Diniboy1123/connect-ip-go"
+ 	"github.com/Diniboy1123/usque/internal"
+-	"github.com/songgao/water"
++	"github.com/quic-go/quic-go"
+ 	"golang.zx2c4.com/wireguard/tun"
+ )
+ 
+@@ -125,13 +126,13 @@ func NewNetstackAdapter(dev tun.Device) TunnelDevice {
+ 	}
+ }
+ 
+-// WaterAdapter wraps a *water.Interface so it satisfies TunnelDevice.
+-type WaterAdapter struct {
+-	iface *water.Interface
++// NativeAdapter adapts a native TUN queue to TunnelDevice.
++type NativeAdapter struct {
++	queue io.ReadWriter
+ }
+ 
+-func (w *WaterAdapter) ReadPacket(buf []byte) (int, error) {
+-	n, err := w.iface.Read(buf)
++func (w *NativeAdapter) ReadPacket(buf []byte) (int, error) {
++	n, err := w.queue.Read(buf)
+ 	if err != nil {
+ 		return 0, err
+ 	}
+@@ -139,20 +140,18 @@ func (w *WaterAdapter) ReadPacket(buf []byte) (int, error) {
+ 	return n, nil
+ }
+ 
+-func (w *WaterAdapter) WritePacket(pkt []byte) error {
+-	_, err := w.iface.Write(pkt)
++func (w *NativeAdapter) WritePacket(pkt []byte) error {
++	_, err := w.queue.Write(pkt)
+ 	return err
+ }
+ 
+-// NewWaterAdapter creates a new WaterAdapter.
+-func NewWaterAdapter(iface *water.Interface) TunnelDevice {
+-	return &WaterAdapter{iface: iface}
++// NewNativeAdapter accepts a TUN device opened here or inherited from a supervisor.
++func NewNativeAdapter(queue io.ReadWriter) TunnelDevice {
++	return &NativeAdapter{queue: queue}
+ }
+ 
+-// pumpShutdownGrace bounds how long the supervisor waits for both forwarding
+-// pumps to exit after an error before spawning a fresh pair. A device-side
+-// pump may still be parked in a blocking TUN read during this window; the
+-// readMu serializes any overlap with the next cycle's device reader.
++// pumpShutdownGrace bounds the wait for the inbound reader after the
++// connection closes. The TUN reader lives across connections.
+ const pumpShutdownGrace = 2 * time.Second
+ 
+ // CONNECT-IP context ID 0 is encoded as a one-byte QUIC varint. Reserving this
+@@ -211,10 +210,83 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
+ 	}
+ }
+ 
+-// MaintainTunnel continuously connects to the MASQUE server, then starts two
+-// forwarding goroutines: one forwarding from the device to the IP connection (and handling
+-// any ICMP reply), and the other forwarding from the IP connection to the device.
+-// If an error occurs in either loop, the connection is closed and a reconnect is attempted.
++// QUIC can report a closed connection or stream before CONNECT-IP has
++// finished closing its capsule stream.
++func isTunnelClosed(err error) bool {
++	return errors.Is(err, net.ErrClosed) ||
++		errors.As(err, new(*quic.StreamError)) ||
++		errors.As(err, new(*connectip.CloseError))
++}
++
++type outboundSession struct {
++	ctx    context.Context
++	write  func([]byte, int, int) ([]byte, error)
++	failed chan<- error
++}
++
++// A single goroutine owns the TUN read and its packet until a session accepts it.
++func forwardFromDevice(ctx context.Context, cfg MaintainTunnelConfig, activity chan<- struct{}, sessions <-chan outboundSession) {
++	buffer := make([]byte, datagramContextIDHeadroom+cfg.MTU)
++	var session outboundSession
++	for ctx.Err() == nil {
++		size, err := cfg.Device.ReadPacket(buffer[datagramContextIDHeadroom:])
++		if err != nil {
++			if session.ctx != nil && session.ctx.Err() == nil {
++				session.failed <- fmt.Errorf("failed to read from TUN device: %w", err)
++				session = outboundSession{}
++			} else {
++				log.Printf("Failed to read from TUN device: %v", err)
++			}
++			if sleepCtx(ctx, cfg.ReconnectDelay) != nil {
++				return
++			}
++			continue
++		}
++		packet := buffer[datagramContextIDHeadroom : datagramContextIDHeadroom+size]
++		// CONNECT-IP updates the hop count and IPv4 checksum in place.
++		// Restore these bytes only if HTTP/3 rejects the datagram before enqueue.
++		var header [12]byte
++		copy(header[:], packet)
++		for {
++			if session.ctx == nil || session.ctx.Err() != nil {
++				select {
++				case session = <-sessions:
++					continue
++				case activity <- struct{}{}:
++					continue
++				case <-ctx.Done():
++					return
++				}
++			}
++			icmp, err := session.write(buffer, datagramContextIDHeadroom, size)
++			if err != nil {
++				if cfg.UseHTTP2 || isTunnelClosed(err) {
++					session.failed <- fmt.Errorf("connection closed while writing to IP connection: %w", err)
++					session = outboundSession{}
++					if !cfg.UseHTTP2 {
++						copy(packet, header[:])
++						continue
++					}
++				} else {
++					log.Printf("Error writing to IP connection: %v, continuing...", err)
++				}
++			} else if len(icmp) > 0 {
++				if err := cfg.Device.WritePacket(icmp); err != nil {
++					if errors.As(err, new(*connectip.CloseError)) {
++						session.failed <- fmt.Errorf("connection closed while writing ICMP to TUN device: %w", err)
++						session = outboundSession{}
++					} else {
++						log.Printf("Error writing ICMP to TUN device: %v, continuing...", err)
++					}
++				}
++			}
++			break
++		}
++	}
++}
++
++// MaintainTunnel keeps the outbound device reader across MASQUE connections.
++// Each connection has its own inbound reader.
+ //
+ // Parameters:
+ //   - ctx: context.Context - The context for the connection.
+@@ -230,7 +302,11 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
+ 		}
+ 	}
+ 
+-	packetBufferPool := NewNetBuffer(cfg.MTU + datagramContextIDHeadroom)
++	activity := make(chan struct{})
++	sessions := make(chan outboundSession)
++	readCtx, stopReading := context.WithCancel(ctx)
++	defer stopReading()
++	go forwardFromDevice(readCtx, cfg, activity, sessions)
+ 
+ 	for {
+ 		if ctx.Err() != nil {
+@@ -239,18 +315,11 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
+ 
+ 		if !cfg.AlwaysReconnect {
+ 			log.Println("Tunnel idle. Waiting for outbound activity before reconnecting...")
+-			buf := packetBufferPool.Get()
+-			n, err := cfg.Device.ReadPacket(buf[datagramContextIDHeadroom:])
+-			if err != nil {
+-				packetBufferPool.Put(buf)
+-				log.Printf("Failed to read from TUN device while waiting for activity: %v", err)
+-				if sleepErr := sleepCtx(ctx, cfg.ReconnectDelay); sleepErr != nil {
+-					return
+-				}
+-				continue
++			select {
++			case <-activity:
++			case <-ctx.Done():
++				return
+ 			}
+-			packetBufferPool.Put(buf)
+-			log.Printf("Detected outbound activity (%d bytes). Reconnecting...", n)
+ 		}
+ 
+ 		log.Printf("Establishing MASQUE connection to %s", cfg.Endpoint)
+@@ -293,6 +362,7 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
+ 			continue
+ 		}
+ 
++		connectedAt := time.Now()
+ 		log.Println("Connected to MASQUE server")
+ 
+ 		if cfg.OnConnect != "" {
+@@ -304,64 +374,13 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
+ 
+ 		errChan := make(chan error, 2)
+ 		pumpCtx, cancelPumps := context.WithCancel(ctx)
+-		var wg sync.WaitGroup
+-		var readMu sync.Mutex
+-
+-		wg.Add(2)
+-
+-		go func() {
+-			defer wg.Done()
+-			for {
+-				if pumpCtx.Err() != nil {
+-					return
+-				}
+-				buf := packetBufferPool.Get()
+-				readMu.Lock()
+-				n, err := cfg.Device.ReadPacket(buf[datagramContextIDHeadroom:])
+-				readMu.Unlock()
+-				if err != nil {
+-					packetBufferPool.Put(buf)
+-					errChan <- fmt.Errorf("failed to read from TUN device: %w", err)
+-					return
+-				}
+-				if pumpCtx.Err() != nil {
+-					packetBufferPool.Put(buf)
+-					return
+-				}
+-				icmp, err := ipConn.WritePacketBuffer(buf, datagramContextIDHeadroom, n)
+-				if err != nil {
+-					packetBufferPool.Put(buf)
+-					if errors.As(err, new(*connectip.CloseError)) {
+-						errChan <- fmt.Errorf("connection closed while writing to IP connection: %w", err)
+-						return
+-					}
+-					log.Printf("Error writing to IP connection: %v, continuing...", err)
+-					continue
+-				}
+-				packetBufferPool.Put(buf)
+-
+-				if len(icmp) > 0 {
+-					if err := cfg.Device.WritePacket(icmp); err != nil {
+-						if errors.As(err, new(*connectip.CloseError)) {
+-							errChan <- fmt.Errorf("connection closed while writing ICMP to TUN device: %w", err)
+-							return
+-						}
+-						log.Printf("Error writing ICMP to TUN device: %v, continuing...", err)
+-					}
+-				}
+-			}
+-		}()
+-
++		done := make(chan struct{})
+ 		go func() {
+-			defer wg.Done()
++			defer close(done)
+ 			for {
+ 				packet, err := ipConn.ReadPacketZeroCopy(true)
+ 				if err != nil {
+-					if cfg.UseHTTP2 {
+-						errChan <- fmt.Errorf("connection closed while reading from IP connection: %w", err)
+-						return
+-					}
+-					if errors.As(err, new(*connectip.CloseError)) {
++					if cfg.UseHTTP2 || isTunnelClosed(err) {
+ 						errChan <- fmt.Errorf("connection closed while reading from IP connection: %w", err)
+ 						return
+ 					}
+@@ -375,8 +394,21 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
+ 			}
+ 		}()
+ 
+-		err = <-errChan
+-		log.Printf("Tunnel connection lost: %v. Reconnecting...", err)
++		writer := outboundSession{ctx: pumpCtx, write: ipConn.WritePacketBuffer, failed: errChan}
++		offer := sessions
++	connected:
++		for {
++			select {
++			case offer <- writer:
++				offer = nil // The device reader owns this session until it closes.
++			case err := <-errChan:
++				log.Printf("Tunnel connection lost: %v. Reconnecting...", err)
++				break connected
++			case <-ctx.Done():
++				break connected
++			}
++		}
++		cancelPumps()
+ 
+ 		if cfg.OnDisconnect != "" {
+ 			env := cloneHookEnv(cfg.HookEnv)
+@@ -385,27 +417,23 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
+ 			RunHook(cfg.OnDisconnect, env)
+ 		}
+ 
+-		cancelPumps()
+ 		_ = ipConn.Close()
+-
+-		done := make(chan struct{})
+-		go func() {
+-			wg.Wait()
+-			close(done)
+-		}()
+-		select {
+-		case <-done:
+-		case <-time.After(pumpShutdownGrace):
+-			log.Printf("Pump shutdown grace of %s expired; a stale TUN reader may still be parked (readMu will serialize next cycle)", pumpShutdownGrace)
+-		}
+-
+ 		if tr != nil {
+ 			_ = tr.Close()
+ 		}
+ 		if udpConn != nil {
+ 			_ = udpConn.Close()
+ 		}
+-		if sleepErr := sleepCtx(ctx, cfg.ReconnectDelay); sleepErr != nil {
++
++		select {
++		case <-done:
++		case <-time.After(pumpShutdownGrace):
++			log.Printf("Pump shutdown grace of %s expired", pumpShutdownGrace)
++		}
++
++		// A healthy session can reconnect immediately. Keep the retry interval
++		// when newly established sessions repeatedly fail.
++		if sleepErr := sleepCtx(ctx, cfg.ReconnectDelay-time.Since(connectedAt)); sleepErr != nil {
+ 			return
+ 		}
+ 	}
+diff --git a/api/tunnel_reconnect_test.go b/api/tunnel_reconnect_test.go
+new file mode 100755
+index 0000000..280e351
+--- /dev/null
++++ b/api/tunnel_reconnect_test.go
+@@ -0,0 +1,115 @@
++package api
++
++import (
++	"bytes"
++	"context"
++	"fmt"
++	"net"
++	"testing"
++	"time"
++)
++
++type testTUN struct {
++	ctx   context.Context
++	input chan []byte
++}
++
++func (d testTUN) ReadPacket(buf []byte) (int, error) {
++	select {
++	case p := <-d.input:
++		return copy(buf, p), nil
++	case <-d.ctx.Done():
++		return 0, d.ctx.Err()
++	}
++}
++func (d testTUN) WritePacket([]byte) error { return nil }
++
++func TestDevicePacketAtReconnect(t *testing.T) {
++	for _, test := range []struct {
++		name    string
++		http2   bool
++		version byte
++	}{
++		{"HTTP3-IPv4", false, 0x45}, {"HTTP3-IPv6", false, 0x60}, {"HTTP2-ambiguous", true, 0x45},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			ctx, stop := context.WithTimeout(context.Background(), 3*time.Second)
++			device := testTUN{ctx: ctx, input: make(chan []byte, 2)}
++			activity := make(chan struct{})
++			sessions := make(chan outboundSession)
++			done := make(chan struct{})
++			go func() {
++				defer close(done)
++				forwardFromDevice(ctx, MaintainTunnelConfig{Device: device, MTU: 1280, UseHTTP2: test.http2}, activity, sessions)
++			}()
++			defer func() { stop(); <-done }()
++			first := bytes.Repeat([]byte{0x42}, 64)
++			first[0] = test.version
++			second := bytes.Clone(first)
++			second[63]++
++			device.input <- first
++			// A second packet waits in TUN while the first changes session.
++			device.input <- second
++			nextActivity := func() {
++				t.Helper()
++				select {
++				case <-activity:
++				case <-ctx.Done():
++					t.Fatal("no pending outbound packet")
++				}
++			}
++			offer := func(s outboundSession) {
++				t.Helper()
++				select {
++				case sessions <- s:
++				case <-ctx.Done():
++					t.Fatal("session was not acquired")
++				}
++			}
++			failed := make(chan error, 1)
++			nextActivity()
++			refusals := 2
++			if test.http2 {
++				refusals = 1
++			}
++			for range refusals {
++				offer(outboundSession{ctx: ctx, failed: failed, write: func(buf []byte, off, n int) ([]byte, error) {
++					packet := buf[off : off+n]
++					if !bytes.Equal(packet, first) {
++						return nil, fmt.Errorf("packet changed on retry")
++					}
++					packet[7]--
++					packet[8]--
++					packet[10]++
++					packet[11]++
++					return nil, net.ErrClosed
++				}})
++				select {
++				case <-failed:
++				case <-ctx.Done():
++					t.Fatal("failed session was not retired")
++				}
++				nextActivity()
++			}
++			accepted := make(chan []byte, 2)
++			offer(outboundSession{ctx: ctx, failed: failed, write: func(buf []byte, off, n int) ([]byte, error) {
++				accepted <- bytes.Clone(buf[off : off+n])
++				return nil, nil
++			}})
++			want := [][]byte{first, second}
++			if test.http2 {
++				want = want[1:]
++			}
++			for _, packet := range want {
++				select {
++				case got := <-accepted:
++					if !bytes.Equal(got, packet) {
++						t.Fatal("wrong packet or header after reconnect")
++					}
++				case <-ctx.Done():
++					t.Fatal("packet missing after reconnect")
++				}
++			}
++		})
++	}
++}
+diff --git a/cmd/nativetun_linux.go b/cmd/nativetun_linux.go
+index 69da061..963c7eb 100644
+--- a/cmd/nativetun_linux.go
++++ b/cmd/nativetun_linux.go
+@@ -6,17 +6,29 @@ import (
+ 	"fmt"
+ 	"log"
+ 	"net"
++	"os"
+ 
+ 	"github.com/Diniboy1123/usque/api"
+ 	"github.com/Diniboy1123/usque/config"
+ 	"github.com/songgao/water"
+ 	"github.com/vishvananda/netlink"
++	"golang.org/x/sys/unix"
+ )
+ 
+ var longDescription = "Expose Warp as a native TUN device that accepts any IP traffic." +
+ 	" Requires root, tun.ko, and iproute2."
+ 
++var inheritedTUNFD int
++
++func init() {
++	nativeTunCmd.Flags().IntVar(&inheritedTUNFD, "kedrtm-tun-fd", -1, "Use an inherited TUN queue with --no-iproute2")
++}
++
+ func (t *tunDevice) create() (api.TunnelDevice, error) {
++	if inheritedTUNFD != -1 {
++		return t.inherited(inheritedTUNFD)
++	}
++
+ 	platformSpecificParams := water.PlatformSpecificParams{
+ 		Name:    t.name,
+ 		Persist: t.persist,
+@@ -66,5 +78,23 @@ func (t *tunDevice) create() (api.TunnelDevice, error) {
+ 		log.Printf("IPv6: %s", config.AppConfig.IPv6)
+ 	}
+ 
+-	return api.NewWaterAdapter(dev), nil
++	return api.NewNativeAdapter(dev), nil
++}
++
++func (t *tunDevice) inherited(fd int) (api.TunnelDevice, error) {
++	if fd < 3 || t.name == "" || t.iproute2 {
++		return nil, fmt.Errorf("inherited TUN requires an interface name, --no-iproute2, and an fd of at least 3")
++	}
++	request, err := unix.NewIfreq(t.name)
++	if err != nil {
++		return nil, err
++	}
++	if err := unix.IoctlIfreq(fd, unix.TUNGETIFF, request); err != nil {
++		return nil, fmt.Errorf("could not inspect inherited TUN: %w", err)
++	}
++	if request.Name() != t.name || request.Uint16()&(unix.IFF_TUN|unix.IFF_TAP|unix.IFF_NO_PI) != unix.IFF_TUN|unix.IFF_NO_PI {
++		return nil, fmt.Errorf("inherited TUN does not match %s", t.name)
++	}
++	unix.CloseOnExec(fd)
++	return api.NewNativeAdapter(os.NewFile(uintptr(fd), t.name)), nil
+ }
+diff --git a/api/masque.go b/api/masque.go
+index 6b2c5d9..5cdd3dd 100644
+--- a/api/masque.go
++++ b/api/masque.go
+@@ -119,6 +119,8 @@ func ConnectTunnel(ctx context.Context, tlsConfig *tls.Config, quicConfig *quic.
+ 		}
+ 
+ 		h2Headers := additionalHeaders.Clone()
++		// A CONNECT-IP session has its own client and never reuses a TCP connection.
++		h2Headers.Set("Connection", "close")
+ 		h2Headers.Set("cf-connect-proto", "cf-connect-ip")
+ 		// TODO: support PQC
+ 		h2Headers.Set("pq-enabled", "false")
+diff --git a/api/masque_h2_test.go b/api/masque_h2_test.go
+new file mode 100644
+index 0000000..919c14d
+--- /dev/null
++++ b/api/masque_h2_test.go
+@@ -0,0 +1,74 @@
++package api
++
++import (
++	"bytes"
++	"context"
++	"io"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++	"time"
++)
++
++func TestConnectIPHTTP2ReleasesConnection(t *testing.T) {
++	for _, status := range []int{http.StatusOK, http.StatusForbidden} {
++		t.Run(http.StatusText(status), func(t *testing.T) {
++			packet := []byte{0x45, 0, 0, 20, 0, 0, 0, 0, 64, 17, 0, 0, 192, 0, 2, 1, 192, 0, 2, 2}
++			closed := make(chan struct{})
++			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				w.WriteHeader(status)
++				if status == http.StatusOK {
++					w.(http.Flusher).Flush()
++					capsule := make([]byte, 2+len(packet))
++					if _, err := io.ReadFull(r.Body, capsule); err != nil {
++						return
++					}
++					_, _ = w.Write(capsule)
++					w.(http.Flusher).Flush()
++					_, _ = io.Copy(io.Discard, r.Body)
++				}
++			}))
++			server.EnableHTTP2 = true
++			server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
++				if state == http.StateClosed {
++					close(closed)
++				}
++			}
++			server.StartTLS()
++			t.Cleanup(server.Close)
++
++			clientTLS := server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
++			clientTLS.ServerName = "127.0.0.1"
++			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++			defer cancel()
++			_, _, tunnel, _, err := ConnectTunnel(ctx, clientTLS, nil, server.URL,
++				server.Listener.Addr(), true)
++			if status == http.StatusOK {
++				if err != nil {
++					t.Fatal(err)
++				}
++				defer tunnel.Close()
++				if icmp, err := tunnel.WritePacket(packet); err != nil || len(icmp) != 0 {
++					t.Fatalf("could not send a packet over CONNECT-IP: ICMP %x, error %v", icmp, err)
++				}
++				reply, err := tunnel.ReadPacketZeroCopy(true)
++				if err != nil || !bytes.Equal(reply, packet) || reply[8] != 63 {
++					t.Fatalf("CONNECT-IP echo = %x, error %v, want %x", reply, err, packet)
++				}
++				if err := tunnel.Close(); err != nil {
++					t.Fatal(err)
++				}
++			} else if err == nil || !strings.Contains(err.Error(), "403") {
++				t.Fatalf("want CONNECT-IP rejection, got %v", err)
++			}
++
++			select {
++			case <-closed:
++			case <-time.After(time.Second):
++				t.Fatal("finished CONNECT-IP left its TCP connection open")
++			}
++		})
++	}
++}

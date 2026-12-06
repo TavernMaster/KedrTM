@@ -1,0 +1,13 @@
+# Local configuration and archives.
+/coverage/
+/router-manager/assets/catalogs/local/
+
+# Build and test output.
+/router-manager/build/
+/router-panel/build/
+.build/
+.cache/
+target/
+*.apk
+*.img
+*.log

@@ -1,0 +1,6 @@
+{
+  "luci-app-kedrtm-journal": {
+    "description": "Read the KedrTM connection and DNS journal",
+    "read": {"ubus": {"luci.kedrtm-journal": ["query"]}}
+  }
+}

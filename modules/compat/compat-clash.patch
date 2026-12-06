@@ -1,0 +1,201 @@
+diff --git a/clash-bin/src/main.rs b/clash-bin/src/main.rs
+index 90ebc71..92c40dd 100644
+--- a/clash-bin/src/main.rs
++++ b/clash-bin/src/main.rs
+@@ -171,6 +171,9 @@ struct Cli {
+                 errors."
+     )]
+     strict_config: bool,
++    #[cfg(target_os = "linux")]
++    #[clap(long, hide = true)]
++    kedrtm_shadow3: bool,
+ }
+ 
+ /// Returns `true` if the env var is set to `1` or `true` (case-insensitive).
+@@ -200,6 +203,11 @@ fn main() -> anyhow::Result<()> {
+         })
+         .collect();
+     let mut cli = Cli::parse_from(args);
++    #[cfg(target_os = "linux")]
++    if cli.kedrtm_shadow3 {
++        clash_lib::run_kedrtm_shadow3(&cli.config, cli.test_config)?;
++        return Ok(());
++    }
+ 
+     // Either `--compatibility` OR `CLASH_RS_COMPATIBILITY_MODE=1|true` enables
+     // compatibility mode. The env var is useful when the command line is fixed
+diff --git a/clash-lib/src/common/tls.rs b/clash-lib/src/common/tls.rs
+index 456b942..1bf98a3 100644
+--- a/clash-lib/src/common/tls.rs
++++ b/clash-lib/src/common/tls.rs
+@@ -11,7 +11,18 @@ pub static GLOBAL_ROOT_STORE: LazyLock<Arc<RootCertStore>> =
+     LazyLock::new(global_root_store);
+ 
+ fn global_root_store() -> Arc<RootCertStore> {
+-    let root_store = webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect();
++    let mut root_store: RootCertStore =
++        webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect();
++    if let Some(path) = std::env::var_os("KEDRTM_COMPAT_CA_FILE") {
++        match std::fs::read(path) {
++            Ok(contents) => {
++                let mut pem = contents.as_slice();
++                let certificates = rustls_pemfile::certs(&mut pem).filter_map(Result::ok);
++                root_store.add_parsable_certificates(certificates);
++            }
++            Err(error) => warn!("unable to load KedrTM compatibility CA file: {error}"),
++        }
++    }
+     Arc::new(root_store)
+ }
+ 
+diff --git a/clash-lib/src/kedrtm_shadow.rs b/clash-lib/src/kedrtm_shadow.rs
+new file mode 100644
+index 0000000..b7a88d4
+--- /dev/null
++++ b/clash-lib/src/kedrtm_shadow.rs
+@@ -0,0 +1,101 @@
++use crate::proxy::transport::Shadowtls;
++use serde::Deserialize;
++use socket2::SockRef;
++use std::{fs, io, net::Ipv4Addr, path::Path, sync::Arc, time::Duration};
++use tokio::{
++    net::{TcpListener, TcpSocket},
++    sync::Semaphore,
++    time::timeout,
++};
++
++#[derive(Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Relay {
++    port: u16,
++    server: String,
++    server_port: u16,
++    sni: String,
++    password: String,
++    mark: u32,
++}
++
++pub fn run_kedrtm_shadow3(path: &Path, check_only: bool) -> io::Result<()> {
++    let relay: Relay = serde_json::from_slice(&fs::read(path)?).map_err(|_| {
++        io::Error::new(
++            io::ErrorKind::InvalidData,
++            "invalid ShadowTLS adapter config",
++        )
++    })?;
++    if relay.port == 0
++        || relay.server_port == 0
++        || relay.server.is_empty()
++        || relay.sni.is_empty()
++        || relay.password.is_empty()
++    {
++        return Err(io::Error::new(
++            io::ErrorKind::InvalidData,
++            "incomplete ShadowTLS adapter config",
++        ));
++    }
++    if check_only {
++        return Ok(());
++    }
++    crate::setup_default_crypto_provider();
++    tokio::runtime::Builder::new_multi_thread()
++        .enable_all()
++        .worker_threads(2)
++        .build()?
++        .block_on(serve(relay))
++}
++
++async fn serve(relay: Relay) -> io::Result<()> {
++    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, relay.port)).await?;
++    let shadow = Arc::new(Shadowtls::new(
++        relay.sni.clone(),
++        relay.password.clone(),
++        true,
++    ));
++    let relay = Arc::new(relay);
++    let slots = Arc::new(Semaphore::new(256));
++    loop {
++        let (mut local, _) = listener.accept().await?;
++        let Ok(slot) = slots.clone().try_acquire_owned() else {
++            continue;
++        };
++        let relay = relay.clone();
++        let shadow = shadow.clone();
++        tokio::spawn(async move {
++            let _slot = slot;
++            let dial = async {
++                for address in tokio::net::lookup_host((
++                    relay.server.as_str(),
++                    relay.server_port,
++                ))
++                .await?
++                {
++                    let socket = if address.is_ipv4() {
++                        TcpSocket::new_v4()?
++                    } else {
++                        TcpSocket::new_v6()?
++                    };
++                    SockRef::from(&socket).set_mark(relay.mark)?;
++                    if let Ok(connection) = socket.connect(address).await {
++                        return shadow
++                            .wrap_shadow_tls_stream(Box::new(connection))
++                            .await;
++                    }
++                }
++                Err(io::Error::new(
++                    io::ErrorKind::ConnectionRefused,
++                    "ShadowTLS server unavailable",
++                ))
++            };
++            if let Ok(Ok(mut transport)) =
++                timeout(Duration::from_secs(10), dial).await
++            {
++                let _ =
++                    tokio::io::copy_bidirectional(&mut local, &mut transport).await;
++            }
++        });
++    }
++}
+diff --git a/clash-lib/src/lib.rs b/clash-lib/src/lib.rs
+index 97360f3..c8562e2 100644
+--- a/clash-lib/src/lib.rs
++++ b/clash-lib/src/lib.rs
+@@ -43,6 +43,10 @@ pub mod app;
+ pub mod config;
+ 
+ mod common;
++#[cfg(target_os = "linux")]
++mod kedrtm_shadow;
++#[cfg(target_os = "linux")]
++pub use kedrtm_shadow::run_kedrtm_shadow3;
+ mod proxy;
+ mod runner;
+ mod session;
+diff --git a/clash-lib/src/proxy/mod.rs b/clash-lib/src/proxy/mod.rs
+index 3e07012..b3879ea 100644
+--- a/clash-lib/src/proxy/mod.rs
++++ b/clash-lib/src/proxy/mod.rs
+@@ -67,7 +67,7 @@ pub use group::{fallback, loadbalance, relay, selector, urltest};
+ mod common;
+ pub mod inbound;
+ mod options;
+-mod transport;
++pub(crate) mod transport;
+ pub mod tunnel;
+ 
+ use crate::proxy::group::GroupProxyAPIResponse;
+diff --git a/clash-lib/src/proxy/vmess/vmess_impl/client.rs b/clash-lib/src/proxy/vmess/vmess_impl/client.rs
+index 7188c87..91cbea2 100644
+--- a/clash-lib/src/proxy/vmess/vmess_impl/client.rs
++++ b/clash-lib/src/proxy/vmess/vmess_impl/client.rs
+@@ -61,7 +61,10 @@ impl Builder {
+     }
+ 
+     pub async fn proxy_stream(&self, stream: AnyStream) -> io::Result<AnyStream> {
+-        let idx = utils::rand_range(0..self.user.len());
++        // The primary UUID is reserved for AEAD. Legacy servers index only the
++        // derived alternate UUIDs, and new_alter_id_list appends the primary.
++        let valid_id_count = if self.is_aead { 1 } else { self.user.len() - 1 };
++        let idx = utils::rand_range(0..valid_id_count);
+         let stream = stream::VmessStream::new(
+             stream,
+             &self.user[idx],

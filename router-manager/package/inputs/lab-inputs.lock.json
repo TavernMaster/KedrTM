@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "target": "OpenWrt 25.12.6 armsr/armv8",
+  "inputs": [
+    {"file": "openwrt-25.12.6-armsr-armv8-generic-kernel.bin", "url": "https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/openwrt-25.12.6-armsr-armv8-generic-kernel.bin", "sha256": "2b9ce48df5536e993ee691339057828488e4a31be9c2bb5d3f6120f1135fcbb0"},
+    {"file": "openwrt-25.12.6-armsr-armv8-generic-ext4-rootfs.img.gz", "url": "https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/openwrt-25.12.6-armsr-armv8-generic-ext4-rootfs.img.gz", "sha256": "3f25a4ee0537f0a4336833047d7933e884c29450eefb7ac758155cbd0f5278d3"},
+    {"file": "amneziawg-tools_v25.12.6_aarch64_generic_armsr_armv8.apk", "url": "https://github.com/2Grey/awg-openwrt/releases/download/v25.12.6/amneziawg-tools_v25.12.6_aarch64_generic_armsr_armv8.apk", "sha256": "707bb16e92b660a818dea6fea8a6b5d9681b33950a55870af83bb0a81ab3d807"},
+    {"file": "kmod-amneziawg_v25.12.6_aarch64_generic_armsr_armv8.apk", "url": "https://github.com/2Grey/awg-openwrt/releases/download/v25.12.6/kmod-amneziawg_v25.12.6_aarch64_generic_armsr_armv8.apk", "sha256": "2d16dad1872413ad8585c5bd8f913aa80e92060f4f758775e7a9457f8c216021"}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "version": "2.7.2",
+  "repository": "https://github.com/valnesfjord/tg-ws-proxy-rs.git",
+  "tag": "v2.7.2",
+  "commit": "782bf4d361199e725eebe3a258f94c6ffc6d0ab9",
+  "cargo_lock_sha256": "715d1801d72a008c5fe58d52d316e9e5ae9b8b8ca2ee499a01a14834e03f736f",
+  "license": "MIT",
+  "patch": "telegram-upstream.patch",
+  "patch_sha256": "1badff685abd696a0a6032aa04ad40ace116ad093dbbd36feca1cbfe60f0f45a"
+}

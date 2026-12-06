@@ -1,0 +1,8 @@
+#!/bin/sh
+case "$INTERFACE" in
+    wan|wan6|lan)
+        case "$ACTION" in
+            ifup|ifdown|ifupdate) /etc/init.d/kedrtm-vpn sync_wan >/dev/null 2>&1 ;;
+        esac
+        ;;
+esac

@@ -1,0 +1,84 @@
+{
+  "luci-app-kedrtm": {
+    "description": "KedrTM independent desired configuration",
+    "read": {
+      "ubus": {
+        "luci.kedrtm": [
+          "read",
+          "methods_read",
+          "modules_read",
+          "module_features",
+          "update_status",
+          "vpn_read",
+          "power_status",
+          "activation_preview",
+          "activation_current",
+          "activation_status",
+          "activation_lookup",
+          "dns_read",
+          "dns_preview",
+          "core_limits_read",
+          "route_probe_status",
+          "method_preview",
+          "method_remove_preview",
+          "policy_preview",
+          "rule_read",
+          "rule_icon",
+          "proxy_icon",
+          "proxy_ping",
+          "rule_sync_status",
+          "rule_merge_preview",
+          "rule_preview",
+          "rule_path_preview",
+          "catalog_read",
+          "catalog_sync_status",
+          "catalog_merge_preview",
+          "catalog_preview",
+          "catalog_rule_preview",
+          "routing_read",
+          "routing_preview",
+          "job_status",
+          "job_lookup",
+          "rule_fetch",
+          "catalog_fetch",
+          "benchmark_preview",
+          "benchmark_status",
+          "benchmark_lookup",
+          "benchmark_current"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "luci.kedrtm": [
+          "initialize",
+          "proxy_order_save",
+          "module_action",
+          "update_install",
+          "vpn_action",
+          "vpn_share",
+          "core_limits_set",
+          "power_set",
+          "activation_submit",
+          "activation_decide",
+          "method_save",
+          "icon_save",
+          "method_profile_read",
+          "method_remove",
+          "method_action",
+          "policy_save",
+          "rule_create",
+          "rule_save",
+          "rule_sync_resolve",
+          "catalog_create",
+          "catalog_save",
+          "catalog_sync_resolve",
+          "job_submit",
+          "job_recover",
+          "benchmark_submit",
+          "benchmark_cancel"
+        ]
+      }
+    }
+  }
+}

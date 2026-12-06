@@ -1,0 +1,12 @@
+{
+  "project": "clash-rs",
+  "source": "https://github.com/Watfaq/clash-rs.git",
+  "tag": "v0.10.12",
+  "commit": "2f62452678211746348b97e72fee0e78b8dc1b40",
+  "cargo_lock_sha256": "260fc3d2da143a8286411468fec5e4b893c0217504d6dbeee448df0a71b58635",
+  "rust_image": "rust@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c",
+  "license": "Apache-2.0",
+  "features": ["aws-lc-rs", "shadowsocks", "ssh"],
+  "patch": "compat-clash.patch",
+  "patch_sha256": "916ea4be78a8c52575c29164759122ec888304de429d091209fdf49bd25985c7"
+}

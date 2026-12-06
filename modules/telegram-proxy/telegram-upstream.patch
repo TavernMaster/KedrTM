@@ -1,0 +1,626 @@
+diff --git a/src/cf_h2.rs b/src/cf_h2.rs
+index b0dba93..b7c5a0e 100644
+--- a/src/cf_h2.rs
++++ b/src/cf_h2.rs
+@@ -240,6 +240,12 @@ impl Lane {
+         Ok(Upload { bytes, budget })
+     }
+ 
++    pub(crate) async fn post_http(self: &Arc<Self>, bytes: Bytes) -> Result<Reply> {
++        self.clone()
++            .post(self.prepare(bytes)?, Arc::new(AtomicUsize::new(0)))
++            .await
++    }
++
+     async fn post(self: Arc<Self>, body: Upload, receiving: Arc<AtomicUsize>) -> Result<Reply> {
+         let result = timeout(REQUEST_TIMEOUT, self.exchange(body, receiving))
+             .await
+@@ -372,8 +378,8 @@ struct Upload {
+     // Charged before enqueueing, including while waiting for an H2 stream.
+     budget: OwnedSemaphorePermit,
+ }
+-struct Reply {
+-    bytes: Vec<u8>,
++pub(crate) struct Reply {
++    pub(crate) bytes: Vec<u8>,
+     _budget: OwnedSemaphorePermit,
+     _slot: OwnedSemaphorePermit,
+ }
+diff --git a/src/config.rs b/src/config.rs
+index c1aad7c..f5fd271 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -184,6 +184,9 @@ fn parse_dc_ip(s: &str) -> Result<(u32, String), String> {
+                   Useful on networks where raw TCP to Telegram is blocked."
+ )]
+ pub struct Config {
++    #[arg(long, hide = true)]
++    pub kedrtm_status_file: Option<std::path::PathBuf>,
++
+     /// Port to listen on.
+     #[arg(long, default_value = "1443", env = "TG_PORT")]
+     pub port: u16,
+diff --git a/src/inbound.rs b/src/inbound.rs
+index d4784f0..d4f1b18 100644
+--- a/src/inbound.rs
++++ b/src/inbound.rs
+@@ -11,6 +11,7 @@
+ //! A new listener protocol is an [`Inbound`] impl, plus a [`Listener`] bound
+ //! for it in `server`.
+ 
++mod kedrtm_http;
+ pub(crate) mod mtproto;
+ pub mod socks;
+ 
+@@ -103,6 +104,7 @@ pub(crate) enum Reject {
+     /// The writer is held too: dropping a write half sends FIN, the very
+     /// signal draining withholds.
+     Drain(ClientReader, ClientWriter),
++    Http(TcpStream, Option<i16>),
+ }
+ 
+ /// One listener protocol.
+@@ -148,16 +150,29 @@ pub(crate) async fn serve<I: Inbound>(
+     if let Err(error) = socket2::SockRef::from(&stream).set_tcp_keepalive(&keepalive) {
+         debug!("[{}] TCP keepalive configuration failed: {}", peer, error);
+     }
++    let managed = (I::NAME == Socks5::NAME && config.kedrtm_status_file.is_some())
++        .then(|| crate::kedrtm::Client::new(runtime.clone()));
+     let timeout = Duration::from_secs(config.handshake_timeout);
+     let idle_timeout = Duration::from_secs(config.client_idle_timeout);
+     // No arm awaits: the handshake's result, ciphers included, stays a
+     // temporary of this statement instead of part of the session's state.
+     let rest = match tokio::time::timeout(timeout, inbound.handshake(stream, peer, &config)).await {
+-        Ok(Ok(session)) => Either::Left(proxy::serve_session(peer, session, config, pool, runtime)),
+-        Ok(Err(Reject::Drain(reader, writer))) => Either::Right(async move {
++        Ok(Ok(session)) => {
++            if managed.is_some() {
++                runtime
++                    .kedrtm
++                    .bridged
++                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++            }
++            Either::Left(proxy::serve_session(peer, session, config, pool, runtime))
++        }
++        Ok(Err(Reject::Drain(reader, writer))) => Either::Right(Either::Left(async move {
+             let _writer = writer;
+             reader.drain(idle_timeout).await;
+-        }),
++        })),
++        Ok(Err(Reject::Http(stream, dc))) => Either::Right(Either::Right(Box::pin(
++            kedrtm_http::serve(stream, dc, config, runtime),
++        ))),
+         Ok(Err(Reject::Close)) => return,
+         Err(_) => {
+             debug!("[{}] {} handshake timeout", peer, I::NAME);
+diff --git a/src/inbound/kedrtm_http.rs b/src/inbound/kedrtm_http.rs
+new file mode 100644
+index 0000000..95527a0
+--- /dev/null
++++ b/src/inbound/kedrtm_http.rs
+@@ -0,0 +1,228 @@
++use std::io;
++use std::sync::Arc;
++use std::time::Duration;
++
++use bytes::Bytes;
++use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
++use tokio::net::TcpStream;
++use tokio::time::timeout;
++
++use crate::cf_h2::Lane;
++use crate::config::Config;
++use crate::runtime::Runtime;
++use crate::ws_client::cf_record;
++
++const PREFIX: &[u8] = b"POST ";
++const MAX_HEADER: usize = 32 * 1024;
++const MAX_BODY: usize = 4 * 1024 * 1024;
++const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
++
++pub(super) fn destination(host: &str) -> Option<i16> {
++    let host = host.split(':').next()?.to_ascii_lowercase();
++    let label = host.strip_suffix(".web.telegram.org")?;
++    let label = label.strip_suffix("-1").unwrap_or(label);
++    if let Some(number) = label.strip_prefix("kws") {
++        return match number {
++            "1" | "2" | "3" | "4" | "5" | "203" => number.parse().ok(),
++            _ => None,
++        };
++    }
++    match label {
++        "pluto" => Some(1),
++        "venus" => Some(2),
++        "aurora" => Some(3),
++        "vesta" => Some(4),
++        "flora" => Some(5),
++        _ => None,
++    }
++}
++
++struct Request {
++    dc: u32,
++    length: usize,
++    close: bool,
++    expect_continue: bool,
++}
++
++async fn request(
++    stream: &mut BufReader<TcpStream>,
++    initial: &[u8],
++    mapped: Option<i16>,
++) -> io::Result<Request> {
++    let mut header = initial.to_vec();
++    while !header.ends_with(b"\r\n\r\n") {
++        if header.len() == MAX_HEADER {
++            return Err(io::Error::other("Telegram HTTP header too large"));
++        }
++        header.push(stream.read_u8().await?);
++    }
++    let mut fields = [httparse::EMPTY_HEADER; 128];
++    let mut request = httparse::Request::new(&mut fields);
++    if !request
++        .parse(&header)
++        .map_err(io::Error::other)?
++        .is_complete()
++        || request.method != Some("POST")
++        || !matches!(
++            request.path.and_then(|path| path.split('?').next()),
++            Some("/api" | "/apiw")
++        )
++    {
++        return Err(io::Error::other("Unsupported Telegram HTTP request"));
++    }
++    let mut values = std::collections::BTreeMap::new();
++    for header in request.headers {
++        if values
++            .insert(header.name.to_ascii_lowercase(), header.value)
++            .is_some()
++        {
++            return Err(io::Error::other("Duplicate Telegram HTTP header"));
++        }
++    }
++    if values.contains_key("transfer-encoding") {
++        return Err(io::Error::other("Unsupported Telegram HTTP encoding"));
++    }
++    let text = |name| {
++        values
++            .get(name)
++            .and_then(|value| std::str::from_utf8(value).ok())
++            .map(str::trim)
++    };
++    let length = text("content-length")
++        .and_then(|value| value.parse::<usize>().ok())
++        .filter(|length| (20..=MAX_BODY).contains(length))
++        .ok_or_else(|| io::Error::other("Invalid Telegram HTTP body length"))?;
++    let dc = text("host")
++        .and_then(destination)
++        .or(mapped)
++        .map(i16::unsigned_abs)
++        .map(u32::from)
++        .ok_or_else(|| io::Error::other("Unknown Telegram HTTP datacenter"))?;
++    Ok(Request {
++        dc,
++        length,
++        close: text("connection").is_some_and(|value| value.eq_ignore_ascii_case("close")),
++        expect_continue: text("expect")
++            .is_some_and(|value| value.eq_ignore_ascii_case("100-continue")),
++    })
++}
++
++async fn select_lane(config: &Config, runtime: &Runtime, dc: u32) -> Option<Arc<Lane>> {
++    let budget = Duration::from_secs(config.cf_connect_timeout);
++    timeout(budget, async {
++        for zone in &config.cf_domains {
++            let host = cf_record(dc, zone);
++            if let Ok(lane) = runtime
++                .h2
++                .open(&host, runtime, config.skip_tls_verify, budget)
++                .await
++            {
++                return Some(lane);
++            }
++        }
++        None
++    })
++    .await
++    .ok()
++    .flatten()
++}
++
++fn upstream_status(error: &str) -> u16 {
++    error
++        .strip_prefix("HTTP/2 POST returned ")
++        .and_then(|value| value.split_ascii_whitespace().next())
++        .and_then(|code| code.parse().ok())
++        .filter(|code| (400..=599).contains(code))
++        .unwrap_or(502)
++}
++
++pub(super) async fn serve(
++    stream: TcpStream,
++    mapped: Option<i16>,
++    config: Arc<Config>,
++    runtime: Arc<Runtime>,
++) {
++    let mut stream = BufReader::new(stream);
++    let mut expected_dc = None;
++    let mut initial = PREFIX;
++    let mut lane: Option<Arc<Lane>> = None;
++    runtime
++        .kedrtm
++        .http_sessions
++        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    while let Ok(Ok(request)) = timeout(CLIENT_TIMEOUT, request(&mut stream, initial, mapped)).await
++    {
++        if expected_dc.is_some_and(|previous| previous != request.dc) {
++            break;
++        }
++        expected_dc = Some(request.dc);
++        if request.expect_continue
++            && stream
++                .write_all(b"HTTP/1.1 100 Continue\r\n\r\n")
++                .await
++                .is_err()
++        {
++            break;
++        }
++        let mut body = vec![0; request.length];
++        if !timeout(CLIENT_TIMEOUT, stream.read_exact(&mut body))
++            .await
++            .is_ok_and(|result| result.is_ok())
++        {
++            break;
++        }
++        runtime
++            .kedrtm
++            .http_requests
++            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        runtime
++            .kedrtm
++            .upload_bytes
++            .fetch_add(request.length as u64, std::sync::atomic::Ordering::Relaxed);
++        if lane.is_none() {
++            lane = select_lane(&config, &runtime, request.dc).await;
++        }
++        let response = match &lane {
++            Some(lane) => lane.post_http(Bytes::from(body)).await,
++            None => Err("Telegram HTTP/2 fallback unavailable".into()),
++        };
++        let (status, reason) = match &response {
++            Ok(reply) => {
++                runtime
++                    .kedrtm
++                    .http_success
++                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                runtime.kedrtm.download_bytes.fetch_add(
++                    reply.bytes.len() as u64,
++                    std::sync::atomic::Ordering::Relaxed,
++                );
++                (200, "OK")
++            }
++            Err(error) => {
++                runtime
++                    .kedrtm
++                    .http_errors
++                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                (upstream_status(error), "Upstream Error")
++            }
++        };
++        let close = request.close || status != 200;
++        let reply = response
++            .as_ref()
++            .map_or(&[][..], |reply| reply.bytes.as_slice());
++        let length = reply.len();
++        let connection = if close { "close" } else { "keep-alive" };
++        let head = format!(
++            "HTTP/1.1 {status} {reason}\r\nContent-Type: application/octet-stream\r\nContent-Length: {length}\r\nConnection: {connection}\r\nCache-Control: no-store\r\n\r\n"
++        );
++        let sent = timeout(CLIENT_TIMEOUT, async {
++            stream.write_all(head.as_bytes()).await?;
++            stream.write_all(reply).await
++        })
++        .await;
++        if close || !sent.is_ok_and(|result| result.is_ok()) {
++            break;
++        }
++        initial = b"";
++    }
++}
+diff --git a/src/inbound/socks.rs b/src/inbound/socks.rs
+index c09aebe..8394dd8 100644
+--- a/src/inbound/socks.rs
++++ b/src/inbound/socks.rs
+@@ -61,6 +61,12 @@ const DC_IPS: &[(i16, IpAddr)] = &[
+     (1, v4(149, 154, 175, 51)),
+     (1, v4(149, 154, 175, 53)),
+     (1, v4(149, 154, 175, 54)),
++    (1, v4(149, 154, 175, 55)),
++    (1, v4(149, 154, 175, 205)),
++    (1, v4(149, 154, 175, 211)),
++    (2, v4(149, 154, 167, 35)),
++    (2, v4(149, 154, 167, 40)),
++    (2, v4(149, 154, 167, 255)),
+     (-1, v4(149, 154, 175, 52)),
+     (2, v4(149, 154, 167, 41)),
+     (2, v4(149, 154, 167, 50)),
+@@ -227,6 +233,7 @@ async fn negotiate(stream: &mut TcpStream, config: &Config) -> io::Result<(IpAdd
+     // Windows notably — then discards the reply it was about to read.
+     let mut request = [0; 4];
+     stream.read_exact(&mut request).await?;
++    let mut http_dc = None;
+     let host: Option<IpAddr> = match request[3] {
+         1 => {
+             let mut bytes = [0; 4];
+@@ -244,9 +251,12 @@ async fn negotiate(stream: &mut TcpStream, config: &Config) -> io::Result<(IpAdd
+             stream.read_exact(&mut bytes[..len]).await?;
+             // Accept an IP encoded as DOMAIN, but do not resolve arbitrary
+             // hostnames or mistake FakeIP for a Telegram DC destination.
+-            std::str::from_utf8(&bytes[..len])
+-                .ok()
+-                .and_then(|s| s.parse().ok())
++            std::str::from_utf8(&bytes[..len]).ok().and_then(|name| {
++                if config.kedrtm_status_file.is_some() {
++                    http_dc = super::kedrtm_http::destination(name);
++                }
++                name.parse().ok()
++            })
+         }
+         _ => {
+             // Its length is unknown, so this one cannot be read to the end.
+@@ -265,6 +275,10 @@ async fn negotiate(stream: &mut TcpStream, config: &Config) -> io::Result<(IpAdd
+         reply(stream, 7).await?;
+         return Err(invalid("only SOCKS5 CONNECT is supported (no UDP/BIND)"));
+     }
++    if let Some(dc) = http_dc {
++        reply(stream, 0).await?;
++        return Ok((Ipv4Addr::UNSPECIFIED.into(), Some(dc)));
++    }
+     let Some(host) = host else {
+         reply(stream, 4).await?;
+         return Err(invalid("SOCKS destination must be a mapped Telegram IP"));
+@@ -303,22 +317,31 @@ struct Transport {
+     named_dc: Option<i16>,
+ }
+ 
+-async fn read_transport(stream: &mut TcpStream) -> io::Result<Transport> {
++async fn read_transport(stream: &mut TcpStream, initial: &[u8]) -> io::Result<Transport> {
+     let plain = |proto| Transport {
+         proto,
+         obfuscation: None,
+         named_dc: None,
+     };
+     let mut header = [0; 64];
+-    stream.read_exact(&mut header[..1]).await?;
++    header[..initial.len()].copy_from_slice(initial);
++    if initial.is_empty() {
++        stream.read_exact(&mut header[..1]).await?;
++    }
+     if header[0] == 0xef {
+         return Ok(plain(ProtoTag::Abridged));
+     }
+-    stream.read_exact(&mut header[1..4]).await?;
++    if initial.len() < 4 {
++        stream
++            .read_exact(&mut header[initial.len().max(1)..4])
++            .await?;
++    }
+     if let Some(proto) = ProtoTag::from_bytes(&header[..4]) {
+         return Ok(plain(proto));
+     }
+-    stream.read_exact(&mut header[4..]).await?;
++    stream
++        .read_exact(&mut header[initial.len().max(4)..])
++        .await?;
+     let mut decrypted = header;
+     apply_keystream(
+         &mut make_cipher(&header[8..40], &header[40..56]),
+@@ -367,7 +390,26 @@ impl Inbound for Socks5 {
+         let (ip, mapped) = negotiate(&mut stream, config)
+             .await
+             .map_err(|error| rejected(peer, error))?;
+-        let transport = read_transport(&mut stream)
++        let mut probe = [0; 5];
++        let initial = if config.kedrtm_status_file.is_some()
++            && stream.peek(&mut probe[..1]).await.unwrap_or_default() == 1
++            && probe[0] == b'P'
++        {
++            stream
++                .read_exact(&mut probe)
++                .await
++                .map_err(|error| rejected(peer, error))?;
++            if &probe == b"POST " {
++                return Err(Reject::Http(stream, mapped));
++            }
++            &probe[..]
++        } else {
++            &[][..]
++        };
++        if ip.is_unspecified() {
++            return Err(rejected(peer, invalid("Expected Telegram HTTP transport")));
++        }
++        let transport = read_transport(&mut stream, initial)
+             .await
+             .map_err(|error| rejected(peer, error))?;
+         let dc_idx = match (mapped, transport.named_dc) {
+@@ -398,6 +440,11 @@ impl Inbound for Socks5 {
+                 return Err(rejected(peer, invalid("unmapped Telegram destination")));
+             }
+         };
++        let dc_idx = if config.kedrtm_status_file.is_some() && dc_idx.unsigned_abs() == 203 {
++            -203
++        } else {
++            dc_idx
++        };
+         let (reader, writer) = stream.into_split();
+         Ok(Session {
+             reader: ClientReader::new(reader, None),
+diff --git a/src/kedrtm.rs b/src/kedrtm.rs
+new file mode 100644
+index 0000000..6926c0f
+--- /dev/null
++++ b/src/kedrtm.rs
+@@ -0,0 +1,70 @@
++use std::path::Path;
++use std::sync::Arc;
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++use std::time::{Duration, SystemTime, UNIX_EPOCH};
++
++use crate::runtime::Runtime;
++
++#[derive(Default)]
++pub(crate) struct Status {
++    pub(crate) accepted: AtomicU64,
++    pub(crate) active: AtomicU64,
++    pub(crate) bridged: AtomicU64,
++    pub(crate) http_sessions: AtomicU64,
++    pub(crate) http_requests: AtomicU64,
++    pub(crate) http_success: AtomicU64,
++    pub(crate) http_errors: AtomicU64,
++    pub(crate) upload_bytes: AtomicU64,
++    pub(crate) download_bytes: AtomicU64,
++}
++
++pub(crate) struct Client(Arc<Runtime>);
++impl Client {
++    pub(crate) fn new(runtime: Arc<Runtime>) -> Self {
++        runtime.kedrtm.accepted.fetch_add(1, Relaxed);
++        runtime.kedrtm.active.fetch_add(1, Relaxed);
++        Self(runtime)
++    }
++}
++impl Drop for Client {
++    fn drop(&mut self) {
++        self.0.kedrtm.active.fetch_sub(1, Relaxed);
++    }
++}
++
++pub(crate) async fn publish(runtime: Arc<Runtime>, path: std::path::PathBuf) {
++    let started = SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .unwrap_or_default()
++        .as_secs_f64();
++    let temporary = path.with_extension("tmp");
++    loop {
++        if let Err(error) = write(&runtime.kedrtm, started, &temporary, &path) {
++            tracing::warn!("Could not save KedrTM Telegram status: {error}");
++        }
++        tokio::time::sleep(Duration::from_secs(5)).await;
++    }
++}
++
++fn write(status: &Status, started: f64, temporary: &Path, path: &Path) -> std::io::Result<()> {
++    let payload = format!(
++        concat!(
++            "{{\"core\":\"tg-ws-proxy-rs 2.7.2\",\"started\":{},",
++            "\"counters\":{{\"accepted\":{},\"active\":{},\"bridged\":{},",
++            "\"http_sessions\":{},\"http_requests\":{},\"http_success\":{},\"http_upstream_errors\":{},",
++            "\"upload_bytes\":{},\"download_bytes\":{}}}}}\n",
++        ),
++        started,
++        status.accepted.load(Relaxed),
++        status.active.load(Relaxed),
++        status.bridged.load(Relaxed),
++        status.http_sessions.load(Relaxed),
++        status.http_requests.load(Relaxed),
++        status.http_success.load(Relaxed),
++        status.http_errors.load(Relaxed),
++        status.upload_bytes.load(Relaxed),
++        status.download_bytes.load(Relaxed)
++    );
++    std::fs::write(temporary, payload)?;
++    std::fs::rename(temporary, path)
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 803d504..86a39b1 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -5,6 +5,7 @@ pub mod crypto;
+ pub mod default_domains;
+ pub mod faketls;
+ pub mod inbound;
++mod kedrtm;
+ pub mod limits;
+ pub mod outbound;
+ pub mod pool;
+diff --git a/src/runtime.rs b/src/runtime.rs
+index a0e7aed..81aee32 100644
+--- a/src/runtime.rs
++++ b/src/runtime.rs
+@@ -23,6 +23,7 @@ impl Drop for AbortOnDrop {
+ }
+ 
+ pub struct Runtime {
++    pub(crate) kedrtm: crate::kedrtm::Status,
+     pub(crate) h2: crate::cf_h2::Pool,
+     outbound: OutboundConnector,
+     /// Preferred Cloudflare edges from `--cf-ip`. Empty means DNS picks the
+@@ -41,6 +42,7 @@ pub struct Runtime {
+ impl Runtime {
+     pub fn new(outbound: OutboundConnector) -> Self {
+         Self {
++            kedrtm: crate::kedrtm::Status::default(),
+             h2: crate::cf_h2::Pool::default(),
+             outbound,
+             cf_ips: Vec::new(),
+diff --git a/src/server.rs b/src/server.rs
+index 2a29ef4..b76be01 100644
+--- a/src/server.rs
++++ b/src/server.rs
+@@ -147,7 +147,12 @@ pub async fn run_with_listen(
+     // A failed fetch serves from the built-in list and, once serving, keeps
+     // retrying in the background — see `default_domains::refetch_delays`.
+     let mut refetch_onto = None;
+-    if config.default_domains {
++    if config.default_domains && config.kedrtm_status_file.is_some() {
++        refetch_onto = Some(config.cf_domains.clone());
++        config
++            .cf_domains
++            .extend(default_domains::fallback_domains());
++    } else if config.default_domains {
+         info!("Fetching default CF proxy domain list from GitHub…");
+         let fetched = tokio::select! {
+             _ = &mut shutdown => {
+@@ -294,7 +299,9 @@ pub async fn run_with_listen(
+         env!("CARGO_PKG_VERSION")
+     );
+     info!("  Listening on   {}:{}", bind_host, listen_port);
+-    info!("  Secret:        {}", secret);
++    if config.kedrtm_status_file.is_none() {
++        info!("  Secret:        {}", secret);
++    }
+     if let Some(domain) = config.listen_faketls_domain() {
+         info!("  Inbound mode:   FakeTLS ee (SNI: {})", domain);
+     } else {
+@@ -404,12 +411,14 @@ pub async fn run_with_listen(
+         max_connections, fd_limit
+     );
+     info!("{}", "=".repeat(60));
+-    info!("  Telegram proxy link (use this on all devices):");
+-    info!("    {}", tg_link);
+-    if !extra_links.is_empty() {
+-        info!("  Additional per-user proxy links:");
+-        for link in extra_links {
+-            info!("    {}", link.url);
++    if config.kedrtm_status_file.is_none() {
++        info!("  Telegram proxy link (use this on all devices):");
++        info!("    {}", tg_link);
++        if !extra_links.is_empty() {
++            info!("  Additional per-user proxy links:");
++            for link in extra_links {
++                info!("    {}", link.url);
++            }
+         }
+     }
+ 
+@@ -429,6 +438,10 @@ pub async fn run_with_listen(
+     }
+     info!("{}", "=".repeat(60));
+ 
++    let _status = config
++        .kedrtm_status_file
++        .clone()
++        .map(|path| AbortOnDrop(tokio::spawn(crate::kedrtm::publish(runtime.clone(), path))));
+     on_listen(ListenInfo {
+         addr: bound_addr,
+         tg_link,

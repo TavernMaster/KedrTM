@@ -1,0 +1,72 @@
+[Русский](README.md)
+
+# KedrTM for OpenWrt
+
+KedrTM manages routing, DNS, and proxies through the OpenWrt web interface.
+
+## Installation
+
+1. Connect to your ARM64 router running OpenWrt 25.12 over SSH and sign in as `root`.
+2. Run this command.
+
+   ```sh
+   wget -O - https://raw.githubusercontent.com/TavernMaster/KedrTM/main/install.sh | sh
+   ```
+
+3. Open your router's web interface and go to **Services → KedrTM**.
+
+The installer detects the firmware architecture and installs the main KedrTM
+package. The **Modules** tab shows installed components and available updates.
+Use that tab to turn the built-in **Journal** on or off.
+The **Rules** tab groups lists by category. Search opens matching categories,
+and the **Add** button next to the filter creates a rule.
+On wide screens, the list and editor scroll separately, with search and filters
+pinned above the list.
+The URL saves the active tab and the open rule. For example, a link with
+`?tab=rules&rule=youtube` opens the YouTube rule.
+VALORANT, VALORANT Voice, and Riot Games can be combined in one rule while
+keeping their match conditions and the Riot Games source updates.
+
+On the **Proxies** tab, VLESS subscriptions refresh every 24 hours. Use
+**Refresh subscription** on the card to check immediately. After a download
+failure, KedrTM keeps the current server list and retries in an hour. If saved
+routing changes are waiting to be applied, the new list takes effect with them.
+Opening the server list starts ping checks in batches of eight. If a server
+appears in both a rule and a subscription card, both rows share one result.
+
+Choose **Балансировка** (balancing) beside **KillSwitch** on a rule card, then
+apply or save the change. **Auto** uses proxy order and rotates new connections
+when the chain contains a VLESS subscription. **Latency** compares connection
+setup times, including the TLS handshake for HTTPS. **Stability** tracks recent
+probe failures and keeps the current proxy on a tie. **Priority** follows the
+order on the card, including for subscriptions. **Round robin** rotates new
+connections across available proxies.
+
+An actively probed chain can switch after one failed probe when a reserve
+succeeds on every target. If every check on the current proxy fails, a
+reserve that passes at least half the checks can take over in the same round.
+Applying the first chain rule enables route checks without restarting the
+core. Replacing a rule cancels its obsolete active checks so the new chain
+can use those probe slots. Checks for other rules continue. Passive checks
+use client traffic.
+If the primary stalls during TCP setup, KedrTM can finish connecting
+through a confirmed reserve. If a tunnel interface disappears, KedrTM tries
+the next route allowed by the rule. UDP recovery skips reserve proxies marked
+unavailable by health checks. During a temporary outage, KedrTM can hold unsent
+datagrams for up to 15 seconds while retrying the permitted routes in the chain.
+After UDP switches, new packets use the
+reserve while replies to earlier requests can arrive over the previous proxy
+if the rule still allows it. If the reserve temporarily refuses the connection,
+the UDP flow keeps using its permitted path and retries as traffic continues.
+Existing TCP streams continue over their
+original proxy. If that path goes down, the client must reconnect.
+
+Before downgrading to a version that predates the selector, save **Auto** on the
+rules you changed or restore the policy backup from that version.
+
+## Updates and repair
+
+Run the same command to update KedrTM to the latest stable release or to restore
+damaged files in the installed package. The installer preserves rules, profiles,
+and installed modules. You can also use the **Update** button in the KedrTM header
+for routine updates.

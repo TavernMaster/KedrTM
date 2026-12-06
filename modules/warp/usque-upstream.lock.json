@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/Diniboy1123/usque.git",
+  "version": "v4.2.1",
+  "commit": "6aa03fc97d12848dce34eedbd187fb1077b5d1ea",
+  "patch": "usque-reconnect.patch",
+  "patch_sha256": "4d3294637d8d03fda99295d3d6faa325c42a1f2fea63acaf698885a18dc25226",
+  "go_sum_sha256": "d97b17228750d851bd300d516391d92325286333bc6df37b931abdbd12edac04",
+  "builder": "golang:1.26.7@sha256:e30143be198ab04cf7ba25fba83ab3a692ca584c994aad0bf131fa0eb32dd8c1",
+  "go_version": "1.26.7",
+  "license": "MIT",
+  "quic_go": {
+    "version": "v0.60.0",
+    "patch": "quic-go-datagram-queues.patch",
+    "patch_sha256": "add836126fb60d63bdf0dea4245ef985eb6c5e6231246402a92e56911f35799a",
+    "license_sha256": "77d0b7b53e8abb84cf4dd3f9945a7fdf27044240d2e8023966a721a9a46fe96e"
+  }
+}

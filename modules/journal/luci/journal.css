@@ -1,0 +1,76 @@
+/* Journal shares the active LuCI theme palette. */
+.kedrtm-journal-actions{display:flex;align-items:center;margin-inline-start:auto;gap:12px;flex-wrap:wrap;justify-content:flex-end}
+.kedrtm-journal-actions .live{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--k-success)}
+.kedrtm-journal-actions .live i{flex:none;width:6px;height:6px;border-radius:50%;background:#74d8ad}
+.kedrtm-journal-actions .live.error{color:var(--k-danger)}
+.kedrtm-journal-actions .live.error i{background:currentColor}
+.kedrtm-journal-probe-failures{padding:12px 18px;background:var(--k-soft);color:var(--k-ink)}
+.kedrtm .router-panel{background:transparent;color:var(--k-ink);font:inherit;border-radius:0;overflow:visible}
+.kedrtm .router-panel main{padding:0;max-width:none}
+.kedrtm .router-panel .panel-header{background:transparent;border:0;padding:0;margin:0 0 12px;min-height:0;height:auto;justify-content:flex-end}
+.kedrtm .router-panel .panel-header>strong{display:none}
+.kedrtm .router-panel .panel-header:not(:has(.top-actions)){display:none}
+.kedrtm .router-panel .top-actions{gap:12px}
+.kedrtm .router-panel .top-actions a,.kedrtm .router-panel .live{font-size:11px}
+.kedrtm .router-panel .live{color:var(--k-success)}
+.kedrtm .router-panel .heading{margin-bottom:19px;gap:15px}
+.kedrtm .router-panel .eyebrow{display:none}
+.kedrtm .router-panel h1{font-size:20px;color:var(--k-ink);letter-spacing:-.35px;margin:0 0 6px}
+.kedrtm .router-panel .heading p{font-size:12px;margin:0;color:var(--k-muted)}
+.kedrtm .router-panel .stats{gap:12px;margin-bottom:20px}
+.kedrtm .router-panel .stats article{background:var(--k-surface);border:1px solid var(--k-line);border-radius:12px;padding:18px 20px;box-shadow:0 3px 12px #223f6b04}
+.kedrtm .router-panel .stats article>span,.kedrtm .router-panel .stats small{color:var(--k-muted)}
+.kedrtm .router-panel .stats strong{color:var(--k-text);font-size:29px}
+.kedrtm .router-panel .stats strong.speed{color:var(--k-info);font-size:25px}
+.kedrtm .router-panel .workspace{background:var(--k-surface);border:1px solid var(--k-line);border-radius:12px}
+.kedrtm .router-panel .toolbar{border-color:var(--k-line);min-height:57px;background:var(--k-surface)}
+.kedrtm .router-panel .tabs button{border:0;border-radius:0;background:transparent;color:var(--k-muted);box-shadow:none;padding:13px 2px;margin:0;border-bottom:2px solid transparent}
+.kedrtm .router-panel .tabs button.selected{color:var(--k-link);border-bottom-color:var(--k-blue)}
+.kedrtm .router-panel .tabs span{background:var(--k-tint);color:var(--k-muted)}
+.kedrtm .router-panel .filters{gap:9px;padding:14px}
+.kedrtm .router-panel .search{background:var(--k-soft);border:1px solid var(--k-control-line);color:var(--k-muted);border-radius:8px;min-width:220px}
+.kedrtm .router-panel .search input{background:transparent;border:0;box-shadow:none;min-height:35px;color:var(--k-ink);padding:6px 0}
+.kedrtm .router-panel .search input::placeholder{color:var(--k-muted)}
+.kedrtm .router-panel thead{background:var(--k-soft)}
+.kedrtm .router-panel table{border:0;border-radius:0}
+.kedrtm .router-panel th{font-size:10px;height:42px;padding:0 14px;color:var(--k-muted)}
+.kedrtm .router-panel th button{all:unset;display:block;min-width:100%;padding:13px 0;cursor:pointer}
+.kedrtm .router-panel th button:hover{color:var(--k-link);background:transparent}
+.kedrtm .router-panel td{font-size:12px;padding:12px 14px}
+.kedrtm .router-panel .primary{color:var(--k-text)}
+.kedrtm .router-panel .secondary,.kedrtm .router-panel .muted{color:var(--k-muted)}
+.kedrtm .router-panel .device-icon{background:var(--k-soft);color:var(--k-muted);border-color:var(--k-control-line);border-radius:8px}
+.kedrtm .router-panel .badge{background:var(--k-tint);border-color:var(--k-control-line);color:var(--k-muted)}
+.kedrtm .router-panel .badge.vpn{background:var(--k-purple-bg);border-color:var(--k-purple-line);color:var(--k-purple)}
+.kedrtm .router-panel .badge.direct{background:var(--k-success-bg);border-color:var(--k-success-line);color:var(--k-success)}
+.kedrtm .router-panel .badge.zapret{background:var(--k-info-bg);border-color:var(--k-info-line);color:var(--k-info)}
+.kedrtm .router-panel .badge.lan{background:var(--k-soft);border-color:var(--k-control-line);color:var(--k-muted)}
+.kedrtm .router-panel .badge.unknown{background:var(--k-warning-bg);border-color:var(--k-warning-line);color:var(--k-warning)}
+.kedrtm .router-panel .state{color:var(--k-muted)}
+.kedrtm .router-panel .state.closed{color:var(--k-muted)}
+.kedrtm .router-panel .download{color:var(--k-success)}
+.kedrtm .router-panel .pagination{color:var(--k-muted)}
+.kedrtm .router-panel .page-footer{color:var(--k-muted)}
+.kedrtm .router-panel .notice{background:var(--k-warning-bg);border-color:var(--k-warning-line);color:var(--k-warning);border-radius:8px}
+.kedrtm .router-panel dialog{background:var(--k-surface);color:var(--k-ink);border:1px solid var(--k-line);border-radius:15px;box-shadow:0 20px 80px #172e5130}
+.kedrtm .router-panel dt{color:var(--k-muted)}
+.kedrtm .router-panel dd,.kedrtm .router-panel .help,.kedrtm .router-panel .help strong{color:var(--k-text)}
+@media(max-width:760px){
+  .kedrtm .router-panel .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  .kedrtm .router-panel .stats article{padding:14px}.kedrtm .router-panel .stats strong{font-size:25px}
+  .kedrtm .router-panel .stats strong.speed{font-size:21px}.kedrtm .router-panel .search{min-width:100%}
+  .kedrtm .router-panel .filters select{min-width:110px}.kedrtm .router-panel .top-actions{flex-wrap:wrap}
+}
+
+.kedrtm .router-panel :is(.filters,.top-actions,.refresh-control,.pagination) :is(button,select,input){background:var(--k-surface);color:var(--k-text);border-color:var(--k-control-line);color-scheme:var(--k-scheme);box-shadow:none;text-shadow:none}
+.kedrtm .router-panel :is(.filters,.top-actions,.refresh-control,.pagination) button:hover{background:var(--k-hover);color:var(--k-ink)}
+.kedrtm .router-panel .refresh-control :is(button,select){height:36px;min-height:36px;margin:0;padding-block:0;line-height:1.2}
+.kedrtm .router-panel select option{background:var(--k-surface);color:var(--k-ink)}
+.kedrtm .router-panel #export{background:var(--k-blue);border-color:var(--k-blue);color:var(--k-on-accent)}
+.kedrtm .router-panel #export:hover{background:var(--k-accent-hover);border-color:var(--k-accent-hover)}
+.kedrtm .router-panel .table-scroll,.kedrtm .router-panel thead{border-color:var(--k-line)}
+.kedrtm .router-panel .search input{background:transparent!important}
+.kedrtm .router-panel :is(input,select,button):focus-visible{outline:2px solid var(--k-blue);outline-offset:2px}
+.kedrtm .router-panel dialog::backdrop{background:rgb(7 12 22 / 55%)}
+.kedrtm .router-panel dialog button{background:var(--k-surface);color:var(--k-text);border-color:var(--k-control-line)}
+@media(max-width:760px){.kedrtm-dns-grid{grid-template-columns:minmax(0,1fr)}.kedrtm-tab-list .kedrtm-tab:last-child{grid-column:1/-1}}
