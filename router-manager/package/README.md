@@ -5,13 +5,20 @@
 Команды `kedrtm-build` запускайте из `router-manager/package`. CI сохраняет
 пакеты в `router-manager/build/ci/`.
 
-[GitHub Actions](../../.github/workflows/build.yml) собирает пакеты по push
-в `main`, при проверке pull request и по ручному запуску **Build KedrTM**.
-Архивы каждого успешного запуска лежат в **Artifacts**. Ручной запуск
-workflow из `main` публикует отдельные APK и полные архивы новой версии в
-[GitHub Releases](https://github.com/TavernMaster/KedrTM/releases).
-Версия выпуска читается из `rust-build/src/main.rs`. При подготовке нового
-выпуска увеличьте ревизию APK. Имя тега совпадает с версией с префиксом `v`.
+Workflow [Build KedrTM](../../.github/workflows/build.yml) собирает пакеты
+при push в `main` и при проверке pull request. Пакеты каждого успешного
+запуска доступны в **Artifacts**.
+Чтобы опубликовать выпуск, дождитесь успешной сборки текущего коммита
+`main` и запустите [Release KedrTM](../../.github/workflows/release.yml)
+через **Run workflow** с веткой `main`. Он публикует готовые APK и архивы
+этого коммита в [GitHub Releases](https://github.com/TavernMaster/KedrTM/releases).
+
+`VERSION` в `rust-build/src/main.rs` задаёт базовую версию. Пока она
+сохраняется, сборки из `main` повышают ревизию на один за каждый
+следующий коммит в основной линии истории. При расчёте учитываются
+теги выпусков с той же базой `X.Y.Z`. Повторная сборка выпущенного
+коммита сохраняет ревизию из его тега. Имя тега совпадает с версией APK
+с префиксом `v`.
 
 | Артефакт | Содержимое |
 | --- | --- |

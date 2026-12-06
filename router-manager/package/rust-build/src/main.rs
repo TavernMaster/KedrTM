@@ -19,7 +19,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-const VERSION: &str = "0.4.1-r100";
+const VERSION: &str = "0.4.1-r1069";
 // Fixed timestamp for reproducible archives.
 const EPOCH: u64 = 946_684_800;
 const USAGE: &str = "kedrtm-build fetch [--refresh-lock]\n\
