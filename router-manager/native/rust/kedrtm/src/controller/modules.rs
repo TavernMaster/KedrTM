@@ -439,7 +439,7 @@ fn index_due(path: &Path, job: Option<&Job>) -> io::Result<bool> {
 }
 
 fn list(settings: &Settings, config: &Path) -> io::Result<Value> {
-    let github = update::rpc(settings, config, None)
+    let github = update::rpc(settings, config, None, false)
         .unwrap_or_else(|error| json!({"phase":"idle","error":error.to_string()}));
     // Read terminal job status before the APK snapshots it describes.
     let job = read_job(&work(settings).join("state.json"), &settings.job_lock)?;

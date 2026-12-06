@@ -70,7 +70,7 @@ pub(super) fn list() -> Value {
     schema["modules_read"] = json!({});
     schema["module_features"] = json!({});
     schema["module_action"] = json!({"module":"String","action":"String","version":"String"});
-    schema["update_status"] = json!({});
+    schema["update_status"] = json!({"refresh":"Boolean"});
     schema["update_install"] = json!({"version":"String","modules":"String"});
     schema["core_limits_read"] = json!({});
     schema["core_limits_set"] = json!({"nofile":"Integer"});
@@ -156,7 +156,14 @@ fn request(settings: &Settings, config: &Path, method: &str, raw: &[u8]) -> io::
     }
     match method {
         "module_features" if arguments.is_empty() => return modules::availability(settings),
-        "update_status" if arguments.is_empty() => return update::rpc(settings, config, None),
+        "update_status" if arguments.is_empty() => return update::rpc(settings, config, None, false),
+        "update_status" if arguments.len() == 1 => {
+            let refresh = arguments
+                .get("refresh")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| invalid("Invalid KedrTM update status request"))?;
+            return update::rpc(settings, config, None, refresh);
+        }
         "update_install"
             if arguments.len() == 1
                 || arguments.len() == 2 && arguments.contains_key("modules") =>
@@ -170,6 +177,7 @@ fn request(settings: &Settings, config: &Path, method: &str, raw: &[u8]) -> io::
                 settings,
                 config,
                 Some((field(&arguments, "version")?, modules)),
+                false,
             );
         }
         "core_limits_read" if arguments.is_empty() => return core_settings::read(settings, config),

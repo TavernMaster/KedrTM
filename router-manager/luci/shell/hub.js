@@ -12,7 +12,7 @@
 const readPower=rpc.declare({nobatch:true,object:'luci.kedrtm',method:'power_status'});
 const readFeatures=rpc.declare({object:'luci.kedrtm',method:'module_features'});
 const setPower=rpc.declare({nobatch:true,object:'luci.kedrtm',method:'power_set',params:['enabled']});
-const readUpdate = rpc.declare({nobatch: true, object: 'luci.kedrtm', method: 'update_status'});
+const readUpdate = rpc.declare({nobatch: true, object: 'luci.kedrtm', method: 'update_status', params: ['refresh']});
 const installUpdate = rpc.declare({nobatch: true, object: 'luci.kedrtm', method: 'update_install', params: ['version', 'modules']});
 
 function updateControl() {
@@ -37,12 +37,12 @@ function updateControl() {
         }
     }
 
-    async function refresh() {
+    async function refresh(checkRelease = false) {
         clearTimeout(timer);
         if (!node.isConnected) return;
         let delay = installing ? 2000 : 60000;
         try {
-            const status = await readUpdate();
+            const status = await readUpdate(checkRelease);
             if (!status || status.error && !status.phase) throw new Error(status?.error);
             if (!submitting) show(status);
             if (status.phase === 'checking' || installing || submitting) delay = 2000;
@@ -109,7 +109,7 @@ function updateControl() {
         }
     }
 
-    setTimeout(refresh, 0);
+    setTimeout(() => refresh(true), 0);
     return node;
 }
 

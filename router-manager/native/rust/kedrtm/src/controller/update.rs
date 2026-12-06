@@ -167,6 +167,7 @@ pub(super) fn rpc(
     settings: &Settings,
     config: &Path,
     requested: Option<(&str, BTreeSet<String>)>,
+    refresh: bool,
 ) -> io::Result<Value> {
     if settings.openwrt.is_none() || !Path::new(APK).is_file() {
         return Ok(json!({ "phase": "idle", "available": null }));
@@ -261,7 +262,10 @@ pub(super) fn rpc(
         }
         state.requested_modules = ids;
         state.phase = Phase::Installing;
-    } else if !maintenance && installed.is_some() && (installed != state.installed || stale) {
+    } else if !maintenance
+        && installed.is_some()
+        && (installed != state.installed || stale || refresh && !restored)
+    {
         state = State {
             phase: Phase::Checking,
             installed,

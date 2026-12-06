@@ -56,7 +56,7 @@ fn hub_script(source: &Path, modules: bool) -> Result<String> {
 pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
     let luci = manager.join("luci");
     let openwrt = manager.join("native/rust/openwrt");
-    let (hub, css) = ("routermanager/hub_v232", "kedrtm_v94.css");
+    let (hub, css) = ("routermanager/hub_v233", "kedrtm_v94.css");
     payload.add(
         &format!("{RESOURCE}view/{hub}.js"),
         hub_script(&luci.join("shell/hub.js"), modular)?.into_bytes(),
