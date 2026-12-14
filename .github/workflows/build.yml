@@ -168,6 +168,7 @@ jobs:
               -v "$work/usque:/src:ro" -v "$work/bin:/out" -v "$cache:/go-cache" \
               -v "$GITHUB_WORKSPACE/modules/warp:/recipe:ro" \
               -e HOME=/tmp -e GOTOOLCHAIN=local -e GOMODCACHE=/go-cache/mod -e GOCACHE=/go-cache/build \
+              -e GOFLAGS=-modcacherw \
               -w /src "$image" "$@"
           }
           test "$(go_for none go env GOVERSION)" = "go$version"
