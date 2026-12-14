@@ -31,6 +31,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{self, Instant};
 
+mod discord;
+
 const MAX_WIRE: usize = 65535;
 const BASE_SESSIONS: usize = 256;
 const MAX_SESSIONS: usize = 1024;
@@ -769,6 +771,7 @@ async fn transfer(
                 reply_watch: ReplyWatch::default(),
                 dns_check: None,
                 last_send: None,
+                voice_discovered: false,
             })
         });
         Opening {
@@ -819,20 +822,60 @@ async fn transfer(
         }
     };
     let mut matching = None;
-    let (initial, mut probe_changes, _) = select_udp_route(state, &flow, None, &mut matching)?;
+    let mut selection = select_udp_route(state, &flow, None, &mut matching)?;
+    let mut active = None;
+    let mut outgoing = Vec::with_capacity(SEND_BATCH);
+    let mut replies = ReplySender::new(reply, key, &state.udp_limits)?;
+    if selection.1.is_some() {
+        if !next_batch(&mut input, &mut outgoing).await {
+            return Ok(());
+        }
+        let first = &outgoing[0];
+        if discord::is_discovery(&first.data) {
+            let deadline = Instant::now() + super::HANDSHAKE;
+            while let Some(route) = &selection.0 {
+                let Some(attempt) =
+                    discord::Discovery::new(state, key, &target, &flow, route, matching, first)
+                else {
+                    break;
+                };
+                let result = tokio::select! {
+                    biased;
+                    _ = changes.changed() => None,
+                    result = attempt.run(deadline) => Some(result),
+                };
+                if let Some(result) = result
+                    && !changes.has_changed().unwrap_or(false)
+                {
+                    let (session, response) = result?;
+                    if replies.forward(&response, session.recorded.as_ref())? {
+                        answered.store(true, Relaxed);
+                    }
+                    active = Some(session);
+                    outgoing.remove(0);
+                    break;
+                }
+                selection = select_udp_route(state, &flow, None, &mut matching)?;
+            }
+        }
+    }
+    let (initial, mut probe_changes, _) = selection;
     let mut blocked_until = initial.is_none().then(|| Instant::now() + UNANSWERED_IDLE);
-    let mut opening = initial.map(|route| open(route, None, false, matching));
-    let mut active: Option<Upstream> = None;
+    let mut opening = initial
+        .filter(|_| active.is_none())
+        .map(|route| open(route, None, false, matching));
     let mut udp_check: Option<Pin<Box<dyn Future<Output = Option<Instant>> + Send + '_>>> = None;
     let mut send_during_open = false;
     let mut handoff_retry: Option<(Instant, Duration)> = None;
-    let mut replies = ReplySender::new(reply, key, &state.udp_limits)?;
     let mut buffer = vec![0; MAX_WIRE];
     let mut retiring = RetiringRoutes::default();
-    let mut outgoing = Vec::with_capacity(SEND_BATCH);
     let mut upload_wait = None;
     let mut upload_backoff = SendBackoff::default();
-    let idle = time::sleep(UNANSWERED_IDLE);
+    let idle = time::sleep(if answered.load(Relaxed) {
+        IDLE
+    } else {
+        UNANSWERED_IDLE
+    });
     tokio::pin!(idle);
     loop {
         let reply_pending = replies.pending.is_some();
@@ -856,7 +899,8 @@ async fn transfer(
         tokio::select! {
             retry_due = route_changed(&mut changes, &mut probe_changes, retry_at) => {
                 let previous = active.as_ref().map(|session| &session.route);
-                let reference = previous.or_else(|| opening.as_ref().map(|attempt| &attempt.requested));
+                let reference = active.as_ref().map(|session| (&session.route, session.voice_discovered))
+                    .or_else(|| opening.as_ref().map(|attempt| (&attempt.requested, false)));
                 let (next, probe, allowed) = select_udp_route(state, &flow, reference, &mut matching)?;
                 retiring.limit_revoked(|route| fallback_allowed(state, &flow, route, matching));
                 probe_changes = probe;
@@ -894,7 +938,9 @@ async fn transfer(
                 let Opening { requested, started, recovering, .. } = opening.take().unwrap();
                 let previous = active.as_ref().map(|session| &session.route);
                 // The opening and a policy notification can become ready in the same poll.
-                let (next, probe, allowed) = select_udp_route(state, &flow, previous.or(Some(&requested)), &mut matching)?;
+                let reference = active.as_ref().map(|session| (&session.route, session.voice_discovered))
+                    .unwrap_or((&requested, false));
+                let (next, probe, allowed) = select_udp_route(state, &flow, Some(reference), &mut matching)?;
                 probe_changes = probe;
                 send_during_open = previous.is_some() && allowed;
                 let Some(next) = next else {
@@ -1108,7 +1154,7 @@ fn send_buffer_full(error: &io::Error) -> bool {
 fn select_udp_route(
     state: &RuntimePlan,
     flow: &Flow,
-    existing: Option<&Route>,
+    existing: Option<(&Route, bool)>,
     matching: &mut Option<UdpMatchCursor>,
 ) -> io::Result<(Option<Route>, Option<watch::Receiver<()>>, bool)> {
     let published = state.published_routes();
@@ -1119,11 +1165,17 @@ fn select_udp_route(
         .and_then(|id| published.snapshot.probes.get(id))
         .map(Arc::as_ref);
     let updates = probes.map(super::probe::Targets::route_changes);
+    if let Some((route, true)) = existing
+        && fallback_permitted(&decision, route)
+    {
+        // The destination learned this association's external address and port.
+        return Ok((Some(route.clone()), updates, true));
+    }
     let mut route = selected_route(
         &decision,
         probes,
         false,
-        existing.map(|route| route.method.as_str()),
+        existing.map(|(route, _)| route.method.as_str()),
     );
     if let Some(route) = &mut route
         && let Some(method) = probes.and_then(|group| group.verified_udp_reserve(&route.method))
@@ -1145,7 +1197,7 @@ fn select_udp_route(
     {
         return Err(rejected());
     }
-    let allowed = existing.is_some_and(|route| {
+    let allowed = existing.is_some_and(|(route, _)| {
         fallback_permitted(&decision, route)
             && probes.is_none_or(|group| group.can_drain_on(&route.method))
     });
@@ -1350,6 +1402,7 @@ struct Upstream {
     reply_watch: ReplyWatch,
     dns_check: Option<SocketAddr>,
     last_send: Option<Instant>,
+    voice_discovered: bool,
 }
 
 #[derive(Default)]
@@ -2340,6 +2393,7 @@ mod tests {
                     reply_watch: ReplyWatch::default(),
                     dns_check: None,
                     last_send: None,
+                    voice_discovered: false,
                 },
                 peer,
                 address,
@@ -2433,6 +2487,137 @@ mod tests {
     #[tokio::test]
     async fn queued_datagrams_survive_a_slow_local_association_retry() -> io::Result<()> {
         check_queued_relay(TestHandshake::Delayed).await
+    }
+
+    #[tokio::test]
+    async fn discord_discovery_falls_back_to_the_association_that_answers() -> io::Result<()> {
+        for primary_answers in [false, true] {
+            check_discord_discovery(primary_answers).await?;
+        }
+        Ok(())
+    }
+
+    async fn check_discord_discovery(primary_answers: bool) -> io::Result<()> {
+        const DOMAIN: &str = "voice.fixture.test";
+        let primary = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let reserve = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let root = tempfile::tempdir()?;
+        let rules = root.path().join("rules.json");
+        let policy = root.path().join("policy.json");
+        let listeners = root.path().join("listeners.json");
+        std::fs::write(
+            &rules,
+            serde_json::json!({
+                "version":3,"rules":[{"domain":[DOMAIN]}]
+            })
+            .to_string(),
+        )?;
+        std::fs::write(&policy, serde_json::json!({
+            "version":1,"network":{"wan":"lo","lan_ipv4":["192.0.2.0/24"]},
+            "methods":[
+                {"id":"primary","kind":"socks","managed":true,"credential_ref":format!("c_{}", "1".repeat(32))},
+                {"id":"reserve","kind":"socks","managed":true,"credential_ref":format!("c_{}", "2".repeat(32))}
+            ],
+            "catalogs":[{"id":"discord","path":rules,"format":"source"}],
+            "assignments":[{
+                "catalog":"discord","network":"udp","method":"primary",
+                "failover":["primary","reserve"],"kill_switch":true
+            }]
+        }).to_string())?;
+        std::fs::write(&listeners, serde_json::json!({
+            "listeners":{"primary":primary.local_addr()?.port(),"reserve":reserve.local_addr()?.port()}
+        }).to_string())?;
+        let config = serde_json::from_value(serde_json::json!({
+            "generation":"1".repeat(32),"policy":policy,"slots":{"discord":rules},
+            "control":"127.0.0.1:0","listeners":listeners
+        }))?;
+        let state = RuntimePlan::start(config)?;
+        let client = UdpSocket::bind("127.0.0.1:0").await?;
+        let key = Key {
+            source: client.local_addr()?,
+            destination: Target::Domain(DOMAIN.to_owned(), 50000),
+        };
+        let reply = Reply::Socks(Arc::new(UdpSocket::bind("127.0.0.1:0").await?));
+        let answered = AtomicBool::new(false);
+        let (send, input) = mpsc::channel(QUEUE_DEPTH);
+        let mut discovery = [0; 74];
+        discovery[..8].copy_from_slice(&[0, 1, 0, 70, 0, 0, 0, 42]);
+        let queue = |data| {
+            send.try_send(Packet::queued(&state.udp_limits, data).unwrap())
+                .unwrap()
+        };
+        queue(&discovery);
+
+        let relay = async |listener: &tokio::net::TcpListener, valid| {
+            let (mut control, _) = listener.accept().await?;
+            assert!(matches!(
+                socks::accept(&mut control).await?,
+                socks::Incoming::Associate(_)
+            ));
+            let socket = UdpSocket::bind("127.0.0.1:0").await?;
+            socks::relay(&mut control, socket.local_addr()?).await?;
+            let mut buffer = [0; 512];
+            let (size, peer) = socket.recv_from(&mut buffer).await?;
+            let (target, data) = socks::decode_udp(&buffer[..size]).await?;
+            assert_eq!(target, key.destination);
+            assert_eq!(data, discovery);
+            let mut response = discovery;
+            response[1] = 2;
+            response[7] = if valid { 42 } else { 41 };
+            response[8..17].copy_from_slice(b"192.0.2.1");
+            response[72..].copy_from_slice(&12345u16.to_be_bytes());
+            socket
+                .send_to(&socks::udp_packet(&target, &response)?, peer)
+                .await?;
+            if valid {
+                let (size, media_peer) = socket.recv_from(&mut buffer).await?;
+                assert_eq!(media_peer, peer);
+                assert_eq!(socks::decode_udp(&buffer[..size]).await?.1, b"voice");
+                socket.send_to(&buffer[..size], peer).await?;
+            } else {
+                assert_eq!(
+                    control.read_u8().await.unwrap_err().kind(),
+                    io::ErrorKind::UnexpectedEof
+                );
+            }
+            Ok::<_, io::Error>(())
+        };
+        let server = async {
+            if primary_answers {
+                tokio::select! {
+                    result = relay(&primary, true) => result,
+                    result = reserve.accept() => {
+                        result?;
+                        Err(io::Error::other("healthy discovery should stay on the primary"))
+                    }
+                }
+            } else {
+                tokio::try_join!(relay(&primary, false), relay(&reserve, true))?;
+                Ok(())
+            }
+        };
+        let client_exchange = async {
+            let mut buffer = [0; 512];
+            let size = client.recv(&mut buffer).await?;
+            let (_, response) = socks::decode_udp(&buffer[..size]).await?;
+            assert_eq!(&response[..8], &[0, 2, 0, 70, 0, 0, 0, 42]);
+            queue(b"voice");
+            let size = client.recv(&mut buffer).await?;
+            assert_eq!(socks::decode_udp(&buffer[..size]).await?.1, b"voice");
+            Ok::<_, io::Error>(())
+        };
+        time::timeout(Duration::from_secs(3), async {
+            tokio::select! {
+                result = transfer(&state, &key, reply, input, &answered) => {
+                    result?;
+                    Err(io::Error::other("voice flow closed before the test reply"))
+                }
+                result = async { tokio::try_join!(server, client_exchange) } => result.map(|_| ()),
+            }
+        })
+        .await??;
+        assert!(answered.load(Relaxed));
+        Ok(())
     }
 
     #[tokio::test]

@@ -52,7 +52,10 @@ use client traffic.
 If the primary stalls during TCP setup, KedrTM can finish connecting
 through a confirmed reserve. If a tunnel interface disappears, KedrTM tries
 the next route allowed by the rule. UDP recovery skips reserve proxies marked
-unavailable by health checks. During a temporary outage, KedrTM can hold unsent
+unavailable by health checks. When joining Discord voice, KedrTM waits for the
+voice server's UDP IP Discovery reply. If the primary is silent for 400 ms,
+KedrTM tries the allowed reserves in the chain and keeps using the association
+that returns a valid reply. During a temporary outage, KedrTM can hold unsent
 datagrams for up to 15 seconds while retrying the permitted routes in the chain.
 After UDP switches, new packets use the
 reserve while replies to earlier requests can arrive over the previous proxy
