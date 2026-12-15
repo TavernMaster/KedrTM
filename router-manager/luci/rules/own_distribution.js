@@ -6,8 +6,8 @@
 'require routermanager.jobs_v16 as jobs';
 'require routermanager.activation_v12 as activation';
 'require routermanager.catalog_display_v5 as display';
-'require routermanager.rule_icons_v11 as icons';
-'require routermanager.proxy_card_v23 as proxyCard';
+'require routermanager.rule_icons_v12 as icons';
+'require routermanager.proxy_card_v24 as proxyCard';
 'require routermanager.benchmark_v21 as benchmark';
 
 const read = rpc.declare({nobatch: true, object: 'luci.kedrtm', method: 'routing_read'});

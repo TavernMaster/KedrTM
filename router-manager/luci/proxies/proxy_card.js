@@ -1,6 +1,6 @@
 'use strict';
 'require baseclass';
-'require routermanager.rule_icons_v10 as icons';
+'require routermanager.rule_icons_v12 as icons';
 'require routermanager.core_proxy_fields_v1 as coreProxy';
 
 const kinds = {amnezia: 'AmneziaWG', warp: 'WARP', zapret: 'zapret', telegram_ws: 'Telegram WS', ...coreProxy.labels};
@@ -33,11 +33,11 @@ function button(icon, label, click, style = '') {
         'aria-label': label, 'data-method-action': icon, click}, symbol(icon));
 }
 
-function render(method, {name, dot, detail, actions, latency, toggle, detach, children}) {
+function render(method, {name, icon, dot, detail, actions, latency, toggle, detach, children}) {
     const compact = !!toggle;
     const kind = method?.kind;
     const subscription = kind === 'vless_subscription';
-    const heading = E('div', {class: 'kedrtm-method-heading'}, E('h4', {}, [icons.proxy(method), name, dot]));
+    const heading = E('div', {class: 'kedrtm-method-heading'}, E('h4', {}, [icon || icons.proxy(method), name, dot]));
     const label = subscription ? _('VLESS-подписка') : kinds[kind];
     const badge = !compact && label ? E('span', {class: 'kedrtm-kind'}, label) : null;
     const footer = E('div', {class: 'kedrtm-proxy-footer'}, [...(latency ? [latency] : []),

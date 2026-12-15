@@ -1,11 +1,11 @@
 'use strict';
 'require baseclass';
-'require routermanager.rule_icons_v11 as icons';
+'require routermanager.rule_icons_v12 as icons';
 'require rpc';
 'require ui';
 'require routermanager.jobs_v16 as jobs';
 'require routermanager.catalog_display_v5 as display';
-'require routermanager.proxy_card_v23 as proxyCard';
+'require routermanager.proxy_card_v24 as proxyCard';
 'require routermanager.geoip_v2 as geoip';
 
 const inventory=rpc.declare({ nobatch: true,object:'luci.kedrtm',method:'routing_read'});

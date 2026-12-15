@@ -1,0 +1,275 @@
+use crate::transport::profiles::invalid;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use regex::Regex;
+use reqwest::{Client, Url, header::LOCATION, redirect::Policy};
+use serde_json::{Value, json};
+use std::{io, net::IpAddr, time::Duration};
+
+const LIMIT: usize = 128 * 1024;
+const BAD_SITE: &str = "Укажите адрес общедоступного сайта HTTP или HTTPS.";
+const UNAVAILABLE: &str = "Не удалось получить иконку сайта. Проверьте адрес или выберите файл.";
+
+pub(in crate::controller::luci) fn read(input: &str) -> io::Result<Value> {
+    let input = input.trim();
+    if input.is_empty() || input.len() > 2048 {
+        return Err(invalid(BAD_SITE));
+    }
+    let mut site = if input.contains("://") {
+        Url::parse(input)
+    } else {
+        Url::parse(&format!("https://{input}"))
+    }
+    .map_err(|_| invalid(BAD_SITE))?;
+    site.set_query(None);
+    site.set_fragment(None);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let result = runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(8), discover(site))
+            .await
+            .map_err(|_| invalid(UNAVAILABLE))?
+    });
+    runtime.shutdown_background();
+    result
+}
+
+fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, c, _] = ip.octets();
+            a != 0
+                && a < 224
+                && !ip.is_private()
+                && !ip.is_loopback()
+                && !ip.is_link_local()
+                && !ip.is_documentation()
+                && !matches!(
+                    (a, b, c),
+                    (100, 64..=127, _) | (192, 0, 0) | (192, 88, 99) | (198, 18..=19, _)
+                )
+        }
+        IpAddr::V6(ip) => {
+            let [a, b, ..] = ip.segments();
+            (0x2000..=0x3fff).contains(&a)
+                && !matches!(
+                    (a, b),
+                    (0x2001, 0..=0x1ff | 0xdb8) | (0x2002, _) | (0x3fff, 0..=0xfff)
+                )
+        }
+    }
+}
+
+async fn client(url: &Url) -> io::Result<Client> {
+    let host = url.host_str().ok_or_else(|| invalid(BAD_SITE))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.as_str().len() > 4096
+    {
+        return Err(invalid(BAD_SITE));
+    }
+    let mut builder = Client::builder()
+        .no_proxy()
+        .user_agent("KedrTM")
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(3));
+    if let Some(domain) = url.domain() {
+        let name = domain.trim_end_matches('.');
+        if !name.contains('.')
+            || [".local", ".lan", ".localhost", ".internal", ".home.arpa"]
+                .iter()
+                .any(|suffix| name.ends_with(suffix))
+        {
+            return Err(invalid(BAD_SITE));
+        }
+        // Pin only checked addresses for this hop, including CDN links and redirects.
+        let addresses: Vec<_> =
+            tokio::net::lookup_host((domain, url.port_or_known_default().unwrap()))
+                .await
+                .map_err(|_| invalid(UNAVAILABLE))?
+                .filter(|a| public(a.ip()))
+                .collect();
+        if addresses.is_empty() {
+            return Err(invalid(BAD_SITE));
+        }
+        builder = builder.resolve_to_addrs(domain, &addresses);
+    } else if !host.trim_matches(['[', ']']).parse().is_ok_and(public) {
+        return Err(invalid(BAD_SITE));
+    }
+    builder.build().map_err(|_| invalid(UNAVAILABLE))
+}
+
+async fn fetch(mut url: Url) -> io::Result<(Url, Vec<u8>)> {
+    for _ in 0..4 {
+        let mut reply = client(&url)
+            .await?
+            .get(url.clone())
+            .send()
+            .await
+            .map_err(|_| invalid(UNAVAILABLE))?;
+        if reply.status().is_redirection() {
+            url = reply
+                .headers()
+                .get(LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| url.join(s).ok())
+                .ok_or_else(|| invalid(UNAVAILABLE))?;
+            continue;
+        }
+        let mut data = Vec::new();
+        if reply.status().is_success() {
+            while let Some(chunk) = reply.chunk().await.map_err(|_| invalid(UNAVAILABLE))? {
+                if data.len() + chunk.len() > LIMIT {
+                    // The start of a large HTML page is enough for its head. Never return a partial image.
+                    data.extend_from_slice(&chunk[..LIMIT - data.len()]);
+                    if image(&data).is_some() {
+                        return Err(invalid(UNAVAILABLE));
+                    }
+                    break;
+                }
+                data.extend_from_slice(&chunk);
+            }
+        }
+        return Ok((url, data));
+    }
+    Err(invalid(UNAVAILABLE))
+}
+
+fn image(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', 13, 10, 26, 10, ..] => Some("image/png"),
+        [0, 0, 1, 0, ..] => Some("image/x-icon"),
+        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some("image/gif"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some("image/webp"),
+        _ => {
+            let text = std::str::from_utf8(bytes)
+                .ok()?
+                .trim_start_matches('\u{feff}')
+                .trim_start();
+            let mut text = if text.starts_with("<?xml") {
+                text.split_once("?>")?.1.trim_start()
+            } else {
+                text
+            };
+            while text.starts_with("<!--") {
+                text = text.split_once("-->")?.1.trim_start();
+            }
+            text.starts_with("<svg").then_some("image/svg+xml")
+        }
+    }
+}
+
+fn links(page: &[u8], base: &Url) -> Vec<Url> {
+    let tags = Regex::new(r"(?i)<link\s[^>]*>").unwrap();
+    let attrs = Regex::new(r#"(?i)\s(rel|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#).unwrap();
+    let mut links = Vec::new();
+    for tag in tags.find_iter(&String::from_utf8_lossy(page)) {
+        let (mut icon, mut href) = (false, None);
+        for attr in attrs.captures_iter(tag.as_str()) {
+            let value = attr.iter().skip(2).flatten().next().unwrap().as_str();
+            if attr[1].eq_ignore_ascii_case("rel") {
+                icon = value.split_ascii_whitespace().any(|word| {
+                    word.eq_ignore_ascii_case("icon")
+                        || word.eq_ignore_ascii_case("apple-touch-icon")
+                });
+            } else if !value.is_empty() {
+                href = base.join(&value.replace("&amp;", "&")).ok();
+            }
+        }
+        if let Some(url) = href.filter(|u| icon && !links.contains(u)) {
+            links.push(url);
+            if links.len() == 2 {
+                break;
+            }
+        }
+    }
+    let fallback = base.join("/favicon.ico").unwrap();
+    if !links.contains(&fallback) {
+        links.push(fallback);
+    }
+    links
+}
+
+fn response(bytes: &[u8]) -> Option<Value> {
+    image(bytes).map(|mime| json!({"mime":mime,"data":STANDARD.encode(bytes)}))
+}
+
+async fn discover(site: Url) -> io::Result<Value> {
+    let (page, data) = fetch(site).await?;
+    if let Some(icon) = response(&data) {
+        return Ok(icon);
+    }
+    for url in links(&data, &page) {
+        if let Ok((_, bytes)) = fetch(url).await
+            && let Some(icon) = response(&bytes)
+        {
+            return Ok(icon);
+        }
+    }
+    Err(invalid(UNAVAILABLE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_each_destination_before_connecting() {
+        for site in [
+            "file:///tmp/icon",
+            "http://admin:pw@example.org",
+            "localhost",
+            "http://127.1",
+            "http://[::ffff:127.0.0.1]",
+            "http://[fe80::1]",
+            "http://10.1.2.3",
+            "http://169.254.169.254",
+            "http://100.64.0.1",
+            "http://198.18.1.2",
+            "https://example.org:8443",
+        ] {
+            assert_eq!(read(site).unwrap_err().to_string(), BAD_SITE, "{site}");
+        }
+    }
+
+    #[test]
+    fn resolves_icons_relative_to_final_page_and_rejects_html() {
+        let base = Url::parse("https://example.org/app/index.html").unwrap();
+        let page = br#"<link rel="stylesheet" href="style"><LINK href='i.svg' REL="shortcut ICON">
+            <link rel=icon href=//cdn.example.org/x.png><link rel="icon" href="/extra">"#;
+        assert_eq!(
+            links(page, &base)
+                .iter()
+                .map(Url::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "https://example.org/app/i.svg",
+                "https://cdn.example.org/x.png",
+                "https://example.org/favicon.ico"
+            ]
+        );
+        assert!(response(page).is_none());
+        assert_eq!(image(b"\x00\x00\x01\x00\x01\x00"), Some("image/x-icon"));
+        assert_eq!(
+            image(b"<?xml version='1.0'?>\n<svg/>"),
+            Some("image/svg+xml")
+        );
+    }
+}

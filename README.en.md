@@ -27,6 +27,11 @@ The URL saves the active tab and the open rule. For example, a link with
 VALORANT, VALORANT Voice, and Riot Games can be combined in one rule while
 keeping their match conditions and the Riot Games source updates.
 
+Click the icon on a proxy card or in a rule heading to change it. Choose an
+SVG, WebP or PNG file, or enter a website URL and click **Load favicon**.
+Check the preview and click **Save**. The router fetches icons from public
+HTTP or HTTPS sites and stores only a 48 × 48 PNG copy in the settings.
+
 On the **Proxies** tab, VLESS subscriptions refresh every 24 hours. Use
 **Refresh subscription** on the card to check immediately. After a download
 failure, KedrTM keeps the current server list and retries in an hour. If saved

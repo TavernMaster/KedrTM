@@ -5,8 +5,8 @@
 'require routermanager.operation_v4 as operation';
 'require routermanager.dns_editor_v1 as dnsEditor';
 'require routermanager.core_proxy_fields_v4 as coreProxy';
-'require routermanager.rule_icons_v10 as icons';
-'require routermanager.proxy_card_v23 as proxyCard';
+'require routermanager.rule_icons_v12 as icons';
+'require routermanager.proxy_card_v24 as proxyCard';
 
 const preview = rpc.declare({ nobatch: true, object: 'luci.kedrtm', method: 'method_preview', params: ['id', 'settings'] });
 const readProfile = rpc.declare({ nobatch: true, object: 'luci.kedrtm', method: 'method_profile_read', params: ['id'] });

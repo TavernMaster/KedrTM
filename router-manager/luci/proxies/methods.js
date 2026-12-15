@@ -3,10 +3,10 @@
 'require rpc';
 'require ui';
 'require routermanager.operation_v4 as progressDialog';
-'require routermanager.method_editor_v32 as editor';
-'require routermanager.own_distribution_v115 as routingPage';
-'require routermanager.proxy_card_v23 as proxyCard';
-'require routermanager.rule_icons_v11 as icons';
+'require routermanager.method_editor_v33 as editor';
+'require routermanager.own_distribution_v116 as routingPage';
+'require routermanager.proxy_card_v24 as proxyCard';
+'require routermanager.rule_icons_v12 as icons';
 'require routermanager.core_proxy_fields_v3 as coreProxy';
 
 const read = rpc.declare({ nobatch: true, object: 'luci.kedrtm', method: 'read' });
@@ -169,13 +169,14 @@ return baseclass.extend({
         }
         function updated() { return reload(); }
         function updateProxyIcon(proxy, sha256) {
+            proxy.icon_sha256 = sha256;
             for (const methods of [policy.methods, routingData.methods]) {
                 const method = methods?.find(item => item.id === proxy.id);
                 if (method) method.icon_sha256 = sha256;
             }
             const id = CSS.escape(proxy.id);
             for (const card of root.querySelectorAll(`[data-method-id="${id}"], [data-proxy-id="${id}"]`))
-                card.querySelector('.kedrtm-method-heading h4 > .kedrtm-item-icon')
+                card.querySelector('.kedrtm-method-heading h4 .kedrtm-item-icon')
                     ?.replaceWith(icons.proxy({...proxy, icon_sha256: sha256}));
         }
         async function poll() {
@@ -438,7 +439,11 @@ return baseclass.extend({
                 }
                 const state = status(method, runtime);
                 const dot = E('span', {class: 'kedrtm-probe-dot', 'data-proxy-tunnel': method.id, role: 'img'});
+                const icon = E('button', {type: 'button', class: 'kedrtm-proxy-icon-button', 'data-proxy-icon': method.id,
+                    title: _('Изменить иконку'), 'aria-label': _('Изменить иконку'),
+                    click: () => icons.edit('proxy', method, sha256 => updateProxyIcon(method, sha256))}, icons.proxy(method));
                 const card = proxyCard.render(method, {
+                    icon,
                     name: E('span', {title: state.text}, method.label || method.id), dot, detail: state.detail, actions,
                     children: subscription ? proxyCard.subscription(method, (server, id) => ({dot: E('span', {
                         class: 'kedrtm-probe-dot', role: 'img', 'data-proxy-tunnel': id, 'data-proxy-disabled': String(!server.enabled)
@@ -456,7 +461,7 @@ return baseclass.extend({
                     const details = next.querySelector('.kedrtm-subscription');
                     if (details) details.open = true;
                 }
-                proxyViews.set(id, {card: next, actions, methodKey, statusKey});
+                proxyViews.set(id, {card: next, actions: [...actions, icon], methodKey, statusKey});
                 cards.push(next);
             }
             if (redrawRules) routing.drawCatalogs?.();

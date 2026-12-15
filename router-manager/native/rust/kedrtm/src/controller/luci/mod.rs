@@ -76,6 +76,7 @@ pub(super) fn list() -> Value {
     schema["core_limits_set"] = json!({"nofile":"Integer"});
     schema["proxy_ping"] = json!({"ids":"String"});
     schema["proxy_icon"] = json!({"id":"String"});
+    schema["icon_favicon"] = json!({"url":"String"});
     schema["icon_save"] =
         json!({"target":"String","id":"String","sha256":"String","data":"String"});
     schema
@@ -155,6 +156,9 @@ fn request(settings: &Settings, config: &Path, method: &str, raw: &[u8]) -> io::
         return modules::rpc(settings, config, method, &arguments);
     }
     match method {
+        "icon_favicon" if arguments.len() == 1 => {
+            return icons::favicon::read(field(&arguments, "url")?);
+        }
         "module_features" if arguments.is_empty() => return modules::availability(settings),
         "update_status" if arguments.is_empty() => return update::rpc(settings, config, None, false),
         "update_status" if arguments.len() == 1 => {

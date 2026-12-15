@@ -6,6 +6,7 @@
 
 const readIcon = rpc.declare({nobatch: true, object: 'luci.kedrtm', method: 'rule_icon', params: ['id']});
 const readProxyIcon = rpc.declare({nobatch: true, object: 'luci.kedrtm', method: 'proxy_icon', params: ['id']});
+const favicon = rpc.declare({nobatch: true, object: 'luci.kedrtm', method: 'icon_favicon', params: ['url']});
 const saveIcon = rpc.declare({nobatch: true, object: 'luci.kedrtm', method: 'icon_save',
     params: ['target', 'id', 'sha256', 'data']});
 const customIcons = new Map();
@@ -147,7 +148,18 @@ async function readFile(file) {
     if (!extension) throw new Error(_('Выберите файл SVG, WebP или PNG.'));
     if (file.size > 2 * 1024 * 1024) throw new Error(_('Размер иконки не должен превышать 2 МБ.'));
 
-    const url = URL.createObjectURL(file.slice(0, file.size, types[extension]));
+    return normalize(file.slice(0, file.size, types[extension]));
+}
+
+async function readSite(site) {
+    const result = await favicon(site);
+    if (!result?.data) throw new Error(result?.error || _('Не удалось загрузить иконку сайта.'));
+    const bytes = Uint8Array.from(atob(result.data), c => c.charCodeAt(0));
+    return normalize(new Blob([bytes], {type: result.mime}));
+}
+
+async function normalize(blob) {
+    const url = URL.createObjectURL(blob);
     try {
         const image = new Image();
         image.src = url;
@@ -163,7 +175,7 @@ async function readFile(file) {
         const h = height * scale;
         canvas.getContext('2d').drawImage(image, (size - w) / 2, (size - h) / 2, w, h);
         return canvas.toDataURL('image/png').slice(pngPrefix.length);
-    } catch (_) {
+    } catch {
         throw new Error(_('Не удалось прочитать изображение.'));
     } finally {
         URL.revokeObjectURL(url);
@@ -176,10 +188,16 @@ function picker({initial, fallback, canReset = false, onChange} = {}) {
     const current = E('span', {class: 'kedrtm-rule-title'}, initial?.());
     const loading = E('progress', {'aria-label': _('Загрузка иконки'), hidden: true});
     const feedback = E('p', {class: 'alert-message warning', role: 'status', hidden: true});
-    let data, ready = true;
+    const site = E('input', {type: 'text', inputmode: 'url', maxlength: 2048, autocomplete: 'off',
+        placeholder: 'https://example.com', 'data-icon-site': 'true', 'aria-label': _('Адрес сайта')});
+    const download = E('button', {class: 'btn', type: 'button', 'data-icon-fetch': 'true', disabled: true,
+        click: () => load(() => readSite(site.value.trim()))}, _('Загрузить favicon'));
+    let data, ready = true, generation = 0;
     const reset = E('button', {type: 'button', class: 'btn', 'data-icon-reset': 'true',
         click: () => {
-            file.value = '';
+            generation++;
+            file.value = site.value = '';
+            download.disabled = true;
             data = '';
             ready = true;
             reset.hidden = feedback.hidden = loading.hidden = true;
@@ -187,39 +205,56 @@ function picker({initial, fallback, canReset = false, onChange} = {}) {
             onChange?.();
         }}, _('Убрать иконку'));
     reset.hidden = !canReset;
-    file.addEventListener('change', async () => {
-        const chosen = file.files[0];
-        if (!chosen) {
-            ready = true;
-            feedback.hidden = loading.hidden = true;
-            onChange?.();
-            return;
-        }
+    async function load(read) {
+        const request = ++generation;
         ready = false;
+        download.disabled = true;
         reset.hidden = false;
         feedback.hidden = true;
         loading.hidden = false;
         onChange?.();
         try {
-            const next = await readFile(chosen);
-            if (file.files[0] !== chosen) return;
+            const next = await read();
+            if (request !== generation) return;
             data = next;
             ready = true;
             current.replaceChildren(preview(data));
         } catch (error) {
-            if (file.files[0] !== chosen) return;
+            if (request !== generation) return;
             feedback.textContent = error.message;
             feedback.hidden = false;
         } finally {
-            if (file.files[0] === chosen) {
+            if (request === generation) {
+                download.disabled = !site.value.trim();
                 loading.hidden = true;
                 onChange?.();
             }
         }
+    }
+    file.addEventListener('change', () => {
+        const chosen = file.files[0];
+        if (!chosen) return;
+        site.value = '';
+        load(() => readFile(chosen));
+    });
+    site.addEventListener('input', () => {
+        generation++;
+        file.value = '';
+        feedback.hidden = loading.hidden = true;
+        download.disabled = ready = !site.value.trim();
+        reset.hidden = !canReset && !data && ready;
+        onChange?.();
+    });
+    site.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && !event.isComposing) {
+            event.preventDefault();
+            download.click();
+        }
     });
     const node = E('div', {}, [
         E('label', {class: 'kedrtm-field'}, [E('span', {class: 'kedrtm-rule-title'},
-            [current, _('Иконка (SVG, WebP или PNG)')]), file]), reset, loading, feedback
+            [current, _('Иконка (SVG, WebP или PNG)')]), file]),
+        E('div', {class: 'kedrtm-favicon'}, [site, download]), reset, loading, feedback
     ]);
     return {node, get ready() { return ready; }, get data() { return data; }};
 }

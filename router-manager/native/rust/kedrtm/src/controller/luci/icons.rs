@@ -1,3 +1,5 @@
+pub(super) mod favicon;
+
 use super::{Settings, field, generation};
 use crate::{catalog::storage, policy, transport::profiles::invalid};
 use serde::{Deserialize, Serialize};

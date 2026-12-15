@@ -63,6 +63,7 @@
           "activation_decide",
           "method_save",
           "icon_save",
+          "icon_favicon",
           "method_profile_read",
           "method_remove",
           "method_action",
