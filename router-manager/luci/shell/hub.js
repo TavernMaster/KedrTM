@@ -3,7 +3,7 @@
 'require rpc';
 'require ui';
 'require routermanager.operation_v4 as operation';
-'require routermanager.methods_v143 as methods';
+'require routermanager.methods_v144 as methods';
 'require routermanager.own_catalog_v51 as ownCatalog';
 'require routermanager.dns_settings_v16 as dnsSettings';
 /* @kedrtm-module-import */

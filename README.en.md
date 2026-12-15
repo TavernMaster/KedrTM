@@ -45,6 +45,20 @@ routing changes are waiting to be applied, the new list takes effect with them.
 Opening the server list starts ping checks in batches of eight. If a server
 appears in both a rule and a subscription card, both rows share one result.
 
+After upgrading KedrTM, click **Refresh subscription** to import REALITY
+servers previously skipped because they supplied `pqv`. The manual VLESS
+editor also accepts an ML-DSA-65 verification key and has an **Advanced
+VLESS settings** section.
+
+VLESS links support REALITY `spx` and `pqv`, certificate pins (`pcs`) and names (`vcn`),
+gRPC authority, WebSocket heartbeatPeriod, mKCP MTU and TTI, and
+[FinalMask settings](modules/xray-rust/README.md). Update **XRay-Client**
+as well for a static Base64 ECHConfigList (`ech`) or a colon-separated
+cipher suite list (`cs`). Either option uses a native TLS ClientHello without
+browser fingerprint emulation. DNS lookup of ECH configurations is unsupported.
+Invalid or incompatible entries count as skipped. If no enabled servers
+remain, the previous subscription stays in use.
+
 Choose **Балансировка** (balancing) beside **KillSwitch** on a rule card, then
 apply or save the change. **Auto** uses proxy order and rotates new connections
 when the chain contains a VLESS subscription. **Latency** compares connection

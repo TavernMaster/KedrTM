@@ -314,6 +314,25 @@ fn compile(
     })
 }
 
+/// Check optional link settings in one run against the installed module.
+/// Older modules can reject newer TLS keys without losing the entire list.
+pub(crate) fn check_subscription(executable: &Path, feed: &mut Subscription) -> io::Result<()> {
+    let outbounds = feed
+        .servers
+        .iter()
+        .map(|server| render_outbound(&server.profile()?, &format!("node-{}", server.id), None))
+        .collect::<io::Result<Vec<_>>>()?;
+    let config = tempfile::NamedTempFile::new()?;
+    serde_json::to_writer(
+        config.as_file(),
+        &json!({
+            "inbounds":[socks_inbound("kedrtm-local-check", 1080, true)],
+            "outbounds":outbounds,
+        }),
+    )?;
+    feed.skip_rejected(upstream::rejected_outbounds(executable, config.path())?)
+}
+
 fn socks_inbound(tag: &str, port: u16, udp: bool) -> Value {
     json!({"tag":tag,"protocol":"socks","listen":"127.0.0.1","port":port,
         "settings":{"auth":"noauth","udp":udp}})
@@ -419,12 +438,31 @@ fn render_stream(profile: &SavedProfile) -> io::Result<Value> {
     };
     let mut stream =
         json!({"network":transport,"security":security,"sockopt":{"mark":BYPASS_MARK}});
+    if let Some(mask) = profile.value("finalmask") {
+        stream["finalmask"] = mask.clone();
+    }
     if security == "reality" {
         stream["realitySettings"] = json!({"serverName":profile.text("sni"),"publicKey":profile.text("reality_public_key"),
             "shortId":profile.text("reality_short_id"),"fingerprint":default_text(profile.text("fingerprint"),"chrome")});
+        for (field, key) in [
+            ("reality_mldsa65_verify", "mldsa65Verify"),
+            ("reality_spider_x", "spiderX"),
+        ] {
+            if !profile.text(field).is_empty() {
+                stream["realitySettings"][key] = json!(profile.text(field));
+            }
+        }
     } else if security == "tls" {
         let mut settings = Map::new();
-        for (field, key) in [("sni", "serverName"), ("fingerprint", "fingerprint")] {
+        for (field, key) in [
+            ("sni", "serverName"),
+            ("fingerprint", "fingerprint"),
+            ("tls_pinned_peer_cert_sha256", "pinnedPeerCertSha256"),
+            ("tls_verify_peer_cert_by_name", "verifyPeerCertByName"),
+            ("tls_cipher_suites", "cipherSuites"),
+            ("tls_ech_config_list", "echConfigList"),
+            ("tls_ech_query", "echForceQuery"),
+        ] {
             if !profile.text(field).is_empty() {
                 settings.insert(key.to_owned(), json!(profile.text(field)));
             }
@@ -448,8 +486,18 @@ fn render_stream(profile: &SavedProfile) -> io::Result<Value> {
                 stream["xhttpSettings"]["extra"] = extra.clone();
             }
         }
+        "kcp" => {
+            for (field, key) in [("kcp_mtu", "mtu"), ("kcp_tti", "tti")] {
+                if let Some(value) = profile.value(field) {
+                    stream["kcpSettings"][key] = value.clone();
+                }
+            }
+        }
         "grpc" => {
             stream["grpcSettings"] = json!({"serviceName":profile.text("service_name")});
+            if !profile.text("grpc_authority").is_empty() {
+                stream["grpcSettings"]["authority"] = json!(profile.text("grpc_authority"));
+            }
             if let Some(mode) = profile.value("grpc_multi_mode") {
                 stream["grpcSettings"]["multiMode"] = mode.clone();
             }
@@ -461,6 +509,9 @@ fn render_stream(profile: &SavedProfile) -> io::Result<Value> {
                 "httpupgradeSettings"
             };
             stream[key] = json!({"path":path});
+            if let Some(period) = profile.value("ws_heartbeat_period") {
+                stream[key]["heartbeatPeriod"] = period.clone();
+            }
             if !host.is_empty() {
                 stream[key]["host"] = json!(host);
             }
@@ -472,4 +523,62 @@ fn render_stream(profile: &SavedProfile) -> io::Result<Value> {
 
 fn default_text<'a>(value: &'a str, default: &'a str) -> &'a str {
     if value.is_empty() { default } else { value }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+    #[test]
+    fn renders_tls_and_transport_options_in_their_own_blocks() {
+        let hash = "ab".repeat(32);
+        let mut fields = json!({
+            "server":"first.example", "server_port":443, "sni":"cdn.example",
+            "uuid":"11111111-2222-4333-8444-555555555555", "transport":"grpc",
+            "transport_security":"tls", "grpc_authority":"cdn.test:443",
+            "tls_pinned_peer_cert_sha256":hash, "tls_verify_peer_cert_by_name":"a.test,b.test",
+            "tls_cipher_suites":"TLS_AES_128_GCM_SHA256",
+            "finalmask":{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","length":"100-200","delay":"1-2"}}]}
+        });
+        let stream = |fields: &Value| {
+            render_stream(
+                &SavedProfile::from_fields("vless", fields.as_object().unwrap().clone()).unwrap(),
+            )
+            .unwrap()
+        };
+        let grpc = stream(&fields);
+        assert_eq!(grpc["grpcSettings"]["authority"], "cdn.test:443");
+        assert_eq!(grpc["tlsSettings"]["pinnedPeerCertSha256"], hash);
+        assert_eq!(grpc["tlsSettings"]["verifyPeerCertByName"], "a.test,b.test");
+        assert_eq!(
+            grpc["tlsSettings"]["cipherSuites"],
+            "TLS_AES_128_GCM_SHA256"
+        );
+        assert_eq!(grpc["finalmask"], fields["finalmask"]);
+        fields.as_object_mut().unwrap().remove("grpc_authority");
+        fields["transport"] = json!("ws");
+        fields["ws_heartbeat_period"] = json!(30);
+        assert_eq!(stream(&fields)["wsSettings"]["heartbeatPeriod"], 30);
+    }
+
+    #[test]
+    fn renders_optional_reality_verification_key_in_xray_settings() {
+        let verify = URL_SAFE_NO_PAD.encode([0xff; 1952]);
+        let mut fields = json!({
+            "server":"first.example", "server_port":443, "sni":"cdn.example",
+            "uuid":"11111111-2222-4333-8444-555555555555", "transport":"xhttp",
+            "transport_security":"reality", "reality_public_key":URL_SAFE_NO_PAD.encode([9; 32])
+        });
+        let stream = |fields: &Value| {
+            let profile =
+                SavedProfile::from_fields("vless", fields.as_object().unwrap().clone()).unwrap();
+            render_stream(&profile).unwrap()
+        };
+        let mut expected = stream(&fields);
+        assert!(expected["realitySettings"].get("mldsa65Verify").is_none());
+        fields["reality_mldsa65_verify"] = json!(verify);
+        expected["realitySettings"]["mldsa65Verify"] = json!(verify);
+        assert_eq!(stream(&fields), expected);
+    }
 }

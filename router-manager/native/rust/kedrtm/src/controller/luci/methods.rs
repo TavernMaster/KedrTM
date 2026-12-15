@@ -19,7 +19,7 @@ use std::io;
 use std::net::{Ipv4Addr, TcpListener, UdpSocket};
 use std::path::PathBuf;
 
-const SECRET_FIELDS: [&str; 9] = [
+const SECRET_FIELDS: [&str; 15] = [
     "uuid",
     "password",
     "private_key",
@@ -27,6 +27,12 @@ const SECRET_FIELDS: [&str; 9] = [
     "shadow_password",
     "reality_public_key",
     "reality_short_id",
+    "reality_mldsa65_verify",
+    "reality_spider_x",
+    "tls_pinned_peer_cert_sha256",
+    "tls_ech_config_list",
+    "tls_verify_peer_cert_by_name",
+    "finalmask",
     "vless_encryption",
     "xhttp_extra",
 ];
@@ -113,11 +119,9 @@ pub(super) fn rpc(
             let mut safe = profile.fields().clone();
             let mut saved = Vec::new();
             for key in SECRET_FIELDS {
-                if safe
-                    .remove(key)
-                    .and_then(|value| value.as_str().map(|text| !text.is_empty()))
-                    == Some(true)
-                {
+                if safe.remove(key).is_some_and(|value| {
+                    value.is_object() || value.as_str().is_some_and(|text| !text.is_empty())
+                }) {
                     saved.push(key);
                 }
             }
@@ -358,7 +362,7 @@ pub(in crate::controller) fn refresh_subscription(
         .ok_or_else(|| invalid("VLESS subscription not found"))?;
     subscriptions::record(settings, document, id, false)?;
     let previous = Subscription::open(&settings.vault, method)?;
-    let updated = Subscription::download(None, Some(&previous))?;
+    let updated = Subscription::download(None, Some(&previous), &settings.xray)?;
     updated.validate()?;
     if updated == previous {
         return Ok(None);
@@ -463,7 +467,11 @@ fn build(
                 .map(|url| url.as_str().ok_or_else(bad))
                 .transpose()?;
             if address.is_some() || refresh || next.is_none() {
-                next = Some(Subscription::download(address, next.as_ref())?);
+                next = Some(Subscription::download(
+                    address,
+                    next.as_ref(),
+                    &settings.xray,
+                )?);
             }
             let next = next.unwrap();
             next.validate()?;
@@ -479,23 +487,27 @@ fn build(
                 .ok_or_else(|| invalid("Missing proxy settings"))?;
             if let Some(old) = &old {
                 for key in SECRET_FIELDS {
-                    let reality = matches!(key, "reality_public_key" | "reality_short_id");
-                    if key == "xhttp_extra"
-                        && fields
-                            .get("transport")
-                            .is_none_or(|transport| transport != "xhttp")
-                    {
-                        continue;
-                    }
-                    if (!reality
-                        || fields
+                    let keep = match key {
+                        "xhttp_extra" => fields.get("transport").is_some_and(|t| t == "xhttp"),
+                        _ if key.starts_with("reality_") => fields
                             .get("transport_security")
-                            .is_some_and(|value| value == "reality"))
+                            .is_some_and(|s| s == "reality"),
+                        _ if key.starts_with("tls_") => {
+                            fields.get("transport_security").is_some_and(|s| s == "tls")
+                        }
+                        _ => true,
+                    };
+                    if keep
                         && !fields.contains_key(key)
                         && let Some(value) = old.value(key)
                     {
                         fields.insert(key.to_owned(), value.clone());
                     }
+                }
+            }
+            for key in ["finalmask", "xhttp_extra"] {
+                if fields.get(key).is_some_and(|value| value == "") {
+                    fields.remove(key);
                 }
             }
             SavedProfile::validate_value(&kind, fields.clone())?;

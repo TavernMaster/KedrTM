@@ -8,7 +8,9 @@ const labels = {
 const ports = { vless: 443, vmess: 443, shadowsocks: 8388, trojan: 443, anytls: 443, socks: 1080, http: 8080, ssh: 22, shadowtls: 443 };
 const ciphers = ['aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305',
     '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305'];
-const secrets = new Set(['uuid', 'password', 'private_key', 'private_key_passphrase', 'shadow_password', 'reality_public_key', 'reality_short_id']);
+const secrets = new Set(['uuid', 'password', 'private_key', 'private_key_passphrase', 'shadow_password',
+    'reality_public_key', 'reality_short_id', 'reality_mldsa65_verify', 'reality_spider_x', 'tls_pinned_peer_cert_sha256',
+    'tls_verify_peer_cert_by_name', 'tls_ech_config_list', 'vless_encryption', 'xhttp_extra', 'finalmask']);
 
 function make(kind, compat) {
     const controls = {};
@@ -54,7 +56,7 @@ function make(kind, compat) {
     const port = field('server_port', _('Порт'), {type: 'number', min: '1', max: '65535', required: true});
     port.value = ports[kind];
     if (kind === 'vless' || kind === 'vmess') text('uuid', 'UUID', true);
-    if (kind === 'vless') choice('flow', _('Поток VLESS'), [['', _('Стандартный')], 'xtls-rprx-vision']);
+    if (kind === 'vless') choice('flow', _('Поток VLESS'), [['', _('Стандартный')], 'xtls-rprx-vision', 'xtls-rprx-vision-udp443']);
     if (kind === 'vmess') {
         choice('security', _('Шифрование VMess'), ['auto', 'aes-128-gcm', 'chacha20-poly1305', 'none', 'zero']);
         if (compat !== undefined) {
@@ -79,12 +81,14 @@ function make(kind, compat) {
         text('shadow_password', _('Пароль ShadowTLS'));
     }
     if (kind === 'vless') {
-        choice('transport', _('Транспорт'), [['tcp', 'RAW (TCP)'], ['xhttp', 'XHTTP'], ['grpc', 'gRPC'], ['ws', 'WebSocket']]);
+        choice('transport', _('Транспорт'), [['tcp', 'RAW (TCP)'], ['kcp', 'mKCP'], ['xhttp', 'XHTTP'], ['grpc', 'gRPC'], ['ws', 'WebSocket'], ['httpupgrade', 'HTTPUpgrade']]);
         choice('transport_security', _('Защита транспорта'), [['tls', 'TLS'], ['reality', 'REALITY']]);
         choice('xhttp_mode', _('Режим XHTTP'), ['auto', 'stream-one', 'stream-up', 'packet-up']);
         text('reality_public_key', _('Публичный ключ REALITY'), true);
         text('reality_short_id', 'Short ID');
-        choice('fingerprint', _('Отпечаток TLS'), ['chrome', 'firefox', 'safari']);
+        text('reality_mldsa65_verify', _('Ключ проверки ML-DSA-65 (pqv)'), false, _('Необязательно'));
+        choice('fingerprint', _('Отпечаток TLS'), [['', _('По умолчанию')], 'chrome', 'firefox', 'safari',
+            'edge', 'ios', 'android', 'qq', '360', 'random', 'randomized', ['unsafe', _('Стандартный TLS')]]);
     } else if (['vmess', 'trojan'].includes(kind)) {
         choice('transport', _('Транспорт'), [['tcp', 'TCP'], ['ws', 'WebSocket'], ['grpc', 'gRPC'], 'http', ['httpupgrade', 'HTTPUpgrade']]);
     }
@@ -97,6 +101,32 @@ function make(kind, compat) {
         field('tls', kind === 'http' ? 'HTTPS' : 'TLS', {type: 'checkbox'}).checked = kind === 'trojan';
     }
     if (!['shadowsocks', 'ssh', 'socks'].includes(kind)) text('sni', 'TLS SNI');
+
+    if (kind === 'vless') {
+        const first = node.children.length;
+        text('vless_encryption', _('Шифрование VLESS (encryption)'), false, 'mlkem768x25519plus.…').maxLength = 8192;
+        text('reality_spider_x', _('Путь REALITY (spx)'), false, '/');
+        text('tls_alpn', 'ALPN', false, 'h2,http/1.1');
+        text('tls_pinned_peer_cert_sha256', _('Отпечатки сертификатов SHA-256 (pcs)'), false, _('Через запятую'));
+        text('tls_verify_peer_cert_by_name', _('Имена для проверки сертификата (vcn)'), false, 'cdn.example.org');
+        text('tls_ech_config_list', _('Статический ECHConfigList (ech)'), false, 'Base64');
+        text('tls_cipher_suites', _('Шифры TLS (cs)'), false, 'TLS_AES_128_GCM_SHA256:…');
+        const tlsNote = E('small', {}, _('При указании ech или cs используется стандартный TLS ClientHello без имитации браузера.'));
+        node.appendChild(tlsNote);
+        fields.tlsNote = tlsNote;
+        text('grpc_authority', 'gRPC authority', false, 'cdn.example.org');
+        field('grpc_multi_mode', _('gRPC Multi Mode'), {type: 'checkbox'});
+        field('kcp_mtu', 'mKCP MTU', {type: 'number', min: '21', max: '8192', placeholder: '1350'});
+        field('kcp_tti', _('mKCP TTI, мс'), {type: 'number', min: '10', max: '1000', placeholder: '50'});
+        field('ws_heartbeat_period', _('Интервал WebSocket (heartbeatPeriod), с'), {type: 'number', min: '0', max: '4294967295'});
+        text('xhttp_extra', _('Параметры XHTTP (extra)'), false, 'JSON');
+        text('finalmask', 'FinalMask (fm)', false, 'JSON');
+        const advanced = Array.from(node.children).slice(first);
+        node.appendChild(E('details', {style: 'grid-column:1/-1'}, [
+            E('summary', {}, _('Дополнительные параметры VLESS')),
+            E('div', {class: 'kedrtm-form-grid'}, advanced)
+        ]));
+    }
 
     function visible(key, show) {
         if (fields[key]) fields[key].style.display = show ? '' : 'none';
@@ -112,9 +142,21 @@ function make(kind, compat) {
             if (plain) plain.disabled = transport === 'xhttp';
             if ((!allowReality && security.value === 'reality') || (transport === 'xhttp' && security.value === 'none')) security.value = 'tls';
             const reality = security.value === 'reality';
-            visible('flow', transport === 'tcp' && security.value !== 'none');
+            visible('flow', ['tcp', 'kcp'].includes(transport) && security.value !== 'none' ||
+                saved.has('vless_encryption') || !!controls.vless_encryption.value);
+            visible('xhttp_extra', transport === 'xhttp');
+            visible('kcp_mtu', transport === 'kcp');
+            visible('kcp_tti', transport === 'kcp');
+            visible('grpc_authority', transport === 'grpc');
+            visible('grpc_multi_mode', transport === 'grpc');
+            visible('ws_heartbeat_period', transport === 'ws');
             visible('xhttp_mode', transport === 'xhttp');
-            for (const key of ['reality_public_key', 'reality_short_id', 'fingerprint']) visible(key, reality);
+            for (const key of ['reality_public_key', 'reality_short_id', 'reality_mldsa65_verify', 'reality_spider_x']) visible(key, reality);
+            for (const key of ['tls_alpn', 'tls_pinned_peer_cert_sha256', 'tls_verify_peer_cert_by_name',
+                'tls_ech_config_list', 'tls_cipher_suites', 'tlsNote']) visible(key, security.value === 'tls');
+            visible('fingerprint', security.value !== 'none');
+            controls.fingerprint.querySelector('option[value="unsafe"]').disabled = reality;
+            if (reality && controls.fingerprint.value === 'unsafe') controls.fingerprint.value = '';
             visible('sni', security.value !== 'none');
             controls.sni.required = reality;
         } else {
@@ -129,8 +171,9 @@ function make(kind, compat) {
     function fill(values, savedKeys) {
         if (kind === 'vless') {
             const transport = values.transport || 'tcp';
-            if (['http', 'httpupgrade'].includes(transport)) {
-                controls.transport.appendChild(E('option', {value: transport}, transport === 'http' ? 'HTTP' : 'HTTPUpgrade'));
+            if (transport === 'http') controls.transport.appendChild(E('option', {value: transport}, 'HTTP'));
+            if (values.fingerprint && !Array.from(controls.fingerprint.options).some(option => option.value === values.fingerprint)) {
+                controls.fingerprint.appendChild(E('option', {value: values.fingerprint}, values.fingerprint));
             }
             const security = values.transport_security || (values.tls ? 'tls' : 'none');
             if (security === 'none') controls.transport_security.appendChild(E('option', {value: 'none'}, _('Без защиты')));
@@ -151,7 +194,7 @@ function make(kind, compat) {
         for (const [key, input] of Object.entries(controls)) {
             if (fields[key].style.display === 'none') continue;
             if (input.type === 'checkbox') {
-                values[key] = input.checked;
+                if (key !== 'grpc_multi_mode' || input.checked) values[key] = input.checked;
                 continue;
             }
             if (clear[key]?.firstElementChild.checked) {
@@ -162,7 +205,12 @@ function make(kind, compat) {
             if (!value && saved.has(key)) continue;
             if (!input.reportValidity()) throw new Error(_('Проверьте настройки прокси.'));
             if (key === 'transport_security' && value === 'none') values.tls = false;
-            else if (value) values[key] = ['server_port', 'alter_id', 'shadow_version'].includes(key) ? Number(value) : value;
+            else if (value && ['xhttp_extra', 'finalmask'].includes(key)) {
+                try { values[key] = JSON.parse(value); }
+                catch (error) {
+                    throw new Error(key === 'finalmask' ? _('Проверьте JSON в поле FinalMask.') : _('Проверьте JSON в поле XHTTP extra.'));
+                }
+            } else if (value) values[key] = ['server_port', 'alter_id', 'shadow_version', 'ws_heartbeat_period', 'kcp_mtu', 'kcp_tti'].includes(key) ? Number(value) : value;
         }
         return values;
     }

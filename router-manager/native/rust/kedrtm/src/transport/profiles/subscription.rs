@@ -132,7 +132,85 @@ impl Subscription {
         Ok(())
     }
 
-    pub fn download(address: Option<&str>, previous: Option<&Self>) -> io::Result<Self> {
+    pub(in crate::transport) fn skip_rejected(&mut self, rejected: Vec<usize>) -> io::Result<()> {
+        let rejected: HashSet<_> = rejected.into_iter().collect();
+        if rejected.is_empty() {
+            return Ok(());
+        }
+        let mut index = 0;
+        self.servers.retain(|server| {
+            let skip = rejected.contains(&index) && server.custom_proxy.is_none();
+            index += 1;
+            self.skipped += usize::from(skip);
+            !skip
+        });
+        if !self.servers.iter().any(|server| server.enabled) {
+            return Err(invalid(
+                "No enabled subscription servers supported by the installed XRay module",
+            ));
+        }
+        Ok(())
+    }
+
+    // Older versions ignored these parameters. Match an unambiguous upgrade
+    // by the old digest so it keeps the same listener, edits and enabled state.
+    fn restore_edits(&mut self, old: &Self) -> io::Result<()> {
+        let mut previous = BTreeMap::new();
+        for server in &old.servers {
+            previous.insert(server_id(&server.proxy)?, server);
+        }
+        let ids = self
+            .servers
+            .iter()
+            .map(|s| s.id.clone())
+            .collect::<HashSet<_>>();
+        let mut upgrades = BTreeMap::new();
+        for (index, server) in self.servers.iter().enumerate() {
+            if previous.contains_key(&server.id) {
+                continue;
+            }
+            let mut legacy = server.proxy.clone();
+            for key in [
+                "reality_spider_x",
+                "grpc_authority",
+                "ws_heartbeat_period",
+                "tls_cipher_suites",
+            ] {
+                legacy.remove(key);
+            }
+            if legacy.len() != server.proxy.len() {
+                let key = server_id(&legacy)?;
+                if !ids.contains(&key) && previous.contains_key(&key) {
+                    upgrades
+                        .entry(key)
+                        .and_modify(|candidate| *candidate = None)
+                        .or_insert(Some(index));
+                }
+            }
+        }
+        for (key, index) in upgrades {
+            if let Some(index) = index {
+                previous.insert(self.servers[index].id.clone(), previous[&key]);
+            }
+        }
+        for server in &mut self.servers {
+            if let Some(old) = previous.get(&server.id) {
+                if !ids.contains(&old.id) {
+                    server.id.clone_from(&old.id);
+                }
+                server.enabled = old.enabled;
+                server.custom_label.clone_from(&old.custom_label);
+                server.custom_proxy.clone_from(&old.custom_proxy);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn download(
+        address: Option<&str>,
+        previous: Option<&Self>,
+        executable: &Path,
+    ) -> io::Result<Self> {
         let address = address
             .or_else(|| previous.map(|old| old.url.as_str()))
             .ok_or_else(|| invalid("Enter an HTTPS VLESS subscription URL"))?;
@@ -146,19 +224,9 @@ impl Subscription {
         let body = runtime.block_on(fetch(url.clone()))?;
         let mut profile = parse_body(url.to_string(), &body)?;
         if let Some(old) = previous {
-            let previous: BTreeMap<_, _> = old
-                .servers
-                .iter()
-                .map(|server| (&server.id, server))
-                .collect();
-            for server in &mut profile.servers {
-                if let Some(old) = previous.get(&server.id) {
-                    server.enabled = old.enabled;
-                    server.custom_label.clone_from(&old.custom_label);
-                    server.custom_proxy.clone_from(&old.custom_proxy);
-                }
-            }
+            profile.restore_edits(old)?;
         }
+        crate::transport::xray_config::check_subscription(executable, &mut profile)?;
         Ok(profile)
     }
 }
@@ -280,11 +348,16 @@ fn parse_body(url: String, bytes: &[u8]) -> io::Result<Subscription> {
     })
 }
 
+fn server_id(fields: &Map<String, Value>) -> io::Result<String> {
+    let digest = Sha256::digest(serde_json::to_vec(fields)?);
+    Ok(hex::encode(&digest[..12]))
+}
+
 fn parse_link(link: &str) -> io::Result<Server> {
     let bad = || invalid("Unsupported or invalid VLESS server link");
     let rest = link
         .strip_prefix("vless://")
-        .filter(|rest| rest.len() <= 8192)
+        .filter(|rest| rest.len() <= 16_384)
         .ok_or_else(bad)?;
     if rest.chars().any(char::is_control) || rest.contains('\\') {
         return Err(bad());
@@ -296,21 +369,26 @@ fn parse_link(link: &str) -> io::Result<Server> {
     if url.password().is_some() || url.path() != "/" {
         return Err(bad());
     }
+    // Share links use URI escaping. A literal '+' can be part of Base64.
+    let raw = url.query().unwrap_or_default().replace('+', "%2B");
     let mut query = BTreeMap::new();
-    for (key, value) in url.query_pairs() {
-        query.entry(key).or_insert(value);
+    for (key, value) in form_urlencoded::parse(raw.as_bytes()) {
+        let key = key.to_ascii_lowercase();
+        if query.insert(key, value).is_some() {
+            return Err(bad());
+        }
     }
     let option = |key| query.get(key).map(|value| value.as_ref()).unwrap_or("");
     let transport = match option("type") {
         "" | "raw" | "tcp" => "tcp",
         "splithttp" | "xhttp" => "xhttp",
-        kind @ ("grpc" | "ws" | "httpupgrade") => kind,
+        "websocket" | "ws" => "ws",
+        "mkcp" | "kcp" => "kcp",
+        kind @ ("grpc" | "httpupgrade") => kind,
         _ => return Err(bad()),
     };
-    if !matches!(option("headerType"), "" | "none")
-        || ["fm", "ech", "pqv", "pcs", "vcn"]
-            .iter()
-            .any(|key| !option(key).is_empty())
+    if !matches!(option("headertype"), "" | "none")
+        || !matches!(option("allowinsecure"), "" | "false" | "0")
     {
         return Err(bad());
     }
@@ -324,18 +402,43 @@ fn parse_link(link: &str) -> io::Result<Server> {
     if !matches!(encryption, "" | "none") {
         fields.insert("vless_encryption".to_owned(), json!(encryption));
     }
-    let extra = option("extra");
-    if !extra.is_empty() {
-        let extra = serde_json::from_str::<Value>(extra)
-            .or_else(|_| serde_json::from_str(&decode_label(extra)))
-            .map_err(|_| bad())?;
-        if !extra.is_null() && extra.as_object().is_none_or(|fields| !fields.is_empty()) {
-            fields.insert("xhttp_extra".to_owned(), extra);
+    for (param, field) in [("extra", "xhttp_extra"), ("fm", "finalmask")] {
+        let value = option(param);
+        if !value.is_empty() {
+            let object = serde_json::from_str::<Value>(value)
+                .or_else(|_| serde_json::from_str(&decode_label(value)))
+                .map_err(|_| bad())?;
+            if param == "extra" && object.is_null() {
+                continue;
+            }
+            if !object.as_object().ok_or_else(bad)?.is_empty() {
+                fields.insert(field.to_owned(), object);
+            }
         }
+    }
+    for (param, field) in [
+        ("heartbeatperiod", "ws_heartbeat_period"),
+        ("mtu", "kcp_mtu"),
+        ("tti", "kcp_tti"),
+    ] {
+        let value = option(param);
+        if value.is_empty() {
+            continue;
+        }
+        if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(bad());
+        }
+        fields.insert(
+            field.into(),
+            json!(value.parse::<u32>().map_err(|_| bad())?),
+        );
     }
     match security {
         "tls" | "reality" => {
             fields.insert("transport_security".to_owned(), json!(security));
+            if security == "reality" && option("sni").is_empty() {
+                fields.insert("sni".into(), json!(host));
+            }
         }
         "" | "none" => {}
         _ => return Err(bad()),
@@ -345,14 +448,22 @@ fn parse_link(link: &str) -> io::Result<Server> {
         ("sni", "sni"),
         ("path", "path"),
         ("host", "host"),
-        ("service_name", "serviceName"),
+        ("service_name", "servicename"),
+        ("grpc_authority", "authority"),
         ("reality_public_key", "pbk"),
         ("reality_short_id", "sid"),
+        ("reality_mldsa65_verify", "pqv"),
+        ("reality_spider_x", "spx"),
         ("fingerprint", "fp"),
         ("tls_alpn", "alpn"),
+        ("tls_pinned_peer_cert_sha256", "pcs"),
+        ("tls_verify_peer_cert_by_name", "vcn"),
+        ("tls_ech_config_list", "ech"),
+        ("tls_ech_query", "echquery"),
+        ("tls_cipher_suites", "cs"),
     ] {
         let value = option(param);
-        if !value.is_empty() {
+        if !value.is_empty() && !(security == "reality" && param == "alpn" && value == "h2") {
             fields.insert(key.to_owned(), json!(value));
         }
     }
@@ -367,7 +478,6 @@ fn parse_link(link: &str) -> io::Result<Server> {
         _ => return Err(bad()),
     }
     SavedProfile::validate_value("vless", fields.clone()).map_err(|_| bad())?;
-    let digest = Sha256::digest(serde_json::to_vec(&fields)?);
     let label: String = url
         .fragment()
         .map(decode_label)
@@ -382,7 +492,7 @@ fn parse_link(link: &str) -> io::Result<Server> {
         label.trim().to_owned()
     };
     Ok(Server {
-        id: hex::encode(&digest[..12]),
+        id: server_id(&fields)?,
         label,
         enabled: true,
         proxy: fields,
@@ -447,6 +557,165 @@ mod tests {
         assert_eq!(public["skipped"], 0);
         assert!(!public.to_string().contains(&encryption));
         assert!(parse_link(&link.replace("xPaddingBytes", "downloadSettings")).is_err());
+    }
+
+    #[test]
+    fn imports_encrypted_reality_with_pqv_alongside_existing_servers() {
+        let public_key = URL_SAFE_NO_PAD.encode([9; 32]);
+        let verify = URL_SAFE_NO_PAD.encode([0xfb; 1952]);
+        let encryption = URL_SAFE_NO_PAD.encode([7; 1184]);
+        let endpoint = "vless://11111111-2222-4333-8444-555555555555@first.example";
+        let reality = format!(
+            "security=reality&sni=cdn.example&pbk={public_key}&sid=0011223344556677&fp=chrome"
+        );
+        let xhttp = format!(
+            "{endpoint}:443?type=xhttp&{reality}&encryption=mlkem768x25519plus.native.0rtt.{encryption}&extra=%7B%22xPaddingBytes%22%3A%2225-50%22%7D"
+        );
+        let old = format!(
+            "{endpoint}:8443?type=tcp&flow=xtls-rprx-vision&{reality}\n{xhttp}&mode=stream-up"
+        );
+        let list = format!("{xhttp}&mode=auto&pqv={verify}\n{old}");
+        let url = "https://example.com/sub";
+        let previous = parse_body(url.into(), old.as_bytes()).unwrap();
+        let encoded = STANDARD.encode(list);
+        let feed = parse_body(url.into(), encoded.as_bytes()).unwrap();
+        assert_eq!(feed.skipped, 0);
+        assert_eq!(feed.servers.len(), 3);
+        assert!(feed.servers[1..] == previous.servers);
+        let profile = feed.servers[0].profile().unwrap();
+        assert_eq!(profile.text("reality_mldsa65_verify"), verify);
+        assert_eq!(profile.text("xhttp_mode"), "auto");
+        assert!(!feed.public().to_string().contains(&verify));
+        let saved: Subscription =
+            serde_json::from_slice(&serde_json::to_vec(&feed).unwrap()).unwrap();
+        assert!(saved == feed);
+    }
+
+    #[test]
+    fn skips_invalid_pqv_without_losing_other_servers() {
+        let key = URL_SAFE_NO_PAD.encode([9; 32]);
+        let verify = URL_SAFE_NO_PAD.encode([1; 1952]);
+        let link = format!(
+            "vless://11111111-2222-4333-8444-555555555555@first.example?type=tcp&security=reality&sni=cdn.example&pbk={key}"
+        );
+        let without = parse_link(&link).unwrap();
+        assert!(without == parse_link(&format!("{link}&pqv=")).unwrap());
+        for invalid in [
+            format!("{link}&pqv={key}"),
+            format!("{link}&pqv={verify}="),
+            format!("{link}&pqv=!{}", &verify[1..]),
+            format!("{link}&pqv=&pqv={verify}"),
+            format!("{}&pqv={verify}", GRPC.split_once('#').unwrap().0),
+            format!("{}&pqv={verify}", RAW.split_once('#').unwrap().0),
+        ] {
+            let list = format!("{invalid}\n{link}");
+            let feed = parse_body("https://example.com/sub".into(), list.as_bytes()).unwrap();
+            assert_eq!(feed.skipped, 1);
+            assert_eq!(feed.servers.len(), 1);
+            assert!(feed.servers[0] == without);
+        }
+    }
+
+    #[test]
+    fn imports_tls_and_carrier_options_without_exposing_values() {
+        let hash = ["ab"; 32].join(":");
+        let ech = "AD/+DQA7AAAgACAJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAEAAQAMY292ZXIuZG9tYWluAAA=";
+        let endpoint = "vless://11111111-2222-4333-8444-555555555555@first.example?security=tls";
+        let ws = format!(
+            "{endpoint}&type=websocket&heartbeatPeriod=30&pcs={hash}&vcn=a.test,b.test&ech={ech}&echQuery=full&cs=TLS_AES_128_GCM_SHA256"
+        );
+        let grpc = format!(
+            "{endpoint}&TYPE=grpc&serviceName=test&Authority=cdn.test:443&mode=multi&fm=%7B%22tcp%22%3A%5B%7B%22type%22%3A%22fragment%22%7D%5D%7D"
+        );
+        let list = format!("{ws}\n{grpc}\n{RAW}");
+        let mut feed = parse_body("https://example.com/sub".into(), list.as_bytes()).unwrap();
+        assert_eq!(feed.skipped, 0);
+        let first = feed.servers[0].fields();
+        assert_eq!(first["transport"], "ws");
+        assert_eq!(first["tls_ech_config_list"], ech);
+        assert_eq!(first["tls_ech_query"], "full");
+        assert_eq!(first["tls_cipher_suites"], "TLS_AES_128_GCM_SHA256");
+        assert_eq!(first["tls_pinned_peer_cert_sha256"], hash);
+        assert_eq!(first["tls_verify_peer_cert_by_name"], "a.test,b.test");
+        assert_eq!(first["ws_heartbeat_period"], 30);
+        let second = feed.servers[1].fields();
+        assert_eq!(second["service_name"], "test");
+        assert_eq!(second["grpc_authority"], "cdn.test:443");
+        assert_eq!(second["finalmask"]["tcp"][0]["type"], "fragment");
+        let public = feed.public().to_string();
+        for secret in [ech, &hash, "cdn.test", "a.test", "fragment"] {
+            assert!(!public.contains(secret));
+        }
+        feed.skip_rejected(vec![0, 0, 1]).unwrap();
+        assert_eq!(feed.skipped, 2);
+        assert_eq!(feed.servers.len(), 1);
+        assert!(feed.servers[0] == parse_link(RAW).unwrap());
+    }
+
+    #[test]
+    fn rejects_invalid_or_incompatible_link_options() {
+        let endpoint = "vless://11111111-2222-4333-8444-555555555555@first.example?";
+        for query in [
+            "security=tls&pcs=abcd",
+            "security=tls&vcn=fromMitm",
+            "security=tls&vcn=cdn.example,,bad",
+            "security=tls&pcs=&PCS=abcd",
+            "security=tls&ech=broken",
+            "security=tls&echQuery=full",
+            "security=tls&allowInsecure=true",
+            "security=tls&spx=%2F",
+            "security=tls&fm=%7B%22sockopt%22:1%7D",
+            "security=tls&fm=%7B%22udp%22:%5B%7B%22type%22:%22realm%22%7D%5D%7D",
+            "security=tls&heartbeatPeriod=30",
+            "security=tls&mtu=1350",
+            "security=tls&type=kcp&mtu=8193",
+            "security=tls&type=kcp&tti=0",
+            "security=tls&type=mkcp&tti=1001",
+            "security=tls&type=ws&heartbeatPeriod=-1",
+            "security=tls&type=ws&authority=wrong.test",
+            "security=tls&authority=bad",
+            "security=none&vcn=test.example",
+        ] {
+            assert!(
+                parse_link(&format!("{endpoint}{query}")).is_err(),
+                "{query}"
+            );
+        }
+        let kcp = parse_link(&format!("{endpoint}type=mkcp&security=tls&mtu=1350&tti=50")).unwrap();
+        assert_eq!(kcp.fields()["transport"], "kcp");
+        assert_eq!(kcp.fields()["kcp_mtu"], 1350);
+        assert_eq!(kcp.fields()["kcp_tti"], 50);
+        let pbk = URL_SAFE_NO_PAD.encode([9; 32]);
+        let raw = format!(
+            "{endpoint}security=reality&pbk={pbk}&flow=xtls-rprx-vision-udp443&alpn=h2&spx=%2Fpath%3Fa%3Db"
+        );
+        let node = parse_link(&raw).unwrap();
+        assert_eq!(node.fields()["reality_spider_x"], "/path?a=b");
+        assert_eq!(node.fields()["sni"], "first.example");
+        assert!(parse_link(&format!("{raw}&vcn=test.example")).is_err());
+    }
+
+    #[test]
+    fn newly_recognized_options_preserve_existing_server_edits_across_refreshes() {
+        let feed =
+            |list: String| parse_body("https://example.com/sub".into(), list.as_bytes()).unwrap();
+        let mut before = feed(format!("{RAW}\n{GRPC}"));
+        before.servers[1].enabled = false;
+        before.servers[1].custom_label = Some("Disabled".into());
+        let link = GRPC.replace("#Second", "&authority=cdn.test#Second");
+        let mut first = feed(format!("{RAW}\n{link}"));
+        first.restore_edits(&before).unwrap();
+        assert_eq!(first.servers[1].id, before.servers[1].id);
+        assert!(!first.servers[1].enabled);
+        assert_eq!(first.servers[1].fields()["grpc_authority"], "cdn.test");
+        let mut second = feed(format!("{RAW}\n{link}"));
+        second.restore_edits(&first).unwrap();
+        assert!(first == second);
+        let mut split = feed(format!("{RAW}\n{GRPC}\n{link}"));
+        split.restore_edits(&before).unwrap();
+        assert!(!split.servers[1].enabled);
+        assert!(split.servers[2].enabled);
+        assert_ne!(split.servers[1].id, split.servers[2].id);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 'require rpc';
 'require ui';
 'require routermanager.operation_v4 as progressDialog';
-'require routermanager.method_editor_v33 as editor';
+'require routermanager.method_editor_v34 as editor';
 'require routermanager.own_distribution_v116 as routingPage';
 'require routermanager.proxy_card_v24 as proxyCard';
 'require routermanager.rule_icons_v12 as icons';

@@ -4,7 +4,7 @@
 'require ui';
 'require routermanager.operation_v4 as operation';
 'require routermanager.dns_editor_v1 as dnsEditor';
-'require routermanager.core_proxy_fields_v4 as coreProxy';
+'require routermanager.core_proxy_fields_v5 as coreProxy';
 'require routermanager.rule_icons_v12 as icons';
 'require routermanager.proxy_card_v24 as proxyCard';
 
@@ -60,7 +60,7 @@ function subscriptionFields(method) {
     }
     function serverFields(details, server) {
         const label = E('input', {type: 'text', maxlength: '128', value: server.label, 'data-field': 'server-label'});
-        const link = E('input', {type: 'password', maxlength: '8192', autocomplete: 'new-password',
+        const link = E('input', {type: 'password', maxlength: '16384', autocomplete: 'new-password',
             placeholder: 'vless://…', 'data-field': 'server-link'});
         const enabled = E('input', {type: 'checkbox', 'data-field': 'server-enabled'});
         enabled.checked = server.enabled;

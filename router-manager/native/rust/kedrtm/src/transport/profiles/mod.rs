@@ -83,7 +83,11 @@ impl SavedProfile {
     fn validate(&self) -> Result<()> {
         let fields = match self.kind() {
             "vless" => {
-                "uuid flow transport_security reality_public_key reality_short_id fingerprint xhttp_mode xhttp_extra tls_alpn grpc_multi_mode vless_encryption"
+                "uuid flow transport_security vless_encryption fingerprint finalmask \
+                 reality_public_key reality_short_id reality_mldsa65_verify reality_spider_x \
+                 tls_alpn tls_pinned_peer_cert_sha256 tls_verify_peer_cert_by_name \
+                 tls_cipher_suites tls_ech_config_list tls_ech_query xhttp_mode xhttp_extra \
+                 grpc_multi_mode grpc_authority ws_heartbeat_period kcp_mtu kcp_tti"
             }
             "vmess" => "uuid security alter_id",
             "trojan" | "anytls" => "password",
@@ -120,6 +124,10 @@ impl SavedProfile {
                     | "shadow_version"
                     | "grpc_multi_mode"
                     | "xhttp_extra"
+                    | "finalmask"
+                    | "ws_heartbeat_period"
+                    | "kcp_mtu"
+                    | "kcp_tti"
             ) {
                 continue;
             }
@@ -155,7 +163,7 @@ impl SavedProfile {
         if !(matches!(
             transport,
             "" | "tcp" | "ws" | "grpc" | "http" | "httpupgrade"
-        ) || self.kind() == "vless" && transport == "xhttp")
+        ) || self.kind() == "vless" && matches!(transport, "xhttp" | "kcp"))
         {
             return Err("Unsupported proxy transport");
         }
@@ -175,11 +183,11 @@ impl SavedProfile {
             self.validate_vless()?;
             let flow = self.text("flow");
             if !flow.is_empty()
-                && (flow != "xtls-rprx-vision"
-                    || !self.uses_tls()
-                    || !matches!(transport, "" | "tcp"))
+                && (!matches!(flow, "xtls-rprx-vision" | "xtls-rprx-vision-udp443")
+                    || matches!(self.text("vless_encryption"), "" | "none")
+                        && (!self.uses_tls() || !matches!(transport, "" | "tcp" | "kcp")))
             {
-                return Err("XTLS Vision requires RAW (TCP) with TLS or REALITY");
+                return Err("Invalid VLESS flow or transport for XTLS Vision");
             }
         }
         Ok(())
@@ -211,30 +219,52 @@ impl SavedProfile {
         if !matches!(encryption, "" | "none") && !valid_vless_encryption(encryption) {
             return Err("Invalid VLESS encryption settings");
         }
+        if self
+            .value("finalmask")
+            .is_some_and(|mask| !valid_finalmask(mask))
+        {
+            return Err("Invalid VLESS FinalMask settings");
+        }
+        let authority = self.text("grpc_authority");
+        if !authority.is_empty()
+            && (transport != "grpc"
+                || !authority.bytes().all(|c| c.is_ascii_graphic())
+                || authority.contains(['/', '#', '?', '@']))
+        {
+            return Err("Invalid gRPC authority");
+        }
+        if self.value("ws_heartbeat_period").is_some_and(|period| {
+            transport != "ws" || !period.as_u64().is_some_and(|n| n <= u32::MAX.into())
+        }) {
+            return Err("Invalid WebSocket heartbeat period");
+        }
+        for (field, range) in [("kcp_mtu", 21..=8192), ("kcp_tti", 10..=1000)] {
+            if self.value(field).is_some_and(|value| {
+                transport != "kcp" || !value.as_u64().is_some_and(|n| range.contains(&n))
+            }) {
+                return Err("Invalid mKCP MTU or TTI");
+            }
+        }
+        self.validate_vless_tls()?;
         let fingerprint = self.text("fingerprint");
         let key = self.text("reality_public_key");
         let short_id = self.text("reality_short_id");
+        let verify = self.text("reality_mldsa65_verify");
         if self
             .value("grpc_multi_mode")
             .is_some_and(|value| transport != "grpc" || !value.is_boolean())
         {
             return Err("Invalid gRPC mode");
         }
+        // The installed Xray module validates the actual fingerprint catalog,
+        // which also includes versioned browser profiles.
         if !fingerprint.is_empty()
             && (!self.uses_tls()
-                || !matches!(
-                    fingerprint,
-                    "chrome"
-                        | "firefox"
-                        | "safari"
-                        | "edge"
-                        | "ios"
-                        | "android"
-                        | "qq"
-                        | "360"
-                        | "random"
-                        | "randomized"
-                ))
+                || fingerprint.len() > 64
+                || (security == "reality" && fingerprint.eq_ignore_ascii_case("unsafe"))
+                || !fingerprint
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')))
         {
             return Err("Select a supported TLS fingerprint");
         }
@@ -250,8 +280,16 @@ impl SavedProfile {
         {
             return Err("Invalid VLESS TLS ALPN");
         }
+        let spider = self.text("reality_spider_x");
+        if !spider.is_empty() && !spider.starts_with('/') {
+            return Err("Invalid REALITY spider path");
+        }
         if security != "reality" {
-            return if !key.is_empty() || !short_id.is_empty() {
+            return if !key.is_empty()
+                || !short_id.is_empty()
+                || !verify.is_empty()
+                || !spider.is_empty()
+            {
                 Err("REALITY settings require REALITY transport security")
             } else {
                 Ok(())
@@ -264,6 +302,66 @@ impl SavedProfile {
             || !hex::decode(short_id).is_ok_and(|id| id.len() <= 8)
         {
             return Err("Invalid REALITY public key or short ID");
+        }
+        if !verify.is_empty()
+            && !URL_SAFE_NO_PAD
+                .decode(verify)
+                .is_ok_and(|key| key.len() == 1952)
+        {
+            return Err("Invalid REALITY ML-DSA-65 verification key (pqv)");
+        }
+        Ok(())
+    }
+
+    fn validate_vless_tls(&self) -> Result<()> {
+        let pins = self.text("tls_pinned_peer_cert_sha256");
+        let names = self.text("tls_verify_peer_cert_by_name");
+        let ech = self.text("tls_ech_config_list");
+        let query = self.text("tls_ech_query");
+        let ciphers = self.text("tls_cipher_suites");
+        if (!self.uses_tls() || self.text("transport_security") == "reality")
+            && [pins, names, ech, query, ciphers]
+                .iter()
+                .any(|value| !value.is_empty())
+        {
+            return Err("TLS settings require TLS transport security");
+        }
+        if !pins.is_empty()
+            && !pins.split(',').all(|pin| {
+                let hash = pin.trim().replace(':', "");
+                hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit())
+            })
+        {
+            return Err("Invalid TLS certificate SHA-256 fingerprint (pcs)");
+        }
+        if !names.is_empty()
+            && !names
+                .split(',')
+                .map(str::trim)
+                .all(|name| valid_host(name) && !name.eq_ignore_ascii_case("frommitm"))
+        {
+            return Err("Invalid TLS certificate verification name (vcn)");
+        }
+        if !query.is_empty() && (ech.is_empty() || !matches!(query, "none" | "half" | "full")) {
+            return Err("Invalid ECH query mode");
+        }
+        if !ech.is_empty()
+            && !base64::engine::general_purpose::STANDARD
+                .decode(ech)
+                .is_ok_and(|bytes| {
+                    bytes.len() > 6
+                        && usize::from(u16::from_be_bytes([bytes[0], bytes[1]])) == bytes.len() - 2
+                })
+        {
+            return Err("Expected a Base64 ECHConfigList");
+        }
+        if !ciphers.is_empty()
+            && !ciphers.split(':').all(|name| {
+                name.starts_with("TLS_")
+                    && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            })
+        {
+            return Err("Invalid TLS cipher suite list");
         }
         Ok(())
     }
@@ -339,6 +437,31 @@ impl SavedProfile {
         }
         Ok(())
     }
+}
+
+// Restrict masks to transforms on the selected endpoint. The Xray parser
+// checks their ranges, sequencing and compatibility with the carrier.
+fn valid_finalmask(mask: &Value) -> bool {
+    mask.as_object().is_some_and(|fields| {
+        fields.iter().all(|(name, value)| match name.as_str() {
+            "tcp" | "udp" => value.as_array().is_some_and(|masks| {
+                masks.iter().all(|entry| {
+                    let kind = entry["type"].as_str().unwrap_or_default();
+                    match name.as_str() {
+                        "tcp" => matches!(kind, "fragment" | "header-custom" | "sudoku" | "xmc"),
+                        _ => matches!(
+                            kind,
+                            "noise" | "header-custom" | "salamander" | "sudoku" | "mkcp-legacy"
+                        ),
+                    }
+                })
+            }),
+            "quicParams" => value
+                .as_object()
+                .is_some_and(|params| !params.contains_key("udpHop")),
+            _ => false,
+        }) && serde_json::to_vec(mask).is_ok_and(|bytes| bytes.len() <= 4096)
+    })
 }
 
 fn valid_xhttp_extra(extra: &Value) -> bool {
