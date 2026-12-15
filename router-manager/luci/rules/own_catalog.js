@@ -39,6 +39,41 @@ function addressLabel(label){
     return '';
 }
 
+function addressText(value) {
+    let end = value.length;
+    while (end && value[end - 1] === '\n') end--;
+    return value.slice(0, end);
+}
+
+function addressArea(rows, initial = '', readonly = false) {
+    const area = E('textarea', {rows, spellcheck:'false', ...(readonly ?
+        {readonly:true, 'data-source-addresses':'true'} : {'data-edit':'true', 'data-user-addresses':'true', placeholder:addressExample})});
+    area.value = initial;
+    function keepLine(event) {
+        const text = area.value;
+        if (event?.isComposing || !text || text.endsWith('\n')) return;
+        const {selectionStart, selectionEnd, selectionDirection, scrollTop} = area;
+        area.setRangeText('\n', text.length, text.length, 'preserve');
+        area.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+        area.scrollTop = selectionEnd === text.length && document.activeElement === area ? area.scrollHeight : scrollTop;
+    }
+    keepLine();
+    if (!readonly) {
+        area.addEventListener('input', keepLine);
+        area.addEventListener('compositionend', keepLine);
+    }
+    return area;
+}
+
+async function checkAddresses(id, revision, value, model) {
+    const args = {id, revision, operation:'user_addresses', field:'mixed', value:addressText(value), rule_index:-1};
+    const result = jobs.checked(await preview(id, revision, args.operation, args.field, args.value, args.rule_index));
+    const row = model.categories?.find(item => item.id === id);
+    const core = model.core;
+    const apply = core?.phase === 'active' && core.api_ready && core.capture_applied && !!(row?.tcp?.explicit || row?.udp?.explicit);
+    return {args, policyRevision:result.policy_revision, apply};
+}
+
 return baseclass.extend({
     geoipId,
     load:function(){return inventory().then(jobs.checked);},
@@ -345,18 +380,15 @@ return baseclass.extend({
                 current=value;
                 const fields=[];
                 if(!isCustomRule()){
-                    const remote=E('textarea',{rows:8,readonly:true,spellcheck:'false','data-source-addresses':'true'});
-                    remote.value=addresses((value.source_ruleset || value.ruleset)?.rules);
+                    const remote=addressArea(8, addresses((value.source_ruleset || value.ruleset)?.rules), true);
                     fields.push(E('label',{class:'kedrtm-rule-address-field'},[_('Адреса источника'),remote]));
                 }
-                const additions=E('textarea',{rows:7,spellcheck:'false','data-edit':'true',
-                    'data-user-addresses':'true',placeholder:addressExample});
                 const saved=addresses(value.user_rules);
-                additions.value=addressDrafts.get(ident)??saved;
+                const additions=addressArea(7, addressDrafts.get(ident)??saved);
                 const save=E('button',{class:'btn cbi-button-action',type:'button','data-edit':'true',
                     'data-save-addresses':'true',click:()=>saveAddresses(additions.value)},_('Сохранить адреса'));
                 additions.addEventListener('input',()=>{
-                    if(additions.value===saved)addressDrafts.delete(ident);
+                    if(addressText(additions.value)===saved)addressDrafts.delete(ident);
                     else addressDrafts.set(ident,additions.value);
                 });
                 content.replaceChildren(...fields,E('label',{class:'kedrtm-rule-address-field'},[_('Мои адреса'),additions]),save);
@@ -381,12 +413,9 @@ return baseclass.extend({
             const progress=E('progress',{'aria-label':_('Проверка адресов')});
             operation.replaceChildren(progress);
             try {
-                const result=jobs.checked(await preview(id,revision,'user_addresses','mixed',value,-1));
+                const {args,policyRevision,apply}=await checkAddresses(id,revision,value,model);
                 if(current!==opened || busy())return;
-                const row=(model.categories||[]).find(item=>item.id===id);
-                const apply=active() && !!(row?.tcp?.explicit || row?.udp?.explicit);
-                observer.start('rule_edit',{id,revision,operation:'user_addresses',field:'mixed',value,rule_index:-1},
-                    result.policy_revision,apply);
+                observer.start('rule_edit',args,policyRevision,apply);
             } catch(error) {if(current===opened)fail(error);}
             finally {
                 progress.remove();
@@ -401,7 +430,7 @@ return baseclass.extend({
                 collection=E('input',{type:'text',maxlength:64,value:'Custom',list:'kedrtm-rule-collections'}),
                 collections=E('datalist',{id:'kedrtm-rule-collections'},
                     [...new Set(['Custom',...groups.map(group=>group.collection)])].sort().map(value=>E('option',{value}))),
-                area=E('textarea',{rows:10,spellcheck:'false',placeholder:addressExample});
+                area=addressArea(10);
             const feedback=E('p', {class:'alert-message warning',role:'status'});
             const icon=icons.picker({onChange:()=>{submit.disabled=!icon.ready;}});
             const progress=E('progress', {'aria-label':_('Подготавливаем каталог правил'),hidden:true});
@@ -428,7 +457,7 @@ return baseclass.extend({
                 }
                 const id='list_'+Date.now().toString(16)+'_'+Math.floor(Math.random()*0xffffff).toString(16);
                 const args={id,label:name.value.trim(),collection:collection.value.trim()||'Custom',
-                    field:'mixed',text:area.value};
+                    field:'mixed',text:addressText(area.value)};
                 if(icon.data)args.icon=icon.data;
                 feedback.hidden=true;
                 preparing(true);
