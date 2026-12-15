@@ -910,3 +910,835 @@ index 1130553..13b0ce9 100644
  }
 
  /// Why a SOCKS5 `ADDR | PORT` field could not be read.
+diff --git a/Cargo.lock b/Cargo.lock
+index 790f893..f717d46 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3178,2 +3178,5 @@ name = "xray-utls"
+ version = "0.10.1"
++dependencies = [
++ "rustls",
++]
+
+diff --git a/crates/xray-config/src/model.rs b/crates/xray-config/src/model.rs
+index 5150ed4..797b14a 100644
+--- a/crates/xray-config/src/model.rs
++++ b/crates/xray-config/src/model.rs
+@@ -2862,2 +2862,3 @@ pub enum StreamSecurity {
+ pub struct TlsSettings {
++    pub hello: xray_utls::TlsHelloOptions,
+     pub server_name: Option<String>,
+diff --git a/crates/xray-config/src/parser/stream.rs b/crates/xray-config/src/parser/stream.rs
+index f4d233e..aceb7d3 100644
+--- a/crates/xray-config/src/parser/stream.rs
++++ b/crates/xray-config/src/parser/stream.rs
+@@ -1622,3 +1622,3 @@ impl Parser<'_> {
+         };
+-        let alpn = tls_settings
++        let alpn: Vec<String> = tls_settings
+             .and_then(|settings| settings.get("alpn"))
+@@ -1634,3 +1634,59 @@ impl Parser<'_> {
+
++        let mut hello = xray_utls::TlsHelloOptions::default();
++        if let Some(settings) = tls_settings {
++            use base64::Engine as _;
++            if let Some(ech) = self
++                .optional_string_at(settings, "echConfigList", format!("{path}.echConfigList"))
++                .filter(|v| !v.is_empty())
++            {
++                match base64::engine::general_purpose::STANDARD.decode(ech) {
++                    Ok(bytes)
++                        if bytes.len() > 6
++                            && bytes.len()
++                                == 2 + usize::from(u16::from_be_bytes([bytes[0], bytes[1]])) =>
++                    {
++                        hello.ech = bytes;
++                        if hello.ech_mode().is_err() {
++                            self.error(
++                                format!("{path}.echConfigList"),
++                                "invalid or unsupported ECHConfigList",
++                            );
++                        }
++                    }
++                    _ => self.error(
++                        format!("{path}.echConfigList"),
++                        "expected a static Base64 ECHConfigList",
++                    ),
++                }
++            }
++            // A static ECHConfigList entails no resolver query.
++            if let Some(query) =
++                self.optional_string_at(settings, "echForceQuery", format!("{path}.echForceQuery"))
++            {
++                if hello.ech.is_empty() || !matches!(query, "none" | "half" | "full") {
++                    self.error(format!("{path}.echForceQuery"), "invalid ECH query mode");
++                }
++            }
++            if let Some(names) = self
++                .optional_string_at(settings, "cipherSuites", format!("{path}.cipherSuites"))
++                .filter(|v| !v.is_empty())
++            {
++                if let Err(message) = hello.set_suites(names) {
++                    self.error(format!("{path}.cipherSuites"), message);
++                }
++            }
++            if hello.enabled()
++                && (!hello.ech.is_empty() || alpn == ["h3"])
++                && !hello.suites.is_empty()
++                && !hello.suites.iter().any(|id| matches!(id, 0x1301..=0x1303))
++            {
++                self.error(
++                    format!("{path}.cipherSuites"),
++                    "ECH and HTTP/3 require TLS 1.3 cipher suites",
++                );
++            }
++        }
++
+         TlsSettings {
++            hello,
+             server_name: tls_settings
+diff --git a/crates/xray-config/src/surface.rs b/crates/xray-config/src/surface.rs
+index 7aabfa2..2cb37c2 100644
+--- a/crates/xray-config/src/surface.rs
++++ b/crates/xray-config/src/surface.rs
+@@ -245,3 +245,3 @@ objects! {
+     TLS: ("streamSettings.tlsSettings",
+-        ["serverName", "allowInsecure", "fingerprint", "alpn", "pinnedPeerCertSha256", "verifyPeerCertByName", "enableSessionResumption"],
++        ["serverName", "allowInsecure", "fingerprint", "alpn", "pinnedPeerCertSha256", "verifyPeerCertByName", "enableSessionResumption", "echConfigList", "echForceQuery", "cipherSuites"],
+         "allowInsecure=true is rejected. fromMitm is unsupported. Fingerprints, certificate pins and name constraints use parser validation. enableSessionResumption is a boolean with no effect on a uTLS-shaped handshake, which never resumes here or in Xray-core; with fingerprint unsafe, and on QUIC, rustls resumes sessions whatever its value."),
+diff --git a/crates/xray-core-rs/src/dns.rs b/crates/xray-core-rs/src/dns.rs
+index b8c2132..4381205 100644
+--- a/crates/xray-core-rs/src/dns.rs
++++ b/crates/xray-core-rs/src/dns.rs
+@@ -529,2 +529,3 @@ pub(crate) fn dns_tls_client_config(server: &NameServer) -> TlsClientConfig {
+     TlsClientConfig {
++        hello: Default::default(),
+         server_name,
+@@ -2459,2 +2460,3 @@ mod tests {
+                 security: StreamSecurity::Tls(TlsSettings {
++                    hello: Default::default(),
+                     server_name: Some("explicit-sni.test".to_owned()),
+@@ -2528,2 +2530,3 @@ mod tests {
+                 security: StreamSecurity::Tls(TlsSettings {
++                    hello: Default::default(),
+                     server_name: None,
+@@ -2648,2 +2651,3 @@ mod tests {
+                 security: StreamSecurity::Tls(TlsSettings {
++                    hello: Default::default(),
+                     server_name: None,
+@@ -2726,2 +2730,3 @@ mod tests {
+                 security: StreamSecurity::Tls(TlsSettings {
++                    hello: Default::default(),
+                     server_name: Some("resolver.test".to_owned()),
+diff --git a/crates/xray-core-rs/src/outbound.rs b/crates/xray-core-rs/src/outbound.rs
+index 0c4c200..ec3a245 100644
+--- a/crates/xray-core-rs/src/outbound.rs
++++ b/crates/xray-core-rs/src/outbound.rs
+@@ -605,2 +605,3 @@ impl DnsOutbound {
+                 Ok(ConnectorConfig::Tls(TlsClientConfig {
++                    hello: Default::default(),
+                     server_name,
+@@ -4423,2 +4424,3 @@ fn dns_tcp_connector(stream: &StreamSettings) -> Result<DnsTcpConnector, CoreErr
+                 ConnectorConfig::Tls(TlsClientConfig {
++                    hello: tls.hello.clone(),
+                     server_name: server_name.to_owned(),
+@@ -5852,2 +5854,3 @@ mod tests {
+                 security: StreamSecurity::Tls(TlsSettings {
++                    hello: Default::default(),
+                     server_name: Some("resolver.example".to_owned()),
+@@ -5886,2 +5889,3 @@ mod tests {
+             ConnectorConfig::Tls(TlsClientConfig {
++                hello: Default::default(),
+                 server_name: "resolver.example".to_owned(),
+@@ -5903,2 +5907,3 @@ mod tests {
+                     security: StreamSecurity::Tls(TlsSettings {
++                        hello: Default::default(),
+                         server_name,
+@@ -5932,2 +5937,3 @@ mod tests {
+                 ConnectorConfig::Tls(TlsClientConfig {
++                    hello: Default::default(),
+                     server_name: "rewritten.example".to_owned(),
+@@ -5949,2 +5955,3 @@ mod tests {
+             security: StreamSecurity::Tls(TlsSettings {
++                hello: Default::default(),
+                 server_name: Some("example.com".to_owned()),
+@@ -5992,2 +5999,3 @@ mod tests {
+                 security: StreamSecurity::Tls(TlsSettings {
++                    hello: Default::default(),
+                     server_name: None,
+@@ -6022,2 +6030,3 @@ mod tests {
+             ConnectorConfig::Tls(TlsClientConfig {
++                hello: Default::default(),
+                 server_name: "rewritten.example".to_owned(),
+@@ -6052,2 +6061,3 @@ mod tests {
+             outbound.stream.security = StreamSecurity::Tls(TlsSettings {
++                hello: Default::default(),
+                 server_name: configured_name,
+@@ -6064,2 +6074,3 @@ mod tests {
+                 &ConnectorConfig::Tls(TlsClientConfig {
++                    hello: Default::default(),
+                     server_name: expected_name.to_owned(),
+@@ -6269,2 +6280,3 @@ mod tests {
+                 security: StreamSecurity::Tls(TlsSettings {
++                    hello: Default::default(),
+                     server_name: Some("resolver.example".to_owned()),
+@@ -8775,2 +8787,3 @@ mod tests {
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: server_name.map(str::to_owned),
+@@ -9411,2 +9424,3 @@ mod tests {
+                 (Some(name), false) => StreamSecurity::Tls(TlsSettings {
++                    hello: Default::default(),
+                     server_name: Some(name.to_owned()),
+@@ -9458,2 +9472,3 @@ mod tests {
+             StreamSecurity::Tls(TlsSettings {
++                hello: Default::default(),
+                 server_name: None,
+@@ -9638,2 +9653,3 @@ mod tests {
+                 StreamSecurity::Tls(TlsSettings {
++                    hello: Default::default(),
+                     server_name: Some("例え.jp".to_owned()),
+@@ -9651,2 +9667,3 @@ mod tests {
+                 StreamSecurity::Tls(TlsSettings {
++                    hello: Default::default(),
+                     server_name: None,
+@@ -9756,2 +9773,3 @@ mod tests {
+                     StreamSecurity::Tls(TlsSettings {
++                        hello: Default::default(),
+                         server_name: Some(forged.to_owned()),
+@@ -10786,2 +10804,3 @@ mod tests {
+             &ConnectorConfig::Tls(TlsClientConfig {
++                hello: Default::default(),
+                 server_name: "example.com".to_owned(),
+@@ -10900,2 +10919,3 @@ mod tests {
+             &ConnectorConfig::Tls(TlsClientConfig {
++                hello: Default::default(),
+                 server_name: "example.com".to_owned(),
+diff --git a/crates/xray-core-rs/src/outbound/carrier.rs b/crates/xray-core-rs/src/outbound/carrier.rs
+index ad68c46..0719422 100644
+--- a/crates/xray-core-rs/src/outbound/carrier.rs
++++ b/crates/xray-core-rs/src/outbound/carrier.rs
+@@ -249,2 +249,3 @@ pub(super) fn build_connector(
+             ConnectorConfig::Tls(TlsClientConfig {
++                hello: tls.hello.clone(),
+                 server_name,
+@@ -720,2 +721,3 @@ pub(super) fn realm_config(
+         TlsClientConfig {
++            hello: settings.map(|tls| tls.hello.clone()).unwrap_or_default(),
+             server_name: settings
+diff --git a/crates/xray-core-rs/src/outbound/hysteria.rs b/crates/xray-core-rs/src/outbound/hysteria.rs
+index 1be31f5..c9521c0 100644
+--- a/crates/xray-core-rs/src/outbound/hysteria.rs
++++ b/crates/xray-core-rs/src/outbound/hysteria.rs
+@@ -218,2 +218,3 @@ impl HysteriaOutbound {
+                 tls: TlsClientConfig {
++                    hello: tls.hello.clone(),
+                     server_name,
+diff --git a/crates/xray-core-rs/src/outbound/masque.rs b/crates/xray-core-rs/src/outbound/masque.rs
+index 1a90003..8545955 100644
+--- a/crates/xray-core-rs/src/outbound/masque.rs
++++ b/crates/xray-core-rs/src/outbound/masque.rs
+@@ -285,2 +285,3 @@ impl MasqueOutbound {
+                 tls: TlsClientConfig {
++                    hello: tls.hello.clone(),
+                     server_name: server_name.clone(),
+diff --git a/crates/xray-core-rs/src/outbound/xdrive.rs b/crates/xray-core-rs/src/outbound/xdrive.rs
+index 83a2216..291ca43 100644
+--- a/crates/xray-core-rs/src/outbound/xdrive.rs
++++ b/crates/xray-core-rs/src/outbound/xdrive.rs
+@@ -104,2 +104,3 @@ pub(super) fn http_config(
+             TlsClientConfig {
++                hello: tls.hello.clone(),
+                 server_name: tls.server_name.clone().unwrap_or_default(),
+@@ -114,2 +115,3 @@ pub(super) fn http_config(
+         StreamSecurity::None | StreamSecurity::Reality(_) => TlsClientConfig {
++            hello: Default::default(),
+             server_name: String::new(),
+@@ -297,2 +299,3 @@ mod tests {
+         let tls = StreamSecurity::Tls(xray_config::TlsSettings {
++            hello: Default::default(),
+             server_name: Some("storage.example".to_owned()),
+@@ -319,2 +322,3 @@ mod tests {
+             StreamSecurity::Tls(xray_config::TlsSettings {
++                hello: Default::default(),
+                 server_name: None,
+diff --git a/crates/xray-core-rs/src/startup_probe.rs b/crates/xray-core-rs/src/startup_probe.rs
+index aba0b23..d3f5a30 100644
+--- a/crates/xray-core-rs/src/startup_probe.rs
++++ b/crates/xray-core-rs/src/startup_probe.rs
+@@ -301,2 +301,3 @@ async fn run_startup_probe_inner(
+                 &TlsClientConfig {
++                    hello: Default::default(),
+                     server_name: parsed.host.clone(),
+diff --git a/crates/xray-core-rs/tests/local_xray_interop_tests.rs b/crates/xray-core-rs/tests/local_xray_interop_tests.rs
+index 2a435c4..b2fd948 100644
+--- a/crates/xray-core-rs/tests/local_xray_interop_tests.rs
++++ b/crates/xray-core-rs/tests/local_xray_interop_tests.rs
+@@ -262,2 +262,3 @@ async fn rust_socks_clients_open_parallel_echo_flows_through_local_xray_vless_tl
+                 StreamSecurity::Tls(TlsSettings {
++                    hello: Default::default(),
+                     server_name: Some(TLS_SERVER_NAME.to_owned()),
+@@ -568,2 +569,3 @@ fn rust_tls_core_config_and_dialer(
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some(TLS_SERVER_NAME.to_owned()),
+@@ -931,2 +933,3 @@ async fn run_local_xray_vless_shaped_tls_burst_interop(fingerprint: &str, flow_c
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some(TLS_SERVER_NAME.to_owned()),
+@@ -2706,2 +2709,3 @@ async fn run_local_xray_stream_transport_interop(
+             StreamSecurity::Tls(TlsSettings {
++                hello: Default::default(),
+                 server_name: Some(TLS_SERVER_NAME.to_owned()),
+@@ -3031,2 +3035,3 @@ async fn run_local_xray_xhttp_interop_with(
+             StreamSecurity::Tls(TlsSettings {
++                hello: Default::default(),
+                 server_name: Some(TLS_SERVER_NAME.to_owned()),
+@@ -3043,2 +3048,3 @@ async fn run_local_xray_xhttp_interop_with(
+             StreamSecurity::Tls(TlsSettings {
++                hello: Default::default(),
+                 server_name: Some(TLS_SERVER_NAME.to_owned()),
+@@ -3060,2 +3066,3 @@ async fn run_local_xray_xhttp_interop_with(
+             StreamSecurity::Tls(TlsSettings {
++                hello: Default::default(),
+                 server_name: Some(TLS_SERVER_NAME.to_owned()),
+@@ -3670,2 +3677,3 @@ fn grpc_client_security(security: XrayInboundSecurity) -> StreamSecurity {
+         XrayInboundSecurity::Tls => StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some(TLS_SERVER_NAME.to_owned()),
+@@ -4225,2 +4233,3 @@ async fn udp_hop_xhttp_h3_keeps_a_flow_across_hops_to_xray() {
+             StreamSecurity::Tls(TlsSettings {
++                hello: Default::default(),
+                 server_name: Some(TLS_SERVER_NAME.to_owned()),
+@@ -4308,2 +4317,3 @@ async fn xhttp_h3_chrome_parrot_keeps_a_flow_across_network_changes() {
+             StreamSecurity::Tls(TlsSettings {
++                hello: Default::default(),
+                 server_name: Some(TLS_SERVER_NAME.to_owned()),
+@@ -4395,2 +4405,3 @@ async fn xhttp_h3_bbr_profiles_interop() {
+                 StreamSecurity::Tls(TlsSettings {
++                    hello: Default::default(),
+                     server_name: Some(TLS_SERVER_NAME.to_owned()),
+@@ -4481,2 +4492,3 @@ async fn xhttp_h3_chrome_parrot_interop() {
+                 StreamSecurity::Tls(TlsSettings {
++                    hello: Default::default(),
+                     server_name: Some(TLS_SERVER_NAME.to_owned()),
+@@ -4589,2 +4601,3 @@ async fn header_custom_udp_xhttp_h3_modes_and_noise_order() {
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some(TLS_SERVER_NAME.to_owned()),
+diff --git a/crates/xray-core-rs/tests/local_xray_interop_tests/realm.rs b/crates/xray-core-rs/tests/local_xray_interop_tests/realm.rs
+index fc82a15..2ae5cda 100644
+--- a/crates/xray-core-rs/tests/local_xray_interop_tests/realm.rs
++++ b/crates/xray-core-rs/tests/local_xray_interop_tests/realm.rs
+@@ -172,2 +172,3 @@ async fn realm_introduces_xhttp_h3_to_xray() {
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some(TLS_SERVER_NAME.to_owned()),
+diff --git a/crates/xray-core-rs/tests/local_xray_interop_tests/salamander.rs b/crates/xray-core-rs/tests/local_xray_interop_tests/salamander.rs
+index e78d6c7..c84b565 100644
+--- a/crates/xray-core-rs/tests/local_xray_interop_tests/salamander.rs
++++ b/crates/xray-core-rs/tests/local_xray_interop_tests/salamander.rs
+@@ -14,2 +14,3 @@ async fn xhttp_h3_salamander_and_gecko() {
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some(TLS_SERVER_NAME.to_owned()),
+diff --git a/crates/xray-core-rs/tests/local_xray_interop_tests/sudoku.rs b/crates/xray-core-rs/tests/local_xray_interop_tests/sudoku.rs
+index a3ee510..8ca9408 100644
+--- a/crates/xray-core-rs/tests/local_xray_interop_tests/sudoku.rs
++++ b/crates/xray-core-rs/tests/local_xray_interop_tests/sudoku.rs
+@@ -188,2 +188,3 @@ async fn sudoku_udp_xhttp_h3_alone_and_with_noise() {
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some(TLS_SERVER_NAME.to_owned()),
+diff --git a/crates/xray-core-rs/tests/local_xray_interop_tests/xdns.rs b/crates/xray-core-rs/tests/local_xray_interop_tests/xdns.rs
+index 2843d2b..0556ccd 100644
+--- a/crates/xray-core-rs/tests/local_xray_interop_tests/xdns.rs
++++ b/crates/xray-core-rs/tests/local_xray_interop_tests/xdns.rs
+@@ -203,2 +203,3 @@ async fn xdns_carries_xhttp_h3() {
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some(TLS_SERVER_NAME.to_owned()),
+diff --git a/crates/xray-core-rs/tests/local_xray_interop_tests/xicmp.rs b/crates/xray-core-rs/tests/local_xray_interop_tests/xicmp.rs
+index 6562ea9..da43a07 100644
+--- a/crates/xray-core-rs/tests/local_xray_interop_tests/xicmp.rs
++++ b/crates/xray-core-rs/tests/local_xray_interop_tests/xicmp.rs
+@@ -169,2 +169,3 @@ async fn xicmp_carries_xhttp_h3() {
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some(TLS_SERVER_NAME.to_owned()),
+diff --git a/crates/xray-core-rs/tests/runtime_data_path_tests.rs b/crates/xray-core-rs/tests/runtime_data_path_tests.rs
+index e9aa58e..2207e30 100644
+--- a/crates/xray-core-rs/tests/runtime_data_path_tests.rs
++++ b/crates/xray-core-rs/tests/runtime_data_path_tests.rs
+@@ -863,2 +863,3 @@ fn runtime_tun_config_with_tls_vision_vless_domain_server(
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some(server_name.to_owned()),
+@@ -1233,2 +1234,3 @@ fn runtime_config_with_tls_vless_domain_server(
+             StreamSecurity::Tls(TlsSettings {
++                hello: Default::default(),
+                 server_name: Some(server_name.to_owned()),
+@@ -1823,2 +1825,3 @@ fn selects_tls_vless_outbound_without_fingerprint() {
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some("server.example".to_owned()),
+@@ -1847,2 +1850,3 @@ fn selects_tls_explicit_server_name_over_domain_outbound() {
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some("override.example".to_owned()),
+@@ -1870,2 +1874,3 @@ fn selects_tls_server_name_from_domain_outbound_when_missing() {
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: None,
+@@ -1893,2 +1898,3 @@ fn empty_tls_server_name_falls_back_to_domain_outbound() {
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some("".to_owned()),
+@@ -1916,2 +1922,3 @@ fn missing_tls_server_name_falls_back_to_ip_outbound() {
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: None,
+@@ -1974,2 +1981,3 @@ fn selects_tls_vision_outbound_for_protected_stream_boundary() {
+         StreamSecurity::Tls(TlsSettings {
++            hello: Default::default(),
+             server_name: Some("example.com".to_owned()),
+diff --git a/crates/xray-transport/src/dns.rs b/crates/xray-transport/src/dns.rs
+index 7243906..020f34f 100644
+--- a/crates/xray-transport/src/dns.rs
++++ b/crates/xray-transport/src/dns.rs
+@@ -2659,2 +2659,3 @@ fn dns_tls_client_config(server: &NameServer) -> TlsClientConfig {
+     TlsClientConfig {
++        hello: Default::default(),
+         server_name,
+diff --git a/crates/xray-transport/src/lib.rs b/crates/xray-transport/src/lib.rs
+index fb4e906..77fe9b5 100644
+--- a/crates/xray-transport/src/lib.rs
++++ b/crates/xray-transport/src/lib.rs
+@@ -98,2 +98,3 @@ pub enum ConnectorConfig {
+ pub struct TlsClientConfig {
++    pub hello: xray_utls::TlsHelloOptions,
+     pub server_name: String,
+diff --git a/crates/xray-transport/src/tls.rs b/crates/xray-transport/src/tls.rs
+index 4c2305e..7652030 100644
+--- a/crates/xray-transport/src/tls.rs
++++ b/crates/xray-transport/src/tls.rs
+@@ -43,2 +43,3 @@ use crate::{
+ struct ClientConfigKey {
++    hello: xray_utls::TlsHelloOptions,
+     allow_insecure: bool,
+@@ -54,2 +55,3 @@ enum QuicClientConfigKey {
+     System {
++        hello: xray_utls::TlsHelloOptions,
+         allow_insecure: bool,
+@@ -200,2 +202,3 @@ impl TlsConnector {
+             ConfigSource::Cached(_) => QuicClientConfigKey::System {
++                hello: config.hello.clone(),
+                 allow_insecure: config.allow_insecure,
+@@ -218,2 +221,5 @@ impl TlsConnector {
+         let mut client_config = match &*self.source {
++            ConfigSource::Cached(_) if config.hello.enabled() => {
++                explicit_client_config(config, &[&rustls::version::TLS13])?
++            }
+             ConfigSource::Cached(_) => client_config_with_provider(
+@@ -244,3 +250,3 @@ impl TlsConnector {
+     ) -> Result<Arc<rustls::ClientConfig>, TransportError> {
+-        if chrome_parrot {
++        if chrome_parrot && !config.hello.enabled() {
+             self.chrome_quic_client_config_for(config, alpn)
+@@ -306,2 +312,3 @@ impl TlsConnector {
+                 let TlsClientConfig {
++                    hello,
+                     // Per-connection, not per-config: rustls receives it at `connect`.
+@@ -315,2 +322,3 @@ impl TlsConnector {
+                 let key = ClientConfigKey {
++                    hello: hello.clone(),
+                     allow_insecure: *allow_insecure,
+@@ -868,3 +876,6 @@ fn reject_custom_verification_with_prebuilt_config(
+ ) -> Result<(), TransportError> {
+-    if config.pinned_peer_cert_sha256.is_empty() && config.verify_peer_cert_by_name.is_empty() {
++    if !config.hello.enabled()
++        && config.pinned_peer_cert_sha256.is_empty()
++        && config.verify_peer_cert_by_name.is_empty()
++    {
+         Ok(())
+@@ -925,2 +936,49 @@ impl ServerCertVerifier for NoCertificateVerification {
+
++/// Use the same verifier as any other outbound, including custom pins and
++/// verification names. An ECH failure must never fall back to cleartext SNI.
++fn explicit_client_config(
++    config: &TlsClientConfig,
++    versions: &[&'static rustls::SupportedProtocolVersion],
++) -> Result<rustls::ClientConfig, TransportError> {
++    let mut provider = rustls::crypto::ring::default_provider();
++    if !config.hello.suites.is_empty() {
++        provider.cipher_suites = config
++            .hello
++            .suites
++            .iter()
++            .filter_map(|id| {
++                provider
++                    .cipher_suites
++                    .iter()
++                    .copied()
++                    .find(|suite| u16::from(suite.suite()) == *id)
++            })
++            .collect();
++    }
++    let provider = Arc::new(provider);
++    let fail = |error: rustls::Error| TransportError::TlsConfig(error.to_string());
++    let builder = rustls::ClientConfig::builder_with_provider(provider.clone());
++    let builder = match config.hello.ech_mode().map_err(fail)? {
++        Some(mode) => builder.with_ech(mode),
++        None => builder.with_protocol_versions(versions),
++    }
++    .map_err(fail)?;
++    let roots = rustls::RootCertStore {
++        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
++    };
++    if config.pinned_peer_cert_sha256.is_empty() && config.verify_peer_cert_by_name.is_empty() {
++        return Ok(builder.with_root_certificates(roots).with_no_client_auth());
++    }
++    let verifier = Arc::new(XrayCertificateVerification {
++        provider,
++        system_roots: Arc::new(roots),
++        pins: config.pinned_peer_cert_sha256.clone(),
++        verification_names: config.verify_peer_cert_by_name.clone(),
++    });
++    Ok(builder
++        .dangerous()
++        .with_custom_certificate_verifier(verifier)
++        .with_no_client_auth())
++}
++
+ /// Builds the rustls config one `TlsClientConfig` asks for, and is the only
+@@ -933,2 +991,7 @@ fn build_client_config(
+ ) -> Result<rustls::ClientConfig, TransportError> {
++    if config.hello.enabled() {
++        let mut client = explicit_client_config(config, rustls::DEFAULT_VERSIONS)?;
++        client.alpn_protocols = unshaped_alpn_protocols(&config.alpn, alpn_policy);
++        return Ok(client);
++    }
+     let client_config = match crate::utls_tls::shaping_profile(config.fingerprint.as_deref())? {
+@@ -1252,2 +1315,26 @@ mod http3_tests {
+
++    #[test]
++    fn explicit_hello_encrypts_sni_and_restricts_suites_per_outbound() {
++        use base64::Engine as _;
++        let connector = TlsConnector::system().unwrap();
++        let mut config = input(false, &[], Some("chrome"));
++        let original = connector.client_config_for(&config).unwrap();
++        config.hello.set_suites("TLS_AES_128_GCM_SHA256").unwrap();
++        let restricted = connector.client_config_for(&config).unwrap();
++        assert!(!Arc::ptr_eq(&original, &restricted));
++        // X25519 base point, AES-128-GCM, public name cover.domain.
++        config.hello.ech = base64::engine::general_purpose::STANDARD
++            .decode("AD/+DQA7AAAgACAJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAEAAQAMY292ZXIuZG9tYWluAAA=").unwrap();
++        let encrypted = connector.client_config_for(&config).unwrap();
++        assert!(!Arc::ptr_eq(&restricted, &encrypted));
++        let hello = plain_tls_client_hello_bytes(&config).unwrap();
++        assert!(hello.windows(12).any(|bytes| bytes == b"cover.domain"));
++        assert!(!hello.windows(11).any(|bytes| bytes == b"example.com"));
++        // TLS record + handshake headers + legacy version + random + session ID.
++        let offset = 44 + usize::from(hello[43]);
++        assert_eq!(&hello[offset..offset + 4], &[0, 2, 0x13, 1]);
++        config.hello.ech.truncate(6);
++        assert!(connector.client_config_for(&config).is_err());
++    }
++
+     fn verification_chain() -> (CertificateDer<'static>, CertificateDer<'static>) {
+@@ -1294,2 +1381,3 @@ mod http3_tests {
+         TlsClientConfig {
++            hello: Default::default(),
+             server_name: "example.com".to_owned(),
+diff --git a/crates/xray-transport/src/utls_shaping.rs b/crates/xray-transport/src/utls_shaping.rs
+index d0c382b..27da42f 100644
+--- a/crates/xray-transport/src/utls_shaping.rs
++++ b/crates/xray-transport/src/utls_shaping.rs
+@@ -1532,2 +1532,3 @@ mod tests {
+         let config = crate::TlsClientConfig {
++            hello: Default::default(),
+             server_name: "example.com".to_owned(),
+@@ -1615,2 +1616,3 @@ mod tests {
+             let config = crate::TlsClientConfig {
++                hello: Default::default(),
+                 server_name: "example.com".to_owned(),
+@@ -1802,2 +1804,3 @@ mod tests {
+                 let config = crate::TlsClientConfig {
++                    hello: Default::default(),
+                     server_name: server_name.clone(),
+diff --git a/crates/xray-transport/src/xdrive/body_tests.rs b/crates/xray-transport/src/xdrive/body_tests.rs
+index 03a256c..9b9bf6e 100644
+--- a/crates/xray-transport/src/xdrive/body_tests.rs
++++ b/crates/xray-transport/src/xdrive/body_tests.rs
+@@ -242,2 +242,3 @@ async fn http1_stops_a_long_gzip_body_at_the_limit_and_drops_the_connection() {
+         tls: TlsClientConfig {
++            hello: Default::default(),
+             server_name: String::new(),
+@@ -436,2 +437,3 @@ async fn http3_stops_a_long_gzip_body_at_the_limit_and_stops_the_stream() {
+         tls: TlsClientConfig {
++            hello: Default::default(),
+             server_name: "storage.test".to_owned(),
+diff --git a/crates/xray-transport/src/xdrive/client.rs b/crates/xray-transport/src/xdrive/client.rs
+index 29f3d95..d40ec3e 100644
+--- a/crates/xray-transport/src/xdrive/client.rs
++++ b/crates/xray-transport/src/xdrive/client.rs
+@@ -903,2 +903,3 @@ mod tests {
+             tls: TlsClientConfig {
++                hello: Default::default(),
+                 server_name: String::new(),
+diff --git a/crates/xray-transport/src/xdrive/storage_tests.rs b/crates/xray-transport/src/xdrive/storage_tests.rs
+index 3b59ffe..c88fb75 100644
+--- a/crates/xray-transport/src/xdrive/storage_tests.rs
++++ b/crates/xray-transport/src/xdrive/storage_tests.rs
+@@ -134,2 +134,3 @@ fn http() -> HttpShared {
+     let tls = TlsClientConfig {
++        hello: Default::default(),
+         server_name: String::new(),
+@@ -173,2 +174,3 @@ fn storage_configs_keep_drive_secrets_out_of_debug() {
+             tls: TlsClientConfig {
++                hello: Default::default(),
+                 server_name: String::new(),
+diff --git a/crates/xray-transport/src/xdrive/tests.rs b/crates/xray-transport/src/xdrive/tests.rs
+index 933bac4..572ac2b 100644
+--- a/crates/xray-transport/src/xdrive/tests.rs
++++ b/crates/xray-transport/src/xdrive/tests.rs
+@@ -623,2 +623,3 @@ fn drive_spares_take_the_slot_paths_numbers() {
+                 tls: crate::TlsClientConfig {
++                    hello: Default::default(),
+                     server_name: String::new(),
+diff --git a/crates/xray-transport/tests/fragment_protection_tests.rs b/crates/xray-transport/tests/fragment_protection_tests.rs
+index 28321dc..3fe6460 100644
+--- a/crates/xray-transport/tests/fragment_protection_tests.rs
++++ b/crates/xray-transport/tests/fragment_protection_tests.rs
+@@ -89,2 +89,3 @@ async fn protect_rejection_sends_no_tcp_tls_or_reality_bytes() {
+         ConnectorConfig::Tls(TlsClientConfig {
++            hello: Default::default(),
+             server_name: "example.com".into(),
+diff --git a/crates/xray-transport/tests/header_custom_tests.rs b/crates/xray-transport/tests/header_custom_tests.rs
+index 51aa51f..0dc7aa9 100644
+--- a/crates/xray-transport/tests/header_custom_tests.rs
++++ b/crates/xray-transport/tests/header_custom_tests.rs
+@@ -103,2 +103,3 @@ async fn tls_and_reality_start_after_the_handshake() {
+         ConnectorConfig::Tls(TlsClientConfig {
++            hello: Default::default(),
+             server_name: "example.com".into(),
+diff --git a/crates/xray-transport/tests/hysteria/support.rs b/crates/xray-transport/tests/hysteria/support.rs
+index 34a4717..201ca84 100644
+--- a/crates/xray-transport/tests/hysteria/support.rs
++++ b/crates/xray-transport/tests/hysteria/support.rs
+@@ -21,2 +21,3 @@ pub fn tls_settings() -> TlsClientConfig {
+     TlsClientConfig {
++        hello: Default::default(),
+         server_name: "localhost".into(),
+diff --git a/crates/xray-transport/tests/stream_grpc_tests.rs b/crates/xray-transport/tests/stream_grpc_tests.rs
+index af4178f..9a4dec0 100644
+--- a/crates/xray-transport/tests/stream_grpc_tests.rs
++++ b/crates/xray-transport/tests/stream_grpc_tests.rs
+@@ -4734,2 +4734,3 @@ mod stream_grpc_pool_tests {
+         let connector = ConnectorConfig::Tls(TlsClientConfig {
++            hello: Default::default(),
+             server_name: "localhost".to_owned(),
+diff --git a/crates/xray-transport/tests/stream_xhttp_h3_tests.rs b/crates/xray-transport/tests/stream_xhttp_h3_tests.rs
+index 0532a4a..66d2ff6 100644
+--- a/crates/xray-transport/tests/stream_xhttp_h3_tests.rs
++++ b/crates/xray-transport/tests/stream_xhttp_h3_tests.rs
+@@ -2740,2 +2740,3 @@ async fn preprotected_tls_connector_protects_every_production_h3_candidate() {
+     let connector = ConnectorConfig::Tls(TlsClientConfig {
++        hello: Default::default(),
+         server_name: "localhost".to_owned(),
+diff --git a/crates/xray-transport/tests/transport_tests.rs b/crates/xray-transport/tests/transport_tests.rs
+index 601c3f4..2c60fa2 100644
+--- a/crates/xray-transport/tests/transport_tests.rs
++++ b/crates/xray-transport/tests/transport_tests.rs
+@@ -325,2 +325,3 @@ mod transport_tests {
+         TlsClientConfig {
++            hello: Default::default(),
+             server_name: server_name.to_owned(),
+@@ -512,2 +513,3 @@ mod transport_tests {
+         let config = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "server.test".to_owned(),
+@@ -546,2 +548,3 @@ mod transport_tests {
+         let config = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "server.test".to_owned(),
+@@ -572,2 +575,3 @@ mod transport_tests {
+         let config = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "server.test".to_owned(),
+@@ -601,2 +605,3 @@ mod transport_tests {
+         let config = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "server.test".to_owned(),
+@@ -624,2 +629,3 @@ mod transport_tests {
+         let config = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "bad name".to_owned(),
+@@ -649,2 +655,3 @@ mod transport_tests {
+         let config = ConnectorConfig::Tls(TlsClientConfig {
++            hello: Default::default(),
+             server_name: "server.test".to_owned(),
+@@ -767,2 +774,3 @@ mod transport_tests {
+         let config = ConnectorConfig::Tls(TlsClientConfig {
++            hello: Default::default(),
+             server_name: "server.test".to_owned(),
+@@ -816,2 +824,3 @@ mod transport_tests {
+         let config = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "server.test".to_owned(),
+@@ -843,2 +852,3 @@ mod transport_tests {
+         let config = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "bad name".to_owned(),
+@@ -1036,2 +1046,3 @@ mod transport_tests {
+         let connector = TcpConnector::new(ConnectorConfig::Tls(TlsClientConfig {
++            hello: Default::default(),
+             server_name: "example.com".to_owned(),
+@@ -1120,2 +1131,3 @@ mod transport_tests {
+         let chrome = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "example.com".to_owned(),
+@@ -1128,2 +1140,3 @@ mod transport_tests {
+         let firefox = TlsClientConfig {
++            hello: Default::default(),
+             fingerprint: Some("firefox".to_owned()),
+@@ -1159,2 +1172,3 @@ mod transport_tests {
+         let chrome = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "example.com".to_owned(),
+@@ -1186,2 +1200,3 @@ mod transport_tests {
+         let h2 = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "example.com".to_owned(),
+@@ -1194,2 +1209,3 @@ mod transport_tests {
+         let http11 = TlsClientConfig {
++            hello: Default::default(),
+             alpn: vec!["http/1.1".to_owned()],
+@@ -1226,2 +1242,3 @@ mod transport_tests {
+         let verifying = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "example.com".to_owned(),
+@@ -1234,2 +1251,3 @@ mod transport_tests {
+         let insecure = TlsClientConfig {
++            hello: Default::default(),
+             allow_insecure: true,
+@@ -1307,2 +1325,3 @@ mod transport_tests {
+         let chrome = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "example.com".to_owned(),
+@@ -1315,2 +1334,3 @@ mod transport_tests {
+         let unknown = TlsClientConfig {
++            hello: Default::default(),
+             fingerprint: Some("nosuchbrowser".to_owned()),
+@@ -1336,2 +1356,3 @@ mod transport_tests {
+             .client_config_for(&TlsClientConfig {
++                hello: Default::default(),
+                 server_name: "example.com".to_owned(),
+@@ -1356,2 +1377,3 @@ mod transport_tests {
+         ConnectorConfig::Tls(TlsClientConfig {
++            hello: Default::default(),
+             server_name: "server.test".to_owned(),
+diff --git a/crates/xray-transport/tests/utls_hello_retry_tests.rs b/crates/xray-transport/tests/utls_hello_retry_tests.rs
+index b081b15..de23f82 100644
+--- a/crates/xray-transport/tests/utls_hello_retry_tests.rs
++++ b/crates/xray-transport/tests/utls_hello_retry_tests.rs
+@@ -93,2 +93,3 @@ async fn dial(fingerprint: &str, alpn: &[String], addr: SocketAddr) {
+     let config = TlsClientConfig {
++        hello: Default::default(),
+         server_name: "server.test".to_owned(),
+@@ -365,2 +366,3 @@ async fn shaped_handshakes_complete_through_openssl_hello_retry_requests() {
+             let config = TlsClientConfig {
++                hello: Default::default(),
+                 server_name: "server.test".to_owned(),
+diff --git a/crates/xray-transport/tests/utls_tls_shaping_tests.rs b/crates/xray-transport/tests/utls_tls_shaping_tests.rs
+index b276e03..74dfd7c 100644
+--- a/crates/xray-transport/tests/utls_tls_shaping_tests.rs
++++ b/crates/xray-transport/tests/utls_tls_shaping_tests.rs
+@@ -90,2 +90,3 @@ mod utls_tls_shaping_tests {
+         TlsClientConfig {
++            hello: Default::default(),
+             server_name: "example.com".to_owned(),
+@@ -543,2 +544,3 @@ mod utls_tls_shaping_tests {
+         let hello = plain_tls_client_hello_bytes(&TlsClientConfig {
++            hello: Default::default(),
+             server_name: "example.com".to_owned(),
+@@ -569,2 +571,3 @@ mod utls_tls_shaping_tests {
+             let hello = plain_tls_client_hello_bytes(&TlsClientConfig {
++                hello: Default::default(),
+                 server_name: "example.com".to_owned(),
+@@ -595,2 +598,3 @@ mod utls_tls_shaping_tests {
+             let hello = plain_tls_client_hello_bytes(&TlsClientConfig {
++                hello: Default::default(),
+                 server_name: "example.com".to_owned(),
+@@ -1300,2 +1304,3 @@ mod utls_tls_shaping_tests {
+                 let ip = plain_tls_client_hello_bytes(&TlsClientConfig {
++                    hello: Default::default(),
+                     server_name: "203.0.113.10".to_owned(),
+@@ -1404,2 +1409,3 @@ mod utls_tls_shaping_tests {
+         let config = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "example.com".to_owned(),
+@@ -1771,2 +1777,3 @@ mod utls_tls_shaping_tests {
+         let config = TlsClientConfig {
++            hello: Default::default(),
+             server_name: "server.test".to_owned(),
+diff --git a/crates/xray-utls/Cargo.toml b/crates/xray-utls/Cargo.toml
+index 1bfbb7f..3d1699e 100644
+--- a/crates/xray-utls/Cargo.toml
++++ b/crates/xray-utls/Cargo.toml
+@@ -11 +11,2 @@ description = "Generated uTLS ClientHello profile data used by xray-rust"
+ [dependencies]
++rustls.workspace = true
+diff --git a/crates/xray-utls/src/lib.rs b/crates/xray-utls/src/lib.rs
+index 673f024..ff5d1a8 100644
+--- a/crates/xray-utls/src/lib.rs
++++ b/crates/xray-utls/src/lib.rs
+@@ -1 +1,48 @@
++/// Explicit TLS parameters require rustls to build the actual ClientHello.
++/// A browser template would substitute its own suites and GREASE ECH.
++#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
++pub struct TlsHelloOptions {
++    pub ech: Vec<u8>,
++    pub suites: Vec<u16>,
++}
++
++impl TlsHelloOptions {
++    pub fn enabled(&self) -> bool {
++        !self.ech.is_empty() || !self.suites.is_empty()
++    }
++
++    pub fn ech_mode(&self) -> Result<Option<rustls::client::EchMode>, rustls::Error> {
++        if self.ech.is_empty() {
++            return Ok(None);
++        }
++        let config = rustls::client::EchConfig::new(
++            self.ech.as_slice().into(),
++            rustls::crypto::aws_lc_rs::hpke::ALL_SUPPORTED_SUITES,
++        )?;
++        Ok(Some(rustls::client::EchMode::Enable(config)))
++    }
++
++    pub fn set_suites(&mut self, names: &str) -> Result<(), &'static str> {
++        let provider = rustls::crypto::ring::default_provider();
++        for name in names.split(':') {
++            let suite = provider
++                .cipher_suites
++                .iter()
++                .find(|suite| {
++                    let code = suite.suite().as_str().unwrap_or_default();
++                    code == name
++                        || code
++                            .strip_prefix("TLS13_")
++                            .is_some_and(|id| name.strip_prefix("TLS_") == Some(id))
++                })
++                .ok_or("unsupported TLS cipher suite")?;
++            let id = u16::from(suite.suite());
++            if !self.suites.contains(&id) {
++                self.suites.push(id);
++            }
++        }
++        Ok(())
++    }
++}
++
+ pub const DEFAULT_UTLS_FINGERPRINT: &str = "chrome";
