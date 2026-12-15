@@ -408,10 +408,62 @@ pub(super) async fn active_tls_stall(
     Ok(())
 }
 
+async fn distribution(runtime: &Runtime, delays: &Delays, name: &str, port: u16) -> io::Result<()> {
+    let group = selected(runtime, "pool", json!("first")).await?;
+    ensure(group["balanced"] == true, || {
+        format!("Inactive pool: {group}")
+    })?;
+    let mut a = socks(runtime.socks, name, 443)?;
+    let mut b = socks(runtime.socks, name, 443)?;
+    exchange(&mut a, b'A', b"first")?;
+    exchange(&mut b, b'B', b"second")?;
+    let udp = Flow::start(runtime.socks)?;
+    let dest = (name, port);
+    udp.send_via(dest, b"bound to first", b'A')?;
+
+    delays
+        .write()
+        .unwrap()
+        .get_mut("second")
+        .unwrap()
+        .remove(name);
+    probe::wait(runtime, GENERATION, 15, |groups| {
+        groups["pool"]["measurements"][1]["unavailable"] == true
+    })
+    .await?;
+    let mut extra = socks(runtime.socks, name, 443)?;
+    exchange(&mut extra, b'A', b"skip failed proxy")?;
+    exchange(&mut b, b'B', b"keep established stream")?;
+
+    delays
+        .write()
+        .unwrap()
+        .get_mut("second")
+        .unwrap()
+        .insert(name.to_owned(), 5);
+    probe::wait(runtime, GENERATION, 15, |groups| {
+        let row = &groups["pool"]["measurements"][1];
+        row["failed"] == 0 && row["unavailable"] != true
+    })
+    .await?;
+    // Two TCP streams and one UDP session on A, only one TCP stream on B.
+    // The second new stream would go to A under plain round robin.
+    let mut first = socks(runtime.socks, name, 443)?;
+    let mut second = socks(runtime.socks, name, 443)?;
+    exchange(&mut first, b'B', b"recovered")?;
+    exchange(&mut second, b'B', b"least loaded")?;
+    udp.send_via(dest, b"same association", b'A')?;
+    exchange(&mut a, b'A', b"same stream")?;
+    println!(
+        "Distribution balanced live TCP and UDP sessions, excluded a failing proxy and reused it after recovery."
+    );
+    Ok(())
+}
+
 pub(super) async fn balance(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io::Result<()> {
     let root = fixture.root();
-    let names =
-        ["lag", "round", "s1", "s2", "s3", "p1", "p2"].map(|host| format!("{host}.balance.test"));
+    let names = ["lag", "round", "s1", "s2", "s3", "p1", "p2", "pool"]
+        .map(|host| format!("{host}.balance.test"));
     let cert = Arc::new(tls::server(root, &["*.balance.test"])?);
     let delays = Arc::new(RwLock::new(BTreeMap::new()));
     let mut servers = Vec::new();
@@ -448,13 +500,17 @@ pub(super) async fn balance(fixture: &Fixture, wrapper: &Path, xray: &Path) -> i
             Catalog::new("stable", domains(&names[2..5]), "first")
                 .failover(&members, true)
                 .balance("stability"),
-            Catalog::new("ordered", domains(&names[5..]), "first").failover(&members, true),
+            Catalog::new("ordered", domains(&names[5..7]), "first").failover(&members, true),
+            Catalog::new("pool", domains(&names[7..]), "first")
+                .failover(&members, true)
+                .balance("distribution"),
         ],
         &[],
         &[],
     )?;
     let runtime =
         probe::start_unassigned(fixture, wrapper, &config, "balance", &root.join("ca.pem")).await?;
+    distribution(&runtime, &delays, &names[7], fixture.port()?).await?;
     selected(&runtime, "lag", json!("second")).await?;
     exchange(
         &mut socks(runtime.socks, &names[0], 443)?,

@@ -8,18 +8,24 @@ struct Availability {
     failures: u8,
     successes: u8,
     unavailable: bool,
+    last_failed: bool,
     loss_per_mille: u16,
 }
 
 impl Availability {
-    fn observe(&mut self, sample: &Measurement, confirmed_alternative: bool) {
+    fn observe(&mut self, sample: &Measurement, confirmed_alternative: bool, mode: BalanceMode) {
+        self.last_failed = sample.failed != 0;
+        let success = match mode {
+            BalanceMode::Distribution => sample.healthy(mode),
+            _ => sample.passes_half(),
+        };
         if !sample.might_pass_half() || confirmed_alternative && sample.passed() == 0 {
             self.successes = 0;
             self.failures = (self.failures + 1).min(ROUNDS);
             if self.failures == ROUNDS {
                 self.unavailable = true;
             }
-        } else if sample.passes_half() {
+        } else if success {
             self.failures = 0;
             self.successes = (self.successes + 1).min(ROUNDS);
             if self.successes == ROUNDS {
@@ -76,6 +82,7 @@ impl Selection {
         for path in &mut self.availability {
             path.failures = 0;
             path.successes = 0;
+            path.last_failed = false;
             path.loss_per_mille = 0;
         }
         self.fallback = Fallback::default();
@@ -83,6 +90,10 @@ impl Selection {
 
     pub fn available(&self, index: usize) -> bool {
         !self.availability[index].unavailable
+    }
+
+    pub fn stable(&self, index: usize) -> bool {
+        self.available(index) && !self.availability[index].last_failed
     }
 
     pub fn route_changed(&self, next: &Self, balance: bool) -> bool {
@@ -170,20 +181,22 @@ impl Selection {
     pub fn observe(&mut self, samples: &mut [Measurement], mode: BalanceMode) -> Round {
         let degraded = !samples.iter().any(Measurement::might_pass_half);
         let confirmed = samples.iter().any(|sample| sample.passed() != 0);
-        let clean_alternative = samples.iter().any(Measurement::clean);
+        let clean_alternative = samples.iter().any(|s| s.healthy(mode));
         let viable_alternative = samples.iter().any(Measurement::passes_half);
         let disqualified = |s: &Measurement| {
-            clean_alternative && s.failed != 0 || viable_alternative && s.fully_failed()
+            clean_alternative
+                && (s.failed != 0 || mode == BalanceMode::Distribution && s.passed() == 0)
+                || viable_alternative && s.fully_failed()
         };
         let can_take_over = |s: &Measurement| {
             if clean_alternative {
-                s.clean()
+                s.healthy(mode)
             } else {
                 s.passes_half()
             }
         };
         for (path, sample) in self.availability.iter_mut().zip(samples.iter_mut()) {
-            path.observe(sample, confirmed);
+            path.observe(sample, confirmed, mode);
             if sample.attempts != 0 {
                 let loss = 1000 * u16::from(sample.failed) / u16::from(sample.attempts);
                 path.loss_per_mille = (3 * path.loss_per_mille + loss) / 4;
@@ -252,7 +265,9 @@ impl Selection {
     pub(super) fn rank(&self, index: usize, sample: &Measurement, mode: BalanceMode) -> u64 {
         match mode {
             BalanceMode::Latency => sample.latency_ms.unwrap_or(u64::MAX),
-            BalanceMode::Stability => u64::from(self.availability[index].loss_per_mille),
+            BalanceMode::Stability | BalanceMode::Distribution => {
+                u64::from(self.availability[index].loss_per_mille)
+            }
             _ => index as u64,
         }
     }
@@ -332,6 +347,16 @@ fn passes_half(passed: u8, targets: u8) -> bool {
 }
 
 impl Measurement {
+    fn healthy(&self, mode: BalanceMode) -> bool {
+        // A catalog can mix TLS probes with IP targets whose SOCKS CONNECT is
+        // inconclusive. Use confirmed probes to form the distribution pool.
+        if mode == BalanceMode::Distribution {
+            self.passed() != 0 && self.failed == 0
+        } else {
+            self.clean()
+        }
+    }
+
     fn passes_half(&self) -> bool {
         passes_half(self.passed(), self.attempts + self.unconfirmed)
     }
@@ -595,6 +620,26 @@ mod tests {
         round(&mut select, &[GOOD, LOST], 3, true);
         assert_eq!(select.selected, 0);
         assert!(!select.available(1));
+    }
+
+    #[test]
+    fn distribution_filters_partial_loss_and_requires_two_clean_rounds_to_rejoin() {
+        let mut selection = Selection::new(3);
+        let mut check = |passed, failed| {
+            let mut rows = [
+                sample(1, 0, 2, Some(40)),
+                sample(passed, failed, 1, Some(5)),
+                sample(0, 0, 3, None),
+            ];
+            let round = selection.observe(&mut rows, BalanceMode::Distribution);
+            selection.apply(round, &rows, 3, false, true, || false);
+            rows.map(|s| !s.unavailable)
+        };
+        assert_eq!(check(1, 1), [true, false, false]);
+        assert_eq!(check(2, 0), [true, false, false]);
+        assert_eq!(check(1, 1), [true, false, false]);
+        assert_eq!(check(2, 0), [true, false, false]);
+        assert_eq!(check(2, 0), [true, true, false]);
     }
 
     #[test]

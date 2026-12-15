@@ -42,6 +42,18 @@ probe failures and keeps the current proxy on a tie. **Priority** follows the
 order on the card, including for subscriptions. **Round robin** rotates new
 connections across available proxies.
 
+**Distribution** (Распределение) sends new TCP connections and UDP sessions to
+the healthy proxy with the fewest open flows for the rule. Ties rotate. Add
+multiple proxies or a VLESS subscription with multiple enabled servers to the
+rule. Parallel downloads can gain aggregate throughput when the paths have
+independent capacity. Each TCP connection stays on one path. Different
+connections may use different public IP addresses.
+
+While healthy paths remain, Distribution excludes proxies with failed checks
+and readmits them after two consecutive successful rounds. Two consecutive
+client failures within four seconds also temporarily exclude a path. If every
+path is impaired, the usual fallback and **KillSwitch** settings apply.
+
 An actively probed chain can switch after one failed probe when a reserve
 succeeds on every target. If every check on the current proxy fails, a
 reserve that passes at least half the checks can take over in the same round.
@@ -64,7 +76,7 @@ the UDP flow keeps using its permitted path and retries as traffic continues.
 Existing TCP streams continue over their
 original proxy. If that path goes down, the client must reconnect.
 
-Before downgrading to a version that predates the selector, save **Auto** on the
+Before downgrading to a version that lacks the selected mode, save **Auto** on the
 rules you changed or restore the policy backup from that version.
 
 ## Updates and repair

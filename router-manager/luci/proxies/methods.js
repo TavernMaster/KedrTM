@@ -4,7 +4,7 @@
 'require ui';
 'require routermanager.operation_v4 as progressDialog';
 'require routermanager.method_editor_v32 as editor';
-'require routermanager.own_distribution_v114 as routingPage';
+'require routermanager.own_distribution_v115 as routingPage';
 'require routermanager.proxy_card_v23 as proxyCard';
 'require routermanager.rule_icons_v11 as icons';
 'require routermanager.core_proxy_fields_v3 as coreProxy';

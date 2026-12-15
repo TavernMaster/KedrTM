@@ -36,9 +36,14 @@ pub(crate) enum BalanceMode {
     Latency,
     Stability,
     RoundRobin,
+    Distribution,
 }
 
 impl BalanceMode {
+    pub fn uses_pool(self) -> bool {
+        matches!(self, Self::RoundRobin | Self::Distribution)
+    }
+
     pub fn from_assignment(row: &Value, subscription: bool) -> Self {
         row.get("balance_mode")
             .and_then(|mode| serde_json::from_value(mode.clone()).ok())

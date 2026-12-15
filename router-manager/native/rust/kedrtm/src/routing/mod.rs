@@ -968,6 +968,13 @@ mod subscription_tests {
         assert!(group.kill_switch);
         assert_eq!(group.methods, ["sub--a", "sub--b"]);
 
+        document["assignments"][0]["balance_mode"] = json!("distribution");
+        let plan = Plan::compile_with_listeners(&document, &sources, &listeners).unwrap();
+        let group = plan.probe_groups().next().unwrap();
+        assert_eq!(group.balance, BalanceMode::Distribution);
+        assert!(group.kill_switch && !group.passive);
+        assert_eq!(group.methods, ["sub--a", "sub--b"]);
+
         document["assignments"][0] = json!({"catalog":"rule","method":"sub",
             "failover":["sub","tunnel"],"kill_switch":false,"disabled_methods":["sub"]});
         let plan = Plan::compile_with_listeners(&document, &sources, &listeners).unwrap();

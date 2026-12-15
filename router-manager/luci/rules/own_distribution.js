@@ -861,8 +861,8 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
         const assignedRows = () => allRoutes(group).filter(({route}) => assignedProxies(route).length || route.failover);
         const mixed = E('option', {value: 'mixed', disabled: true}, _('Разные режимы'));
         const balance = E('select', {'aria-label': _('Балансировка'), 'data-rule-balance': group.id}, [
-            ...[['auto', _('Авто')], ['latency', _('По пингу')], ['stability', _('По стабильности')],
-                ['priority', _('По приоритету')], ['round_robin', _('По очереди')]]
+            ...[['auto', _('Авто')], ['distribution', _('Распределение')], ['latency', _('По пингу')],
+                ['stability', _('По стабильности')], ['priority', _('По приоритету')], ['round_robin', _('По очереди')]]
                 .map(([value, name]) => E('option', {value}, name))
         ]);
         function refreshControls() {

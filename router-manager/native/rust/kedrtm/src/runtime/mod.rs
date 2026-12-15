@@ -444,7 +444,7 @@ fn selected_route(
                         Some(method)
                     }
                     Some(method) => probes.retained_method(method),
-                    None => probes.next_method(),
+                    None => probes.next_method(tcp),
                 }
             } else {
                 candidates
@@ -779,7 +779,9 @@ impl TcpDial {
             {
                 let mut alternatives = candidates
                     .iter()
-                    .map(String::as_str)
+                    .enumerate()
+                    .filter(|(index, _)| group.is_none_or(|g| g.tcp_reserve_available(*index)))
+                    .map(|(_, id)| id.as_str())
                     .chain((!*kill_switch).then_some("direct"))
                     .filter(|candidate| *candidate != method)
                     .collect::<VecDeque<_>>();

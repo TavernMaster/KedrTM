@@ -47,6 +47,24 @@ fn write_controller(root: &Path, policy_file: &Path) -> PathBuf {
 }
 
 #[test]
+fn distribution_is_opt_in_and_reset_restores_the_original_assignment() {
+    let original = sample();
+    let edit = |policy: &Value, mode: Value| {
+        let request = json!({"policy":policy,"operation":{
+            "operation":"assign","catalog":"service","network":"tcp","method":"first",
+            "balance_mode":mode
+        }});
+        framed_json(&mut command("policy-edit"), &request, &[])
+    };
+    let edited = edit(&original, json!("distribution"));
+    let mut expected = original.clone();
+    expected["assignments"][1]["balance_mode"] = json!("distribution");
+    assert_eq!(edited["policy"], expected);
+    assert_eq!(edit(&expected, Value::Null)["policy"], original);
+    assert!(edit(&original, json!("invalid"))["error"].is_string());
+}
+
+#[test]
 fn adds_replaces_and_resets_icons_independently_of_routing() {
     const ICON: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
     const REPLACEMENT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4L6/3HwAFuQJMzAlEBQAAAABJRU5ErkJggg==";

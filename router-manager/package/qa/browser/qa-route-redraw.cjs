@@ -2,9 +2,13 @@ module.exports = async function checkRouteRedraw({evaluate, setFixture, setJobFi
   setFixture((ids, reply) => reply(Object.fromEntries(ids.map(id => [id, {rtt_ms: 10}]))));
   const job = '1'.repeat(32);
   let saveRequests = 0;
+  let distributionSaved = false;
   setJobFixture((method, args) => {
     if (method === 'job_submit' && args.revision === 'qa') {
       saveRequests++;
+      const {operations} = JSON.parse(args.arguments);
+      distributionSaved = operations.some(edit => edit.catalog === 'qa_redraw_rule_0'
+        && edit.balance_mode === 'distribution' && edit.kill_switch);
       return new Promise(resolve => setTimeout(() => resolve({job}), 650));
     }
     if (method === 'job_status' && args.job === job)
@@ -188,6 +192,8 @@ module.exports = async function checkRouteRedraw({evaluate, setFixture, setJobFi
         if (!saveSubscription.open) saveSubscription.open = true;
         await waitForServers(saveSubscription);
         const saveServer = retainedServer(saveSubscription);
+        balance().value = 'distribution';
+        balance().dispatchEvent(new Event('change', {bubbles:true}));
         kill().click();
         const save = root.querySelector('[data-save-routes]');
         const dialog = () => document.querySelector('dialog.kedrtm-operation:modal');
@@ -233,7 +239,8 @@ module.exports = async function checkRouteRedraw({evaluate, setFixture, setJobFi
         const rejectionRetained = rejected && cards().length === ruleCount &&
           cards().every((node, i) => node === saveCards[i]) &&
           details(card(0)) === saveSubscription && retainedServer(saveSubscription) === saveServer;
-        const rejectionUnlocked = rejected && kill().checked && !balance().disabled && !kill().disabled &&
+        const rejectionUnlocked = rejected && kill().checked && balance().value === 'distribution' &&
+          !balance().disabled && !kill().disabled &&
           !card(0).closest('[inert]') && !proxy().closest('[inert]') && !save.disabled &&
           progressChanges.join() === 'true,false';
         const ruleAfter = card(0).getBoundingClientRect();
@@ -256,7 +263,7 @@ module.exports = async function checkRouteRedraw({evaluate, setFixture, setJobFi
         else localStorage.setItem(orderKey, savedOrder);
       }
     })()`);
-    return {...report, saveRequests};
+    return {...report, saveRequests, distributionSaved};
   } finally {
     setFixture(null);
     setJobFixture(null);
@@ -268,13 +275,13 @@ module.exports.passed = ({total, retained, controls, subscriptions, ownCardRetai
   killFocus, reset, proxyFilter, searchFilter, filterTracksDraft, filterTracksReset, ownRowsAtReturn,
   cancelReusedCards, cancelClean, cancelKeepsSubscription, filterClearedPreview, filteredDrop, dropKeepsHiddenRules,
   saveImmediate, saveVisible, saveCardsRetained, saveSubscriptionRetained, saveLocked, rejectionRetained, rejectionUnlocked,
-  saveGeometryStable, pageScrollAvailable, saveRequests}) =>
+  saveGeometryStable, pageScrollAvailable, saveRequests, distributionSaved}) =>
   total === 192 && retained === 192 && ownRowsAtReturn === 256 && controls && subscriptions &&
   ownCardRetained && ownSubscriptionRetained && killSubscriptionRetained && resetSubscriptionRetained && pauseUpdatesServers &&
   resumeUpdatesServers && killFocus && reset && proxyFilter && searchFilter && filterTracksDraft && filterTracksReset &&
   cancelReusedCards === 192 && cancelClean && cancelKeepsSubscription && filterClearedPreview && filteredDrop && dropKeepsHiddenRules &&
   saveImmediate && saveVisible && saveCardsRetained === 192 && saveSubscriptionRetained && saveLocked && rejectionRetained &&
-  rejectionUnlocked && saveGeometryStable && pageScrollAvailable && saveRequests === 1;
+  rejectionUnlocked && saveGeometryStable && pageScrollAvailable && saveRequests === 1 && distributionSaved;
 
 module.exports.navigation = async function checkSaveNavigation({evaluate, until, open, setJobFixture}) {
   const revision = '2'.repeat(64), job = '2'.repeat(32);

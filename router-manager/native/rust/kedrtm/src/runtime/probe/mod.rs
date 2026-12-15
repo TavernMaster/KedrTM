@@ -5,7 +5,8 @@ use crate::routing::{ProbeGroup, ProbeTarget, TARGET_LIMIT};
 use serde::Serialize;
 use serde_json::Value;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -30,6 +31,7 @@ pub(super) struct Targets {
     pub catalog: String,
     pub configured: Arc<[ProbeTarget]>,
     methods: Vec<String>,
+    active_flows: Vec<AtomicUsize>,
     resolver: Option<Value>,
     zapret_marks: crate::routing::ZapretMarks,
     passive: bool,
@@ -102,6 +104,11 @@ impl Targets {
             catalog: group.catalog.to_owned(),
             configured,
             methods: group.methods.to_vec(),
+            active_flows: if group.balance == BalanceMode::Distribution {
+                group.methods.iter().map(|_| AtomicUsize::new(0)).collect()
+            } else {
+                Vec::new()
+            },
             resolver: group.resolver.cloned(),
             zapret_marks: group.zapret_marks.clone(),
             passive: group.passive,
@@ -185,18 +192,36 @@ impl Targets {
             .or_else(|| (!self.kill_switch).then_some("direct"))
     }
 
-    pub fn next_method(&self) -> Option<&str> {
+    fn eligible(&self, observed: &Observed, index: usize, tcp: bool, now: Instant) -> bool {
+        if self.balance != BalanceMode::Distribution {
+            return observed.selection.available(index);
+        }
+        let method = &self.methods[index];
+        observed.selection.stable(index)
+            && (tcp || !observed.udp_handoffs.contains_key(method))
+            && !observed.traffic.failing(method, now)
+    }
+
+    pub fn next_method(&self, tcp: bool) -> Option<&str> {
         let mut observed = self.observed.lock().unwrap();
-        if self.balance == BalanceMode::RoundRobin {
+        if self.balance.uses_pool() {
             let total = self.methods.len();
-            if let Some(index) = (0..total)
+            let now = Instant::now();
+            let mut candidates = (0..total)
                 .map(|offset| (observed.next_candidate + offset) % total)
-                .find(|&index| observed.selection.available(index))
-            {
+                .filter(|&index| self.eligible(&observed, index, tcp, now));
+            let next = if self.balance == BalanceMode::Distribution {
+                // Rotate ties, including bursts whose UDP associations are still opening.
+                candidates.min_by_key(|&i| self.active_flows[i].load(Relaxed))
+            } else {
+                candidates.next()
+            };
+            if let Some(index) = next {
                 observed.next_candidate = (index + 1) % total;
                 return self.path(index);
             }
         }
+        // If every path is impaired, keep the normal single-path fallback and KillSwitch.
         self.path(observed.selection.selected)
     }
 
@@ -209,6 +234,11 @@ impl Targets {
             return self.path(index);
         }
         self.path(selection.selected)
+    }
+
+    pub fn tcp_reserve_available(&self, index: usize) -> bool {
+        self.balance != BalanceMode::Distribution
+            || self.eligible(&self.observed.lock().unwrap(), index, true, Instant::now())
     }
 
     pub fn confirmed_tcp_reserve(
@@ -226,6 +256,7 @@ impl Targets {
             &observed.measurements
         };
         let primary = measurements.iter().find(|row| row.method == method)?;
+        let now = Instant::now();
         let (index, _) = self
             .methods
             .iter()
@@ -233,14 +264,20 @@ impl Targets {
             .filter(|(index, id)| {
                 id.as_str() != method
                     && id.as_str() != "direct"
-                    && observed.selection.available(*index)
+                    && self.eligible(&observed, *index, true, now)
                     && eligible(id)
             })
             .filter_map(|(index, id)| {
                 let row = measurements.iter().find(|row| row.method == *id)?;
                 (!row.stale && row.clean()).then_some((index, row))
             })
-            .min_by_key(|(index, row)| observed.selection.rank(*index, row, self.balance))?;
+            .min_by_key(|(index, row)| {
+                if self.balance == BalanceMode::Distribution {
+                    self.active_flows[*index].load(Relaxed) as u64
+                } else {
+                    observed.selection.rank(*index, row, self.balance)
+                }
+            })?;
         let wait = primary.latency_ms.map_or(FAILOVER_CONNECT_WAIT, |latency| {
             Duration::from_millis(latency.saturating_mul(2)).max(FAILOVER_CONNECT_WAIT)
         });
@@ -253,10 +290,11 @@ impl Targets {
         eligible: impl Fn(&str) -> bool,
     ) -> Option<(&str, Duration)> {
         let observed = self.observed.lock().unwrap();
+        let now = Instant::now();
         let (_, reserve) = self.methods.iter().enumerate().find(|(index, id)| {
             id.as_str() != method
                 && id.as_str() != "direct"
-                && observed.selection.available(*index)
+                && self.eligible(&observed, *index, true, now)
                 && eligible(id)
                 && (!self.passive || !observed.clients.has_recent_probe(id))
                 && observed
@@ -325,7 +363,9 @@ impl Targets {
         self.methods
             .iter()
             .position(|id| id == method)
-            .is_none_or(|index| self.observed.lock().unwrap().selection.available(index))
+            .is_none_or(|index| {
+                self.eligible(&self.observed.lock().unwrap(), index, false, Instant::now())
+            })
     }
 
     pub fn begin_udp_check(
@@ -502,12 +542,34 @@ impl Targets {
 
     pub fn measurement_status(&self) -> ProbeStatus<'_> {
         let observed = self.observed.lock().unwrap();
-        let selected = self.path(observed.selection.selected);
-        let measurements = if self.passive {
+        let mut selected = self.path(observed.selection.selected);
+        let mut measurements = if self.passive {
             observed.clients.status(selected)
         } else {
             observed.measurements.clone()
         };
+        let now = Instant::now();
+        let mut traffic = observed.traffic.status(now);
+        if self.balance == BalanceMode::Distribution {
+            // LuCI reads both sets of rows and uses selected as the fallback
+            // when no pool member is eligible. Reporting must not advance ties.
+            let members: BTreeSet<_> = (0..self.methods.len())
+                .filter(|&i| self.eligible(&observed, i, true, now))
+                .map(|i| self.methods[i].as_str())
+                .collect();
+            if !members.is_empty() && selected.is_none_or(|id| !members.contains(id)) {
+                selected = self
+                    .methods
+                    .iter()
+                    .map(String::as_str)
+                    .find(|id| members.contains(id));
+            }
+            for row in measurements.iter_mut().chain(&mut traffic) {
+                if row.method != "direct" {
+                    row.unavailable = !members.contains(row.method.as_str());
+                }
+            }
+        }
         ProbeStatus {
             catalog: &self.catalog,
             methods: &self.methods,
@@ -517,9 +579,9 @@ impl Targets {
                 self.selected_targets(&observed).is_empty()
             },
             selected,
-            balanced: self.balance == BalanceMode::RoundRobin,
+            balanced: self.balance.uses_pool(),
             measurements,
-            traffic: observed.traffic.status(std::time::Instant::now()),
+            traffic,
             udp_reserves: observed
                 .udp_handoffs
                 .iter()
@@ -728,24 +790,96 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rotates_between_available_paths() {
-        let methods = ["sub--a".to_owned(), "sub--b".to_owned(), "other".to_owned()];
-        let pool = Targets::new(
+    fn pool(methods: &[String], balance: BalanceMode) -> Arc<Targets> {
+        Arc::new(Targets::new(
             &ProbeGroup {
                 id: "pool",
                 catalog: "rule",
-                methods: &methods,
+                methods,
                 resolver: None,
                 zapret_marks: &Default::default(),
                 passive: false,
                 single: false,
                 kill_switch: true,
-                balance: BalanceMode::RoundRobin,
+                balance,
             },
             Arc::from([]),
+        ))
+    }
+
+    #[test]
+    fn distribution_counts_live_flows_and_releases_cancelled_attempts() {
+        let methods = ["sub--a", "sub--b", "other"].map(str::to_owned);
+        let group = pool(&methods, BalanceMode::Distribution);
+        let next = || group.next_method(true).unwrap();
+        let active = (0..6)
+            .map(|_| Traffic::new(Some(&group), next()).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            group
+                .active_flows
+                .iter()
+                .map(|n| n.load(Relaxed))
+                .collect::<Vec<_>>(),
+            [2, 2, 2]
         );
-        let next = || pool.next_method().unwrap();
+        assert!(group.measurement_status().balanced);
+        drop(active);
+        let first = Traffic::new(Some(&group), next()).unwrap();
+        let second = Traffic::new(Some(&group), next()).unwrap();
+        assert_eq!(next(), "other");
+        assert_eq!(next(), "other");
+        drop(second);
+        assert_eq!(next(), "sub--b");
+        assert_eq!(group.retained_method("sub--a"), Some("sub--a"));
+        drop(first);
+        assert!(group.active_flows.iter().all(|n| n.load(Relaxed) == 0));
+    }
+
+    #[test]
+    fn distribution_uses_one_fallback_during_shared_loss_and_respects_kill_switch() {
+        let group = pool(&["a".into(), "b".into()], BalanceMode::Distribution);
+        let check = |losses: [u8; 2]| {
+            let mut rows = losses.map(|failed| {
+                let mut row = Measurement::new(String::new());
+                row.attempts = 4;
+                row.failed = failed;
+                row
+            });
+            let selection = &mut group.observed.lock().unwrap().selection;
+            let round = selection.observe(&mut rows, group.balance);
+            selection.apply(round, &rows, 4, false, group.kill_switch, || false);
+        };
+        check([2, 1]);
+        assert_eq!(group.next_method(true), Some("b"));
+        assert_eq!(group.next_method(false), Some("b"));
+        for _ in 0..2 {
+            check([4, 4]);
+        }
+        assert_eq!(group.next_method(true), None);
+        assert_eq!(group.next_method(false), None);
+        for _ in 0..2 {
+            check([0, 0]);
+        }
+        assert_eq!(group.next_method(true), Some("a"));
+        assert_eq!(group.next_method(false), Some("b"));
+    }
+
+    #[test]
+    fn distribution_skips_failed_udp_paths_only_for_udp() {
+        let methods = ["a", "b", "c"].map(str::to_owned);
+        let group = pool(&methods, BalanceMode::Distribution);
+        group.publish_udp_handoff("a", "b", Instant::now());
+        let udp = || group.next_method(false).unwrap();
+        assert_eq!([udp(), udp(), udp(), udp()], ["b", "c", "b", "c"]);
+        assert_eq!(group.next_method(true), Some("a"));
+    }
+
+    #[test]
+    fn rotates_between_available_paths() {
+        let methods = ["sub--a".to_owned(), "sub--b".to_owned(), "other".to_owned()];
+        let pool = pool(&methods, BalanceMode::RoundRobin);
+        let next = || pool.next_method(true).unwrap();
         assert_eq!(
             [next(), next(), next(), next()],
             ["sub--a", "sub--b", "other", "sub--a"]

@@ -127,8 +127,9 @@ fn retry_route(state: &RuntimePlan, request: &TcpDial, primary: &str) -> Option<
         .or_else(|| {
             candidates
                 .iter()
-                .find(|id| eligible(id))
-                .map(String::as_str)
+                .enumerate()
+                .find(|(i, id)| eligible(id) && group.is_none_or(|g| g.tcp_reserve_available(*i)))
+                .map(|(_, id)| id.as_str())
         })?;
     Some(Route {
         method: method.to_owned(),

@@ -3,6 +3,7 @@ use crate::routing::ProbeTarget;
 use crate::runtime::snapshot::RuntimePlan;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
 const WINDOW: Duration = Duration::from_secs(60);
@@ -18,6 +19,18 @@ struct Sample {
 }
 
 impl Recent {
+    // IP-only targets can leave the active checks unconfirmed. Give repeated
+    // client failures two probe intervals to clear before trying this path again.
+    pub(super) fn failing(&self, method: &str, now: Instant) -> bool {
+        self.0.get(method).is_some_and(|samples| {
+            samples.len() >= 2
+                && samples.iter().rev().take(2).all(|s| {
+                    s.failed
+                        && now.saturating_duration_since(s.at) < 2 * super::active::BALANCE_INTERVAL
+                })
+        })
+    }
+
     fn record(&mut self, method: &str, at: Instant, elapsed: Duration, failed: bool) {
         let queue = self.0.entry(method.to_owned()).or_default();
         if queue.len() == MAX_SAMPLES {
@@ -59,16 +72,34 @@ impl Recent {
 
 pub(in crate::runtime) struct Traffic {
     group: Arc<Targets>,
-    method: String,
+    index: usize,
+}
+
+// The observer follows the TCP attempt or UDP association through completion,
+// cancellation and handoff. Probe connections never acquire an observer.
+impl Drop for Traffic {
+    fn drop(&mut self) {
+        if let Some(count) = self.group.active_flows.get(self.index) {
+            count.fetch_sub(1, Relaxed);
+        }
+    }
 }
 
 impl Traffic {
     pub fn new(group: Option<&Arc<Targets>>, method: &str) -> Option<Self> {
-        let group = group.filter(|group| group.methods.iter().any(|entry| entry == method))?;
+        let group = group?;
+        let index = group.methods.iter().position(|entry| entry == method)?;
+        if let Some(count) = group.active_flows.get(index) {
+            count.fetch_add(1, Relaxed);
+        }
         Some(Self {
             group: group.clone(),
-            method: method.to_owned(),
+            index,
         })
+    }
+
+    fn method(&self) -> &str {
+        &self.group.methods[self.index]
     }
 
     pub fn record(&self, state: &RuntimePlan, started: Instant, failed: bool) {
@@ -76,7 +107,7 @@ impl Traffic {
             let mut observed = self.group.observed.lock().unwrap();
             let now = Instant::now();
             observed.traffic.record(
-                &self.method,
+                self.method(),
                 now,
                 now.saturating_duration_since(started),
                 failed,
@@ -85,12 +116,12 @@ impl Traffic {
     }
 
     pub fn request_active_check(&self, state: &RuntimePlan) {
-        self.group.request_active_check(state, &self.method);
+        self.group.request_active_check(state, self.method());
     }
 
     pub fn request_active_tcp_check(&self, state: &RuntimePlan, target: Option<ProbeTarget>) {
         self.group
-            .request_active_check_for(state, &self.method, target);
+            .request_active_check_for(state, self.method(), target);
     }
 
     pub fn active_checks_enabled(&self) -> bool {
@@ -105,6 +136,20 @@ impl Traffic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_client_failures_expire_or_clear_on_success() {
+        let now = Instant::now();
+        let mut recent = Recent::default();
+        recent.record("a", now, Duration::ZERO, true);
+        assert!(!recent.failing("a", now));
+        recent.record("a", now, Duration::ZERO, true);
+        assert!(recent.failing("a", now));
+        assert!(!recent.failing("b", now));
+        assert!(!recent.failing("a", now + 2 * super::super::active::BALANCE_INTERVAL));
+        recent.record("a", now, Duration::ZERO, false);
+        assert!(!recent.failing("a", now));
+    }
 
     #[test]
     fn keeps_last_client_window_until_new_outcomes_arrive() {

@@ -32,7 +32,7 @@ async function exercise(phase) {
             finish: message => messages.push(message),
             end() {}
         })},
-        display: {group: () => []}, proxyCard: {button: (_icon, _label, click) => node('button', {click})},
+        display: {group: () => []}, proxyCard: {symbol: () => node('span')},
         window: {crypto: null}, rpc: {declare: ({method}) => (...args) => {
             if (method === 'job_submit') {
                 assert.equal(args[0], 'apply');
@@ -63,6 +63,7 @@ async function exercise(phase) {
     apply.attrs.click();
     assert.equal(apply.disabled, true);
     assert.equal(locked, true);
+    assert.equal(page.catalogs.inert, true);
     assert.deepEqual(events, ['submit']);
     accept({job});
     await new Promise(setImmediate);
@@ -71,7 +72,7 @@ async function exercise(phase) {
     if (phase === 'applied') {
         assert.equal(locked, true);
         assert.equal(apply.disabled, true);
-        assert.deepEqual(events, ['submit', 'draw:true', 'reload']);
+        assert.deepEqual(events, ['submit', 'reload']);
         assert.match(messages.at(-1), /Обновляем список правил/);
         assert.doesNotMatch(page.actions.textContent, /Обновляем|Настройки применены/);
         reload(false);
@@ -88,13 +89,14 @@ async function exercise(phase) {
     } else {
         assert.equal(locked, false);
         assert.equal(apply.disabled, false);
-        assert.deepEqual(events, ['submit', 'draw:true', 'draw:false']);
+        assert.deepEqual(events, ['submit']);
         assert.match(messages.at(-1), /Действие отклонено/);
     }
+    assert.equal(page.catalogs.inert, false);
 }
 
 (async () => {
     await exercise('applied');
     await exercise('rejected');
-    console.log('Distribution keeps progress, retry and result in the dialog and reloads without resubmitting.');
+    console.log('Routing locks the cards during apply and retries the reload without resubmitting.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
