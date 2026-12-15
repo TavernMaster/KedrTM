@@ -29,9 +29,10 @@ const proxyStopTest = process.argv.includes('--proxy-stop');
 const ruleProxySwitchTest = process.argv.includes('--rule-proxy-switch');
 const uxResponseTest = process.argv.includes('--ux-response');
 const routeRedrawTest = process.argv.includes('--route-redraw');
+const ruleToolsTest = process.argv.includes('--rule-tools');
 const labContainer = process.env.KEDRTM_LAB_CONTAINER || 'kedrtm-arm64-qa';
 if (!/^kedrtm-arm64-qa(?:-[a-z0-9-]+)?$/.test(labContainer)) throw Error('Invalid disposable guest');
-if ((rustTransition || rustFresh || modulesTest || uxResponseTest || routeRedrawTest || (coreLimitTest || proxyStopTest || ruleProxySwitchTest) && !home) && (home || execFileSync('docker', ['inspect', '-f',
+if ((rustTransition || rustFresh || modulesTest || uxResponseTest || routeRedrawTest || ruleToolsTest || (coreLimitTest || proxyStopTest || ruleProxySwitchTest) && !home) && (home || execFileSync('docker', ['inspect', '-f',
   '{{.State.Status}} {{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}}', labContainer],
   { encoding: 'utf8', timeout: 5000 }).trim() !== 'running none 0')) throw Error('Rust package QA requires an isolated guest');
 const reportSuffix = process.env.KEDRTM_LAB_REPORT_SUFFIX || '';
@@ -217,6 +218,15 @@ let ws, session;
   console.log('Lab UI: opening installed LuCI');
   await call('Page.navigate', { url: base + '/cgi-bin/luci/admin/services/KedrTM' });
   const checkRouteRedraw = require('./qa-route-redraw.cjs');
+  if (ruleToolsTest) {
+    await until("!!document.querySelector('.kedrtm-add-method')", 'Proxies tab');
+    const tools = {evaluate, until, wait, setFixture(value) { methodFixture = value; }};
+    const icons = await require('./qa-icon-feedback.cjs')(tools);
+    const rules = await require('./qa-rule-tools.cjs')(tools);
+    if (errors.length) throw Error(JSON.stringify(errors));
+    console.log(JSON.stringify({icons, rules, errors}));
+    return;
+  }
   if (routeRedrawTest || uxResponseTest) {
     await until("!!document.querySelector('.kedrtm-add-method')", 'Proxies tab');
     const routeRedraw = await checkRouteRedraw({evaluate, setFixture(value) { pingFixture = value; },

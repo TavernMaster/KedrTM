@@ -139,19 +139,19 @@ fn add_journal(payload: &mut Payload, manager: &Path) -> Result<()> {
     let panel = manager.join("../router-panel/luci/generated");
     let dest = format!("{RESOURCE}routermanager/journal");
     for (source, name) in [
-        ("app_v3.js", "app_v1.js"),
+        ("app_v3.js", "app_v2.js"),
         ("dashboard_v2.html", "dashboard_v1.html"),
     ] {
         payload.source(&panel.join(source), &format!("{dest}/{name}"), 0o644)?;
     }
     payload.source(
         &journal.join("luci/connections.js"),
-        &format!("{dest}/connections_v1.js"),
+        &format!("{dest}/connections_v2.js"),
         0o644,
     )?;
     let mut css = normalized_text(&panel.join("style_v2.css"))?;
     css.push_str(&normalized_text(&journal.join("luci/journal.css"))?);
-    payload.add(&format!("{dest}/style_v1.css"), css.into_bytes(), 0o644)?;
+    payload.add(&format!("{dest}/style_v2.css"), css.into_bytes(), 0o644)?;
     for (source, path, mode) in [
         (
             "init/kedrtm-journal",

@@ -268,7 +268,7 @@ return view.extend({
             { id: 'vpn', label: 'XRay-Server', page: vpn, module: 'vpn' },
             { id: 'dns', slug: 'settings', label: _('Настройки'), page: dnsSettings },
             { id: 'connections', slug: 'journal', label: _('Журнал'), module: 'journal',
-                loadPage: () => L.require('routermanager.journal.connections_v1') }
+                loadPage: () => L.require('routermanager.journal.connections_v2') }
         ];
         const bar = E('div', {class: 'kedrtm-tab-list', role: 'tablist'});
         const navigation = E('div', {class: 'kedrtm-tabs'}, bar);
@@ -451,6 +451,8 @@ return view.extend({
                     });
                 } else if (tab === rules) rendered = page.render(data, {rule: ruleId, onRuleChange: ruleChanged,
                     onSaveProgress: lockRouteNavigation});
+                else if (tab === journal) rendered = page.render(data, tab.failureFilter,
+                    (cell, row) => ownCatalog.journalAction(cell, row, () => rules.container.firstElementChild));
                 else rendered = page.render(data, tab.failureFilter);
                 tab.container.replaceChildren(rendered);
                 tab.loaded = true;

@@ -2,7 +2,7 @@
 'require baseclass';
 'require rpc';
 'require request';
-'require routermanager.journal.app_v1 as panel';
+'require routermanager.journal.app_v2 as panel';
 
 const query = rpc.declare({
     object: 'luci.kedrtm-journal',
@@ -17,7 +17,7 @@ return baseclass.extend({
     load: function() {
         return request.get(L.resource('routermanager/journal/dashboard_v1.html'));
     },
-    render: function(response, initialFilter) {
+    render: function(response, initialFilter, decorateDestination) {
         const root = E('div', { 'class': 'router-panel' });
         root.innerHTML = response.text();
         const controls = root.querySelector('.panel-header .top-actions');
@@ -25,7 +25,7 @@ return baseclass.extend({
             controls.classList.add('kedrtm-journal-actions');
             root.tabActions = controls;
         }
-        const style = E('link', { rel: 'stylesheet', href: L.resource('routermanager/journal/style_v1.css') });
+        const style = E('link', { rel: 'stylesheet', href: L.resource('routermanager/journal/style_v2.css') });
         const failures = E('section', {class: 'kedrtm-journal-probe-failures'});
         root.prepend(style, failures);
         let filter, started = false;
@@ -58,9 +58,7 @@ return baseclass.extend({
                     dns: _('DNS клиентского соединения'),
                     tcp_connect: _('Открытие клиентского TCP-соединения'),
                     first_response_timeout: _('Таймаут первого ответа клиенту'),
-                    tls_response_timeout: _('Таймаут ответа на TLS ClientHello'),
                     first_response_closed: _('Клиентское соединение закрыто до первого ответа'),
-                    tcp_stream: _('Ошибка установленного TCP-соединения'),
                     reserve_check: _('Проверка пути к адресу клиента')
                 };
                 if (rows.length) {
@@ -91,7 +89,7 @@ return baseclass.extend({
             };
         };
         requestAnimationFrame(function() {
-            panel.start(root, transport, controls);
+            panel.start(root, transport, controls, decorateDestination);
             started = true;
             if (filter) selectFailed();
         });

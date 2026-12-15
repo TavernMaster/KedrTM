@@ -15,7 +15,7 @@ const app = fs.readFileSync(path.join(base,'web/app.js'),'utf8')
   .replace('fetch(`/api/${state.tab}?${parameters()}`,{signal:state.controller.signal})', 'transport(state.tab,parameters())')
   .replace('fetch(`/api/${state.tab}?${parameters(true)}`)', 'transport(state.tab,parameters(true))');
 if (app.includes('fetch(')) throw Error('Unconverted HTTP request');
-const appModule = "'use strict';\n'require baseclass';\nreturn baseclass.extend({start:function(root,transport,controls){\n"+app+"\n}});\n";
+const appModule = "'use strict';\n'require baseclass';\nreturn baseclass.extend({start:function(root,transport,controls,decorateDestination){\n"+app+"\n}});\n";
 fs.writeFileSync(path.join(output,'app_v3.js'), appModule);
 function scope(css) {
   let output='', cursor=0;

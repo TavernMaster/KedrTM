@@ -65,6 +65,68 @@ fn distribution_is_opt_in_and_reset_restores_the_original_assignment() {
 }
 
 #[test]
+fn journal_append_preserves_addresses_and_rejects_stale_previews() {
+    let work = tempfile::tempdir().unwrap();
+    let file = work.path().join("policy.json");
+    let settings = write_controller(work.path(), &file);
+    let mut policy = sample();
+    policy["catalogs"] = json!([]);
+    policy["assignments"] = json!([]);
+    fs::write(&file, payload(&policy)).unwrap();
+    let rpc = |method: &str, request: Value| {
+        unframed(
+            command("luci-rpc").arg(&settings).args(["call", method]),
+            &[request],
+        )
+    };
+    let save = |action: &str, args: &Value, revision: &Value, token: &str| {
+        let job = rpc(
+            "job_submit",
+            json!({"action":action,"revision":revision,
+            "arguments":args.to_string(),"apply":false,"token":token.repeat(32)}),
+        );
+        assert!(job["job"].is_string(), "{job}");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = rpc("job_status", json!({"job":job["job"]}));
+            if status["running"] == false {
+                assert_eq!(status["phase"], "saved", "{status}");
+                break;
+            }
+            assert!(Instant::now() < deadline, "{status}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let id = "list_journal";
+    save(
+        "rule_create",
+        &json!({"id":id,"label":"Journal","field":"mixed",
+        "text":"keep.example\n192.0.2.0/24"}),
+        &json!(sha(&payload(&policy))),
+        "a",
+    );
+    let read = || rpc("rule_read", json!({"id":id}));
+    let detail = read();
+    let edit = json!({"id":id, "revision":detail["revision"], "operation":"user_addresses",
+        "field":"mixed", "value":"keep.example\n192.0.2.0/24\n=www.example", "rule_index":-1});
+    let preview = rpc("rule_preview", edit.clone());
+    assert_eq!(
+        preview["policy_revision"], detail["policy_revision"],
+        "{preview}"
+    );
+    save("rule_edit", &edit, &preview["policy_revision"], "b");
+    assert_eq!(
+        read()["user_rules"],
+        json!([
+            {"domain":["www.example"]},{"domain_suffix":["keep.example"]},{"ip_cidr":["192.0.2.0/24"]}
+        ])
+    );
+    assert!(rpc("rule_preview", edit)["error"].is_string());
+    let current: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(current["assignments"], policy["assignments"]);
+}
+
+#[test]
 fn adds_replaces_and_resets_icons_independently_of_routing() {
     const ICON: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
     const REPLACEMENT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4L6/3HwAFuQJMzAlEBQAAAABJRU5ErkJggg==";

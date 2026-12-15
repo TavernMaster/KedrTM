@@ -17,7 +17,7 @@ return view.extend({
     load: function() {
         return request.get(L.resource('routerpanel/dashboard_v2.html'));
     },
-    render: function(response, initialFilter) {
+    render: function(response, initialFilter, decorateDestination) {
         const root = E('div', { 'class': 'router-panel' });
         root.innerHTML = response.text();
         const controls = root.querySelector('.panel-header .top-actions');
@@ -89,7 +89,7 @@ return view.extend({
             };
         };
         requestAnimationFrame(function() {
-            panel.start(root, transport, controls);
+            panel.start(root, transport, controls, decorateDestination);
             started = true;
             if (filter) selectFailed();
         });

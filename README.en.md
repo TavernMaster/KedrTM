@@ -32,6 +32,12 @@ SVG, WebP or PNG file, or enter a website URL and click **Load favicon**.
 Check the preview and click **Save**. The router fetches icons from public
 HTTP or HTTPS sites and stores only a 48 × 48 PNG copy in the settings.
 
+In the **Journal**, click **+** next to a connection or DNS query. Choose
+a domain or IP, find the rule and click **Add**. Domains match exactly
+(`=example.com`) unless you select **Include subdomains**. Temporary FakeIP
+addresses are excluded. Entries go into **My addresses** and survive source
+updates. The editor keeps a blank line at the bottom as you type or paste.
+
 On the **Proxies** tab, VLESS subscriptions refresh every 24 hours. Use
 **Refresh subscription** on the card to check immediately. After a download
 failure, KedrTM keeps the current server list and retries in an hour. If saved
