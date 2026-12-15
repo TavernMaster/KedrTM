@@ -1,6 +1,6 @@
 {
   "project": "clash-rs",
-  "source": "https://github.com/Watfaq/clash-rs.git",
+  "source": "https://github.com/oxi-proxy/clash-rs.git",
   "tag": "v0.10.12",
   "commit": "2f62452678211746348b97e72fee0e78b8dc1b40",
   "cargo_lock_sha256": "260fc3d2da143a8286411468fec5e4b893c0217504d6dbeee448df0a71b58635",
