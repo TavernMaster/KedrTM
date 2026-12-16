@@ -59,6 +59,8 @@ pub(super) struct Decision<'a> {
     #[serde(skip)]
     pub probe_group: Option<&'a str>,
     #[serde(skip)]
+    pub auto_quic: bool,
+    #[serde(skip)]
     zapret_marks: Option<&'a ZapretMarks>,
 }
 
@@ -125,6 +127,8 @@ struct RouteRule {
     action: Action,
     resolver: Option<Value>,
     probe_group: Option<String>,
+    auto_balance: bool,
+    auto_quic: bool,
     zapret_marks: ZapretMarks,
 }
 
@@ -138,6 +142,7 @@ pub(super) struct ProbeGroup<'a> {
     pub single: bool,
     pub kill_switch: bool,
     pub balance: BalanceMode,
+    pub auto_balance: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -249,6 +254,9 @@ impl Assignment<'_> {
             action,
             resolver,
             probe_group,
+            auto_balance: self.row.get("balance_mode").is_none(),
+            auto_quic: network != Some(Network::Tcp)
+                && crate::policy::quic_mode(self.row) == "auto",
             zapret_marks,
         }
     }
@@ -278,7 +286,7 @@ impl Assignment<'_> {
             .as_array()
             .filter(|ids| !ids.is_empty());
         let paused = |id: &str| disabled.is_some_and(|ids| ids.iter().any(|value| value == id));
-        if self.row["force_tcp"] == true
+        if crate::policy::quic_mode(self.row) == "off"
             && self.network != Some(Network::Tcp)
             && (self.id != "direct" || chain.is_some())
         {
@@ -641,6 +649,7 @@ impl Plan {
             };
             Some(ProbeGroup {
                 id,
+                auto_balance: rule.auto_balance && methods.len() > 1,
                 catalog: &rule.catalog,
                 methods,
                 resolver: rule.resolver.as_ref(),
@@ -684,6 +693,8 @@ impl Plan {
                 left.catalog == right.catalog
                     && left.filter == right.filter
                     && left.action == right.action
+                    && left.auto_balance == right.auto_balance
+                    && (network == Network::Tcp || left.auto_quic == right.auto_quic)
                     && left.resolver == right.resolver
                     && (network == Network::Udp || left.zapret_marks == right.zapret_marks)
                     && left.probe_group == right.probe_group
@@ -832,6 +843,7 @@ fn default_decision(action: &Action) -> Decision<'_> {
         action,
         resolver: None,
         probe_group: None,
+        auto_quic: false,
         zapret_marks: None,
     }
 }
@@ -844,6 +856,7 @@ fn rule_decision(rule: Option<&RouteRule>, network: Network) -> Decision<'_> {
             action: &rule.action,
             resolver: rule.resolver.as_ref(),
             probe_group: rule.probe_group.as_deref(),
+            auto_quic: network == Network::Udp && rule.auto_quic,
             zapret_marks: (network == Network::Tcp).then_some(&rule.zapret_marks),
         },
     )

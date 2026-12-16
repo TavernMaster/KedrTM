@@ -32,6 +32,7 @@ use tokio::task::JoinSet;
 use tokio::time::{self, Instant};
 
 mod discord;
+mod quic;
 
 const MAX_WIRE: usize = 65535;
 const BASE_SESSIONS: usize = 256;
@@ -822,15 +823,18 @@ async fn transfer(
         }
     };
     let mut matching = None;
-    let mut selection = select_udp_route(state, &flow, None, &mut matching)?;
+    let mut selection = select_udp_route(state, &target, &flow, None, &mut matching)?;
     let mut active = None;
     let mut outgoing = Vec::with_capacity(SEND_BATCH);
     let mut replies = ReplySender::new(reply, key, &state.udp_limits)?;
-    if selection.1.is_some() {
+    if selection.1.is_some() || target.port() == 443 {
         if !next_batch(&mut input, &mut outgoing).await {
             return Ok(());
         }
-        let first = &outgoing[0];
+        quic::filter(state, &target, &flow, &mut matching, &mut outgoing);
+        let Some(first) = outgoing.first() else {
+            return Err(rejected());
+        };
         if discord::is_discovery(&first.data) {
             let deadline = Instant::now() + super::HANDSHAKE;
             while let Some(route) = &selection.0 {
@@ -855,7 +859,7 @@ async fn transfer(
                     outgoing.remove(0);
                     break;
                 }
-                selection = select_udp_route(state, &flow, None, &mut matching)?;
+                selection = select_udp_route(state, &target, &flow, None, &mut matching)?;
             }
         }
     }
@@ -865,6 +869,8 @@ async fn transfer(
         .filter(|_| active.is_none())
         .map(|route| open(route, None, false, matching));
     let mut udp_check: Option<Pin<Box<dyn Future<Output = Option<Instant>> + Send + '_>>> = None;
+    let mut quic_check: Option<Pin<Box<dyn Future<Output = ()> + Send + '_>>> = None;
+    let mut quic_key = None;
     let mut send_during_open = false;
     let mut handoff_retry: Option<(Instant, Duration)> = None;
     let mut buffer = vec![0; MAX_WIRE];
@@ -901,7 +907,7 @@ async fn transfer(
                 let previous = active.as_ref().map(|session| &session.route);
                 let reference = active.as_ref().map(|session| (&session.route, session.voice_discovered))
                     .or_else(|| opening.as_ref().map(|attempt| (&attempt.requested, false)));
-                let (next, probe, allowed) = select_udp_route(state, &flow, reference, &mut matching)?;
+                let (next, probe, allowed) = select_udp_route(state, &target, &flow, reference, &mut matching)?;
                 retiring.limit_revoked(|route| fallback_allowed(state, &flow, route, matching));
                 probe_changes = probe;
                 send_during_open = previous.is_some() && allowed;
@@ -940,7 +946,7 @@ async fn transfer(
                 // The opening and a policy notification can become ready in the same poll.
                 let reference = active.as_ref().map(|session| (&session.route, session.voice_discovered))
                     .unwrap_or((&requested, false));
-                let (next, probe, allowed) = select_udp_route(state, &flow, Some(reference), &mut matching)?;
+                let (next, probe, allowed) = select_udp_route(state, &target, &flow, Some(reference), &mut matching)?;
                 probe_changes = probe;
                 send_during_open = previous.is_some() && allowed;
                 let Some(next) = next else {
@@ -996,7 +1002,14 @@ async fn transfer(
                     retiring.add(old, &state.udp_limits.extra_retiring, allowed);
                 }
             }
+            _ = async { quic_check.as_mut().unwrap().await }, if quic_check.is_some() => {
+                quic_check = None;
+            }
             reply = retiring.receive(&state.udp_limits), if !reply_pending && !retiring.is_empty() => {
+                if reply.is_some() && let Some(key) = quic_key.take() {
+                    quic_check = None;
+                    state.stability.quic_reply(&key);
+                }
                 if let Some((payload, recorded)) = reply
                     && replies.forward(payload, recorded)?
                 {
@@ -1010,7 +1023,11 @@ async fn transfer(
                         // Application replies can arrive out of order. Let the independent
                         // check establish whether the current path still reaches the resolver.
                         let session = active.as_mut().unwrap();
-                        session.received_reply(state);
+                        if let Some(key) = quic_key.take() {
+                            quic_check = None;
+                            state.stability.quic_reply(&key);
+                        }
+                        session.received_reply(state, &target);
                         if replies.forward(&buffer[payload], session.recorded.as_ref())? {
                             answered.store(true, Relaxed);
                             idle.as_mut().reset(Instant::now() + IDLE);
@@ -1020,7 +1037,7 @@ async fn transfer(
                         udp_check = None;
                         upload_wait = None;
                         let session = active.take().unwrap();
-                        session.report_first_outcome(state, true);
+                        session.report_first_outcome(state, &target, true);
                         if let Some(recorded) = &session.recorded { recorded.failed(&error); }
                         recover(&mut opening, session, error, &mut matching);
                     }
@@ -1045,7 +1062,7 @@ async fn transfer(
                 }
                 if let Some(resolver) = session.dns_check {
                     let last_sent_at = session.last_send.unwrap_or(sent_at);
-                    udp_check = Some(Box::pin(check_udp_routes(state, &flow, session.route.clone(), resolver, matching, last_sent_at)));
+                    udp_check = Some(Box::pin(check_udp_routes(state, &target, &flow, session.route.clone(), resolver, matching, last_sent_at)));
                 }
             }
             retry_at = async { udp_check.as_mut().unwrap().await }, if udp_check.is_some() => {
@@ -1074,12 +1091,20 @@ async fn transfer(
                     continue;
                 }
                 let session = active.as_mut().unwrap();
+                let initial = quic::filter(state, &target, &flow, &mut matching, &mut outgoing);
+                if outgoing.is_empty() { continue; }
                 let mut unsent = outgoing.as_slice();
                 let result = ready.and_then(|_| session.remote.try_send(&mut unsent, session.recorded.as_deref()));
                 let sent = outgoing.len() - unsent.len();
                 if sent != 0 {
                     let now = Instant::now();
                     session.sent(now);
+                    if let Some((index, address)) = initial
+                        && index < sent && quic_check.is_none()
+                    {
+                        quic_key = Some(address.clone());
+                        quic_check = Some(Box::pin(quic::check(state, key.source, &target, &flow, address, now.into_std())));
+                    }
                     outgoing.drain(..sent);
                     upload_backoff = SendBackoff::default();
                     let timeout = if answered.load(Relaxed) { IDLE } else { UNANSWERED_IDLE };
@@ -1112,7 +1137,7 @@ async fn transfer(
                         if !outgoing.is_empty() && !session.reply_watch.answered {
                             session.reply_watch.first_sent.get_or_insert_with(Instant::now);
                         }
-                        session.report_first_outcome(state, true);
+                        session.report_first_outcome(state, &target, true);
                         if let Some(recorded) = &session.recorded { recorded.failed(&error); }
                         recover(&mut opening, session, error, &mut matching);
                     }
@@ -1153,6 +1178,7 @@ fn send_buffer_full(error: &io::Error) -> bool {
 
 fn select_udp_route(
     state: &RuntimePlan,
+    target: &Target,
     flow: &Flow,
     existing: Option<(&Route, bool)>,
     matching: &mut Option<UdpMatchCursor>,
@@ -1176,6 +1202,7 @@ fn select_udp_route(
         probes,
         false,
         existing.map(|(route, _)| route.method.as_str()),
+        probes.and_then(|g| g.preferred(&state.stability, target, |_| true)),
     );
     if let Some(route) = &mut route
         && let Some(method) = probes.and_then(|group| group.verified_udp_reserve(&route.method))
@@ -1262,6 +1289,7 @@ async fn udp_path_responds(state: &RuntimePlan, method: &str, resolver: SocketAd
 
 async fn check_udp_routes(
     state: &RuntimePlan,
+    target: &Target,
     flow: &Flow,
     route: Route,
     resolver: SocketAddr,
@@ -1355,6 +1383,13 @@ async fn check_udp_routes(
         None => return None,
     };
     state.with_current_probe(group, || {
+        group.record_path(
+            &state.stability,
+            target,
+            &route.method,
+            true,
+            last_sent_at.into_std(),
+        );
         group.publish_udp_handoff(
             &route.method,
             &reserve,
@@ -1519,19 +1554,20 @@ impl Upstream {
         self.reply_watch.sent(now);
     }
 
-    fn received_reply(&mut self, state: &RuntimePlan) {
+    fn received_reply(&mut self, state: &RuntimePlan, target: &Target) {
         if self.last_send.is_none() {
             return;
         }
-        self.report_first_outcome(state, false);
+        self.report_first_outcome(state, target, false);
         self.reply_watch.received_reply();
     }
 
-    fn report_first_outcome(&self, state: &RuntimePlan, failed: bool) {
+    fn report_first_outcome(&self, state: &RuntimePlan, target: &Target, failed: bool) {
         if let Some(sent) = self.reply_watch.first_sent
             && let Some(traffic) = &self.traffic
         {
             traffic.record(state, sent.into_std(), failed);
+            traffic.record_path(state, target, sent.into_std(), failed);
         }
     }
 }
@@ -2011,7 +2047,7 @@ async fn recover_session(
             } = decision.action
             else {
                 if matches!(decision.action, Action::Proxy { .. })
-                    && selected_route(&decision, None, false, None).as_ref() == Some(&*failed)
+                    && selected_route(&decision, None, false, None, None).as_ref() == Some(&*failed)
                     && retryable_local_session(state, target, failed, &error)
                 {
                     return retry_local_session(
@@ -2037,9 +2073,16 @@ async fn recover_session(
             }
             let direct =
                 (!kill_switch && !candidates.iter().any(|id| id == "direct")).then_some("direct");
-            let paths = candidates
-                .iter()
-                .map(String::as_str)
+            let mut paths = candidates.iter().enumerate().collect::<Vec<_>>();
+            if let Some(order) = group
+                .as_ref()
+                .and_then(|g| g.priorities(&state.stability, target))
+            {
+                paths.sort_by_key(|(index, _)| order.rank(*index));
+            }
+            let paths = paths
+                .into_iter()
+                .map(|(_, id)| id.as_str())
                 .chain(direct)
                 .filter(|&method| method != failed.method)
                 .chain(fallback_permitted(&decision, failed).then_some(failed.method.as_str()))
@@ -2161,13 +2204,13 @@ async fn open_session(
     matching: &mut Option<UdpMatchCursor>,
     deadline: Instant,
 ) -> io::Result<(Remote, Option<Recorded>)> {
+    let published = state.published_routes();
+    let decision = published.udp_decision(flow, matching);
     let recorded = state
         .journal
         .as_ref()
         .and_then(crate::journal::Recorder::active)
         .map(|journal| {
-            let published = state.published_routes();
-            let decision = published.udp_decision(flow, matching);
             journal.start(
                 key.source,
                 key.destination.ip(),
@@ -2177,6 +2220,7 @@ async fn open_session(
                 state.policy(),
             )
         });
+    let started = std::time::Instant::now();
     let result = time::timeout_at(
         deadline,
         open_remote(
@@ -2194,6 +2238,13 @@ async fn open_session(
             Ok(_) => recorded.connected(),
             Err(error) => recorded.failed(error),
         }
+    }
+    if result.as_ref().is_err_and(retryable_transport_error)
+        && let Some(group) = decision
+            .probe_group
+            .and_then(|id| published.snapshot.probes.get(id))
+    {
+        group.record_path(&state.stability, target, &route.method, true, started);
     }
     Ok((result?, recorded))
 }

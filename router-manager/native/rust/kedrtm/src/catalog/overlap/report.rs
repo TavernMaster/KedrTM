@@ -111,7 +111,7 @@ impl<'a> Analysis<'a> {
                 .unwrap_or_default()
                 .into_iter()
                 .collect();
-            let force_tcp = editor::truthy(&row["force_tcp"]);
+            let force_tcp = crate::policy::quic_mode(row) == "off";
             let rank = rank(catalog, entry).map_err(|_| invalid(ERROR))?;
             by_catalog
                 .entry(catalog)

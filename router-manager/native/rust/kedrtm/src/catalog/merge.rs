@@ -166,7 +166,7 @@ impl<'a> Plan<'a> {
 
 fn paused_chain(row: &Value) -> bool {
     row["dns"].is_null()
-        && row["force_tcp"] != true
+        && crate::policy::quic_mode(row) == "auto"
         && row["kill_switch"] != true
         && row["exclude_devices"].as_array().is_none_or(Vec::is_empty)
         && row["failover"].as_array().is_some_and(|chain| {

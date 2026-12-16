@@ -1169,7 +1169,10 @@ ubus call luci.kedrtm module_action '${payload}'
           if (id) picked = document.querySelector('[data-catalog-chain="' + CSS.escape(id) + '"]');
           picked?.querySelector('.kedrtm-rule-settings').click();
           const dialog = document.querySelector('.modal');
-          settings = !!dialog && dialog.textContent.includes('Отключить QUIC') && dialog.textContent.includes('DNS для соединений');
+          const quicMode = dialog?.querySelector('select[name=quic_mode]');
+          settings = quicMode?.value === 'auto' &&
+            Array.from(quicMode.options, option => option.textContent).join('/') === 'Авто/Выкл/Вкл' &&
+            dialog.textContent.includes('DNS для соединений');
           [...(dialog?.querySelectorAll('button') || [])].find(item=>item.textContent==='Отмена')?.click();
         }
         const source = cards.find(card => card.draggable &&

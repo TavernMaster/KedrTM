@@ -4,6 +4,7 @@ pub(crate) use dns::{client_config, dns_addresses, independent_ipv4};
 mod probe;
 mod snapshot;
 mod socks;
+mod stability;
 mod tls_retry;
 mod udp;
 mod vpn_egress;
@@ -329,6 +330,13 @@ async fn route_target(
     use hickory_proto::rr::RecordType;
 
     let target = restore_target(state, target).await?;
+    // Keep an unambiguous DNS name alongside the actual IP. Two names on a
+    // shared CDN address must not inherit each other's stability observations.
+    if let Target::Address(address) = target
+        && let Some(name) = state.dns().domain(address.ip())
+    {
+        return Ok(Target::Pinned(address, name.to_string()));
+    }
     let Target::Domain(name, port) = &target else {
         return Ok(target);
     };
@@ -342,8 +350,13 @@ async fn route_target(
         return Ok(target);
     }
     let probes = decision.probe_group.and_then(|id| snapshot.probes.get(id));
-    let Some(route) = selected_route(&decision, probes.map(Arc::as_ref), network == "tcp", None)
-    else {
+    let Some(route) = selected_route(
+        &decision,
+        probes.map(Arc::as_ref),
+        network == "tcp",
+        None,
+        probes.and_then(|g| g.preferred(&state.stability, &target, |_| true)),
+    ) else {
         return Ok(target);
     };
     let dns = state.dns();
@@ -416,6 +429,7 @@ fn route_after(state: &RuntimePlan, flow: &Flow, existing: Option<&str>) -> Opti
         probes.map(Arc::as_ref),
         flow.network == "tcp",
         existing,
+        None,
     )
 }
 
@@ -424,6 +438,7 @@ fn selected_route(
     probes: Option<&probe::Targets>,
     tcp: bool,
     existing: Option<&str>,
+    preferred: Option<&str>,
 ) -> Option<Route> {
     let method = match decision.action {
         Action::Direct => "direct",
@@ -443,8 +458,9 @@ fn selected_route(
                     {
                         Some(method)
                     }
+                    Some(method) if preferred == Some(method) => Some(method),
                     Some(method) => probes.retained_method(method),
-                    None => probes.next_method(tcp),
+                    None => preferred.or_else(|| probes.next_method(tcp)),
                 }
             } else {
                 candidates
@@ -624,11 +640,12 @@ impl TcpDial {
             group.observe(target);
         }
         let record = |method: &str| self.record(state, decision, method);
+        let preferred = group.and_then(|g| g.preferred(&state.stability, target, |_| true));
         let Some(Route {
             method,
             resolver,
             zapret_mark,
-        }) = selected_route(decision, group.map(Arc::as_ref), true, None)
+        }) = selected_route(decision, group.map(Arc::as_ref), true, None, preferred)
         else {
             let error = io::Error::new(io::ErrorKind::PermissionDenied, "TCP destination rejected");
             if let Some(recorded) = record("reject") {
@@ -688,7 +705,9 @@ impl TcpDial {
         };
         let (outbound, promoted, retry_transport) = {
             let reserves = Mutex::new(TcpReserves::default());
-            let replacement = wait_for_tcp_replacement(state, group, &method, |_| true);
+            let replacement = wait_for_tcp_replacement(state, group, &method, |_| {
+                preferred.is_none() || group.is_some_and(|g| !g.can_drain_on(&method))
+            });
             let reserve =
                 dial_tcp_reserve(state, group, flow, target, &method, decision, &reserves).fuse();
             tokio::pin!(reserve);
@@ -698,7 +717,13 @@ impl TcpDial {
                 next = replacement, if can_fallback => (
                     Err(io::Error::new(io::ErrorKind::Interrupted, "Proxy changed during TCP setup")), Some(next)
                 ),
-                Some(result) = &mut reserve, if can_fallback => return Ok(connect_reserve(result)),
+                Some(result) = &mut reserve, if can_fallback => {
+                    // A reserve completed while the primary was still stuck in CONNECT.
+                    if let Some(group) = group {
+                        group.record_path(&state.stability, target, &method, true, self.begin);
+                    }
+                    return Ok(connect_reserve(result));
+                },
             };
             if let (Some(observer), Err(error)) = (&observer, &outbound) {
                 observer.dial_failed(error);
@@ -777,19 +802,30 @@ impl TcpDial {
                 ..
             } = decision.action
             {
-                let mut alternatives = candidates
+                let order = group.and_then(|g| g.priorities(&state.stability, target));
+                let mut paths = candidates
                     .iter()
                     .enumerate()
-                    .filter(|(index, _)| group.is_none_or(|g| g.tcp_reserve_available(*index)))
+                    .filter(|(index, id)| {
+                        **id != method && group.is_none_or(|g| g.tcp_reserve_available(*index))
+                    })
+                    .collect::<Vec<_>>();
+                if let Some(order) = &order {
+                    paths.sort_by_key(|(index, _)| order.rank(*index));
+                }
+                let mut alternatives = paths
+                    .into_iter()
                     .map(|(_, id)| id.as_str())
-                    .chain((!*kill_switch).then_some("direct"))
-                    .filter(|candidate| *candidate != method)
+                    .chain((!*kill_switch && method != "direct").then_some("direct"))
                     .collect::<VecDeque<_>>();
-                let preferred = promoted.filter(|id| alternatives.contains(id)).or_else(|| {
-                    group?
-                        .confirmed_tcp_reserve(&method, |_| true)
-                        .map(|(id, _)| id)
-                });
+                let learned = order.as_ref().and_then(|_| alternatives.front().copied());
+                let preferred = learned
+                    .or_else(|| promoted.filter(|id| alternatives.contains(id)))
+                    .or_else(|| {
+                        group?
+                            .confirmed_tcp_reserve(&method, |_| true)
+                            .map(|(id, _)| id)
+                    });
                 if let Some(index) = alternatives.iter().position(|id| Some(*id) == preferred) {
                     let preferred = alternatives.remove(index).unwrap();
                     alternatives.push_front(preferred);
@@ -826,7 +862,7 @@ impl TcpDial {
                         ),
                     );
                     let replacement = wait_for_tcp_replacement(state, group, candidate, |next| {
-                        alternatives.contains(&next)
+                        order.is_none() && alternatives.contains(&next)
                     });
                     let retry = tokio::select! {
                         biased;
@@ -907,6 +943,11 @@ async fn dial_tcp_reserve<'route>(
             return (!attempted.contains("direct")).then_some(("direct", DIRECT_RESERVE_WAIT));
         }
         let eligible = |id: &str| !attempted.contains(id);
+        if let Some(next) = group.preferred(&state.stability, target, |id| {
+            id != primary && id != "direct" && eligible(id)
+        }) {
+            return Some((next, socks::FAILOVER_CONNECT_WAIT));
+        }
         group
             .confirmed_tcp_reserve(primary, eligible)
             .or_else(|| group.unmeasured_tcp_reserve(primary, eligible))

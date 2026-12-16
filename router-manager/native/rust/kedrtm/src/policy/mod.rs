@@ -39,6 +39,16 @@ pub(crate) enum BalanceMode {
     Distribution,
 }
 
+pub(crate) fn quic_mode(row: &Value) -> &str {
+    row["quic_mode"]
+        .as_str()
+        .unwrap_or(if row["force_tcp"] == true {
+            "off"
+        } else {
+            "auto"
+        })
+}
+
 impl BalanceMode {
     pub fn uses_pool(self) -> bool {
         matches!(self, Self::RoundRobin | Self::Distribution)
@@ -196,7 +206,8 @@ pub(crate) fn mask_module_methods(
                 }
             }
         }
-        if removed.len() == total && row["force_tcp"] == true {
+        if removed.len() == total && quic_mode(row) == "off" {
+            row.as_object_mut().unwrap().remove("quic_mode");
             row["force_tcp"] = Value::Bool(false);
         }
         row["disabled_methods"] = Value::Array(removed);
@@ -216,7 +227,7 @@ fn validate_assignments(
             .filter(|row| {
                 fields(
                     row,
-                    "catalog method network exclude_devices force_tcp dns failover kill_switch balance_mode disabled_methods zapret_strategies",
+                    "catalog method network exclude_devices force_tcp quic_mode dns failover kill_switch balance_mode disabled_methods zapret_strategies",
                 )
             })
             .ok_or("Invalid assignment")?;
@@ -240,6 +251,12 @@ fn validate_assignments(
         }
         *seen_mask |= mask;
         check_flag(row, "force_tcp", "Invalid force-TCP flag")?;
+        if let Some(mode) = row.get("quic_mode")
+            && (row.contains_key("force_tcp")
+                || !matches!(mode.as_str(), Some("auto" | "on" | "off")))
+        {
+            return Err("Invalid QUIC mode");
+        }
         if let Some(mode) = row.get("balance_mode") {
             serde_json::from_value::<BalanceMode>(mode.clone())
                 .map_err(|_| "Invalid proxy balancing mode")?;

@@ -25,10 +25,15 @@ function matchesSearch(value, terms) {
 const protocols = ['tcp', 'udp'];
 const routeLayoutFields = ['method', 'explicit', 'exclude_devices', 'dns', 'failover',
     'disabled_methods', 'zapret_strategies'];
-const routeFields = [...routeLayoutFields, 'force_tcp', 'kill_switch', 'balance_mode'];
+const routeFields = [...routeLayoutFields, 'quic_mode', 'kill_switch', 'balance_mode'];
+
+function quicMode(route) {
+    return route.quic_mode || (route.force_tcp ? 'off' : 'auto');
+}
 
 function sameRouteFields(left, right, fields = routeFields) {
-    return fields.every(name => JSON.stringify(left[name] ?? null) === JSON.stringify(right[name] ?? null));
+    return fields.every(name => name === 'quic_mode' ? quicMode(left) === quicMode(right) :
+        JSON.stringify(left[name] ?? null) === JSON.stringify(right[name] ?? null));
 }
 
 function assignedProxies(route) {
@@ -36,7 +41,7 @@ function assignedProxies(route) {
 }
 
 function hasOptions(route) {
-    return !!(route.dns || route.force_tcp || route.kill_switch || route.balance_mode || route.exclude_devices?.length);
+    return !!(route.dns || quicMode(route) !== 'auto' || route.kill_switch || route.balance_mode || route.exclude_devices?.length);
 }
 
 function button(label, click, {disabled = false, ...attrs} = {}) {
@@ -139,8 +144,8 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
         for (const {item, protocol, route} of rows) {
             const key = item.id + ':' + protocol, saved = item[protocol];
             const before = current(item, protocol);
-            const next = route.method === 'direct' && !route.failover ? {method: 'direct', explicit: false, force_tcp: false, exclude_devices: []} :
-                {...route, explicit: true, force_tcp: !!route.force_tcp};
+            const next = route.method === 'direct' && !route.failover ? {method: 'direct', explicit: false, exclude_devices: []} :
+                {...route, explicit: true};
             const disabled = assignedProxies(next).filter(id => next.disabled_methods?.includes(id));
             if (disabled.length) next.disabled_methods = disabled;
             else delete next.disabled_methods;
@@ -160,18 +165,28 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
         const removed = new Set(groups.filter(group => removedRules.has(group.id))
             .flatMap(group => group.sources.map(item => item.id)));
         const edits = [...drafts.values()].filter(({item}) => !removed.has(item.id))
-            .map(({item, protocol, explicit, method, exclude_devices, force_tcp, dns, failover, kill_switch, balance_mode, disabled_methods, zapret_strategies}) =>
+            .map(({item, protocol, explicit, method, exclude_devices, force_tcp, quic_mode, dns, failover, kill_switch, balance_mode, disabled_methods, zapret_strategies}) =>
             ({operation: 'assign', catalog: item.id, network: protocol, method: explicit ? method : null,
-                ...(explicit ? {exclude_devices, force_tcp, dns: dns ?? null, disabled_methods: disabled_methods ?? null} : {}),
+                ...(explicit && protocol === 'udp' ? {quic_mode: quicMode({force_tcp, quic_mode})} : {}),
+                ...(explicit ? {exclude_devices, dns: dns ?? null, disabled_methods: disabled_methods ?? null} : {}),
                 ...(explicit && (balance_mode || item[protocol].balance_mode) ? {balance_mode: balance_mode ?? null} : {}),
                 ...(explicit && protocol === 'tcp' && (zapret_strategies || item.tcp.zapret_strategies)
                     ? {zapret_strategies: zapret_strategies ?? null} : {}),
                 ...(failover ? {failover, kill_switch: !!kill_switch} : {})}));
+        // Preserve a shared TCP/UDP chain when only its QUIC setting changed.
+        for (const edit of edits) {
+            if (edit.network !== 'udp' || !edit.method || drafts.has(edit.catalog + ':tcp')) continue;
+            const {item, ...route} = drafts.get(edit.catalog + ':udp');
+            if (item.tcp.explicit && item.tcp.order === item.udp.order &&
+                sameRouteFields(route, item.udp, routeFields.filter(name => name !== 'quic_mode'))) {
+                delete edit.network;
+            }
+        }
         const matched = new Map();
         const combined = new Set();
         for (const edit of edits) {
-            if (!edit.failover) continue;
-            const {network, force_tcp, ...shared} = edit;
+            if (!edit.failover || !edit.network) continue;
+            const {network, quic_mode, ...shared} = edit;
             const signature = JSON.stringify(shared);
             if (!matched.has(signature)) matched.set(signature, edit);
             else {
@@ -179,7 +194,7 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
                 const udp = network === 'udp' ? edit : other;
                 combined.add(other);
                 combined.add(edit);
-                matched.set(signature, {...shared, force_tcp: udp.force_tcp});
+                matched.set(signature, {...shared, quic_mode: udp.quic_mode});
             }
         }
         return edits.filter(edit => !combined.has(edit)).concat(
@@ -245,13 +260,17 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
             devicesList.addEventListener('change', updateCount);
             updateCount();
             const devices = E('details', {class: 'kedrtm-device-exceptions'}, [summary, devicesList]);
-            const force = E('input', {type: 'checkbox', role: 'switch'});
-            force.checked = udp.length > 0 && udp.every(row => row.route.force_tcp);
-            force.indeterminate = !force.checked && udp.some(row => row.route.force_tcp);
-            let changedForce = false;
-            force.addEventListener('change', () => { changedForce = true; });
+            const modes = new Set(udp.map(row => quicMode(row.route)));
+            const quic = E('select', {name: 'quic_mode', 'aria-label': _('QUIC'),
+                title: _('Авто отключает QUIC только для адресов, где QUIC не отвечает, а HTTP/2 работает.')}, [
+                ...(modes.size > 1 ? [E('option', {value: ''}, _('Разные значения'))] : []),
+                E('option', {value: 'auto'}, _('Авто')),
+                E('option', {value: 'off'}, _('Выкл')),
+                E('option', {value: 'on'}, _('Вкл'))
+            ]);
+            quic.value = modes.size > 1 ? '' : [...modes][0] || 'auto';
             const settings = E('div', {}, [
-                udp.length ? E('label', {class: 'kedrtm-rule-switch kedrtm-switch'}, [_('Отключить QUIC'), force]) : '', dns.node, devices]);
+                udp.length ? field(_('QUIC'), quic) : '', dns.node, devices]);
             const sources = [...new Set(shared.map(row => row.item))];
             const title = networks.map(protocol => protocol.toUpperCase()).join(' / ') +
                 (sources.length < group.sources.length ? ' · ' + sources.map(display.source).join(', ') : '');
@@ -267,12 +286,12 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
                     const dnsChanged = JSON.stringify(server) !== initialDns;
                     const devicesChanged = retained.length !== excluded.size || chosen.size > 0;
                     return shared.flatMap(row => {
-                        const forceChanged = row.protocol === 'udp' && changedForce && force.checked !== !!row.route.force_tcp;
-                        if (!dnsChanged && !devicesChanged && !forceChanged) return [];
+                        const quicChanged = row.protocol === 'udp' && quic.value && quic.value !== quicMode(row.route);
+                        if (!dnsChanged && !devicesChanged && !quicChanged) return [];
                         const next = {...row.route,
                             ...(dnsChanged ? {dns: server} : {}),
                             ...(devicesChanged ? {exclude_devices} : {}),
-                            ...(forceChanged ? {force_tcp: force.checked} : {})};
+                            ...(quicChanged ? {quic_mode: quic.value} : {})};
                         if (next.method === 'direct' && !next.failover && hasOptions(next))
                             Object.assign(next, {failover: [], kill_switch: false});
                         return [{...row, route: next}];

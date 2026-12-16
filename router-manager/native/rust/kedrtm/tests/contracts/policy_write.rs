@@ -47,6 +47,44 @@ fn write_controller(root: &Path, policy_file: &Path) -> PathBuf {
 }
 
 #[test]
+fn quic_modes_roundtrip_without_changing_the_other_transport() {
+    let original = sample();
+    let edit = |policy: &Value, mode: Value| {
+        let request = json!({"policy":policy,"operation":{
+            "operation":"assign","catalog":"service","network":"udp","method":"second",
+            "quic_mode":mode
+        }});
+        framed_json(&mut command("policy-edit"), &request, &[])
+    };
+    let off = edit(&original, json!("off"));
+    assert_eq!(off["policy"]["assignments"][2]["force_tcp"], true);
+    let on = edit(&off["policy"], json!("on"));
+    let mut expected = original.clone();
+    expected["assignments"][2]["quic_mode"] = json!("on");
+    assert_eq!(on["policy"], expected);
+    assert_eq!(edit(&expected, json!("auto"))["policy"], original);
+
+    let mut shared = original.clone();
+    shared["assignments"].as_array_mut().unwrap().remove(1);
+    shared["assignments"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("network");
+    shared["assignments"][1]["quic_mode"] = json!("on");
+    let split = edit(&shared, json!("auto"));
+    assert_eq!(split["policy"]["assignments"][1]["network"], "tcp");
+    assert!(split["policy"]["assignments"][1].get("quic_mode").is_none());
+    assert_eq!(
+        split["policy"]["assignments"][2],
+        original["assignments"][2]
+    );
+
+    for mode in [json!("invalid"), json!(true), Value::Null] {
+        assert!(edit(&original, mode)["error"].is_string());
+    }
+}
+
+#[test]
 fn distribution_is_opt_in_and_reset_restores_the_original_assignment() {
     let original = sample();
     let edit = |policy: &Value, mode: Value| {

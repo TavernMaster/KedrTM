@@ -2,6 +2,7 @@ use super::{
     Action, ConnectedTcp, Route, RuntimePlan, TCP_RESERVE_ATTEMPT, TcpDial, dial_method,
     on_tcp_route, probe, retryable_transport_error, route_after, socks,
 };
+use std::collections::HashSet;
 use std::io;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -9,11 +10,18 @@ use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::time;
 
+const MAX_RESERVES: usize = 8;
 const HELLO_LIMIT: usize = 16 << 10;
 const HELLO_ASSEMBLY_WAIT: Duration = Duration::from_millis(250);
 const HANDSHAKE_RECORD: u8 = 22;
 const CLIENT_HELLO: u8 = 1;
 const EARLY_DATA: u16 = 42;
+
+#[derive(Clone, Copy)]
+enum Retry {
+    Unsent,
+    ClientHello { can_still_reply: bool },
+}
 
 pub(super) async fn prepare<'a>(
     inbound: &mut (impl AsyncRead + Unpin),
@@ -22,7 +30,7 @@ pub(super) async fn prepare<'a>(
     changes: &watch::Receiver<()>,
     request: &TcpDial,
 ) -> io::Result<()> {
-    if retry_route(state, request, &primary.3.method).is_none() {
+    if retry_route(state, request, &primary.3.method, &HashSet::new()).is_none() {
         return Ok(());
     }
 
@@ -35,10 +43,21 @@ pub(super) async fn prepare<'a>(
         &primary.3,
         async {
             let replayable = read_hello(inbound, &primary.0, &mut hello).await?;
-            let sent =
-                send_prefix(&primary.0, primary.1.as_ref(), primary.2.as_ref(), &hello).await;
+            let mut unsent = hello.as_slice();
+            let sent = send_prefix(&primary.0, primary.1.as_ref(), primary.2.as_ref(), &mut unsent).await;
             if !replayable {
-                return sent.map(|()| None);
+                // A failed first write with zero accepted bytes can still move to a
+                // new socket. Even one accepted application byte forbids replay.
+                if let Err(error) = sent {
+                    if let Some(observer) = &primary.1 {
+                        observer.dial_failed(&error);
+                    }
+                    if unsent.len() == hello.len() && !hello.is_empty() {
+                        return Ok(Some((error, Retry::Unsent)));
+                    }
+                    return Err(error);
+                }
+                return Ok(None);
             }
             let hello_sent = sent.is_ok();
             let mut client_byte = [0];
@@ -48,7 +67,7 @@ pub(super) async fn prepare<'a>(
                     reply = wait_for_byte(&primary.0) => reply,
                     read = inbound.read(&mut client_byte) => {
                         let read = read?;
-                        send_prefix(&primary.0, primary.1.as_ref(), primary.2.as_ref(), &client_byte[..read]).await?;
+                        send_prefix(&primary.0, primary.1.as_ref(), primary.2.as_ref(), &mut &client_byte[..read]).await?;
                         return Ok(None);
                     }
                 },
@@ -56,27 +75,54 @@ pub(super) async fn prepare<'a>(
             };
             Ok(reply.err().map(|error| {
                 let can_still_reply = hello_sent && error.kind() == io::ErrorKind::TimedOut;
-                (error, can_still_reply)
+                (error, Retry::ClientHello { can_still_reply })
             }))
         },
     )
     .await?;
-    let Some((error, can_still_reply)) = retry else {
+    let Some((error, retry)) = retry else {
         return Ok(());
     };
     if !retryable_transport_error(&error) {
         return Err(error);
     }
-    if let Some(observer) = &primary.1 {
-        observer.tls_attempt_failed(&error);
-    }
+    let can_still_reply = match retry {
+        Retry::Unsent => false,
+        Retry::ClientHello { can_still_reply } => {
+            if let Some(observer) = &primary.1 {
+                observer.tls_attempt_failed(&error);
+            }
+            can_still_reply
+        }
+    };
     let mut closed = (!can_still_reply).then_some(error);
-    let Some(route) = retry_route(state, request, &primary.3.method) else {
+    let Some(route) = retry_route(state, request, &primary.3.method, &HashSet::new()) else {
         return closed.map_or(Ok(()), Err);
     };
-    let reserve = try_reserve(state, request, changes.clone(), route, &hello);
+    let replay = matches!(retry, Retry::ClientHello { .. }).then(|| std::mem::take(&mut hello));
+    let primary_method = primary.3.method.clone();
+    let reserve = async {
+        let mut attempted = HashSet::new();
+        let mut next = route;
+        loop {
+            attempted.insert(next.method.clone());
+            let result =
+                try_reserve(state, request, changes.clone(), next, replay.as_deref()).await;
+            if !result.as_ref().is_err_and(retryable_transport_error)
+                || attempted.len() >= MAX_RESERVES
+            {
+                return result;
+            }
+            let Some(route) = retry_route(state, request, &primary_method, &attempted) else {
+                return result;
+            };
+            next = route;
+        }
+    };
+    let reserve = async { time::timeout(super::HANDSHAKE, reserve).await? };
     tokio::pin!(reserve);
     let mut client_byte = [0];
+    let mut buffered = false;
     let winner = loop {
         let late_reply = on_tcp_route(
             state,
@@ -92,12 +138,19 @@ pub(super) async fn prepare<'a>(
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => return Err(error),
                 Err(error) => closed = Some(error),
             },
-            read = inbound.read(&mut client_byte) => {
+            read = inbound.read(&mut client_byte), if !buffered => {
+                let read = read?;
+                // While no bytes have been sent, queued payload belongs to the
+                // same request. Leave the rest in the client socket for relay.
+                if matches!(retry, Retry::Unsent) && read != 0 {
+                    hello.push(client_byte[0]);
+                    buffered = true;
+                    continue;
+                }
                 if let Some(error) = closed {
                     return Err(error);
                 }
-                let read = read?;
-                return send_prefix(&primary.0, primary.1.as_ref(), primary.2.as_ref(), &client_byte[..read]).await;
+                return send_prefix(&primary.0, primary.1.as_ref(), primary.2.as_ref(), &mut &client_byte[..read]).await;
             }
             result = &mut reserve => break result,
         }
@@ -107,23 +160,53 @@ pub(super) async fn prepare<'a>(
             recorded.failed(&closed.unwrap_or_else(|| io::ErrorKind::TimedOut.into()));
         }
         *primary = winner;
+        if matches!(retry, Retry::Unsent) {
+            // Send application bytes only after choosing the winning connection.
+            let mut unsent = hello.as_slice();
+            let send = send_prefix(
+                &primary.0,
+                primary.1.as_ref(),
+                primary.2.as_ref(),
+                &mut unsent,
+            );
+            if let Err(error) =
+                on_tcp_route(state, &mut primary_changes, &request.flow, &primary.3, send).await
+            {
+                if let Some(observer) = &primary.1 {
+                    observer.dial_failed(&error);
+                }
+                return Err(error);
+            }
+        }
         Ok(())
     } else {
         closed.map_or(Ok(()), Err)
     }
 }
 
-fn retry_route(state: &RuntimePlan, request: &TcpDial, primary: &str) -> Option<Route> {
+fn retry_route(
+    state: &RuntimePlan,
+    request: &TcpDial,
+    primary: &str,
+    attempted: &HashSet<String>,
+) -> Option<Route> {
     let snapshot = state.committed();
     let decision = snapshot.plan.decide(&request.flow);
     let Action::Chain { candidates, .. } = decision.action else {
         return None;
     };
-    let eligible = |id: &str| id != primary && id != "direct";
+    let eligible = |id: &str| id != primary && id != "direct" && !attempted.contains(id);
     let group = decision.probe_group.and_then(|id| snapshot.probes.get(id));
+    if !attempted.is_empty() && !group.is_some_and(|group| group.auto_balance) {
+        return None;
+    }
     let method = group
-        .and_then(|group| group.confirmed_tcp_reserve(primary, eligible))
-        .map(|(method, _)| method)
+        .and_then(|group| group.preferred(&state.stability, &request.target, eligible))
+        .or_else(|| {
+            group?
+                .confirmed_tcp_reserve(primary, eligible)
+                .map(|(method, _)| method)
+        })
         .or_else(|| {
             candidates
                 .iter()
@@ -143,7 +226,7 @@ async fn try_reserve<'a>(
     request: &TcpDial,
     mut changes: watch::Receiver<()>,
     route: Route,
-    hello: &[u8],
+    hello: Option<&[u8]>,
 ) -> io::Result<ConnectedTcp<'a>> {
     let snapshot = state.committed();
     let decision = snapshot.plan.decide(&request.flow);
@@ -195,8 +278,11 @@ async fn try_reserve<'a>(
             recorded.connected();
         }
         outbound.set_nodelay(true)?;
+        let Some(mut hello) = hello else {
+            return Ok(outbound);
+        };
         let reply = async {
-            send_prefix(&outbound, observer.as_ref(), recorded.as_ref(), hello).await?;
+            send_prefix(&outbound, observer.as_ref(), recorded.as_ref(), &mut hello).await?;
             wait_for_byte(&outbound).await
         }
         .await;
@@ -270,7 +356,7 @@ async fn send_prefix(
     outbound: &TcpStream,
     observer: Option<&probe::Client<'_>>,
     recorded: Option<&super::Recorded>,
-    mut bytes: &[u8],
+    bytes: &mut &[u8],
 ) -> io::Result<()> {
     while !bytes.is_empty() {
         outbound.writable().await?;
@@ -283,7 +369,7 @@ async fn send_prefix(
                 if let Some(observer) = observer {
                     observer.sent(&bytes[..sent]);
                 }
-                bytes = &bytes[sent..];
+                *bytes = &bytes[sent..];
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
             Err(error) => return Err(error),

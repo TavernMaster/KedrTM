@@ -115,6 +115,20 @@ impl Traffic {
         });
     }
 
+    pub fn record_path(
+        &self,
+        state: &RuntimePlan,
+        target: &crate::runtime::socks::Target,
+        started: Instant,
+        failed: bool,
+    ) {
+        if self.group.auto_balance {
+            state
+                .stability
+                .outcome(&self.group.scope.key(target), self.index, failed, started);
+        }
+    }
+
     pub fn request_active_check(&self, state: &RuntimePlan) {
         self.group.request_active_check(state, self.method());
     }

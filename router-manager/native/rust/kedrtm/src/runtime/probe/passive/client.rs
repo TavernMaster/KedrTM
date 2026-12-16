@@ -170,14 +170,25 @@ impl<'a> Client<'a> {
     }
 
     fn finish(&self, stage: Option<&'static str>, needs_body: bool) -> bool {
-        let (sample, report) = {
+        let (sample, report, learn) = {
             let mut evidence = self.evidence.lock().unwrap();
+            let late_reply = self.group.auto_balance
+                && stage.is_none()
+                && matches!(
+                    evidence.observation,
+                    Observation::TimedOut | Observation::TlsTimedOut(_)
+                );
             if evidence.reported
+                && !late_reply
                 && (evidence.observation != Observation::Pending || self.route.is_none())
                 || needs_body && evidence.sent.is_none()
             {
                 return false;
             }
+            let learn = late_reply
+                || self.group.auto_balance
+                    && stage != Some("dns")
+                    && evidence.observation == Observation::Pending;
             let timeout = matches!(stage, Some("first_response_timeout" | TLS_RESPONSE_TIMEOUT));
             let report =
                 !evidence.reported && stage != Some("dns") && (!timeout || !self.group.passive);
@@ -196,6 +207,14 @@ impl<'a> Client<'a> {
                     }
                     Some((sample, None))
                 }
+                (Observation::Pending, _) if self.group.auto_balance => {
+                    evidence.observation = match stage {
+                        None => Observation::Replied,
+                        Some(_) if timeout => Observation::TimedOut,
+                        Some(_) => Observation::Failed,
+                    };
+                    None
+                }
                 (Observation::TlsTimedOut(previous), None) => {
                     evidence.observation = Observation::Replied;
                     Some((
@@ -210,8 +229,11 @@ impl<'a> Client<'a> {
                 _ => None,
             };
             evidence.hello = None;
-            (sample, report)
+            (sample, report, learn)
         };
+        if learn && let Some(traffic) = &self.traffic {
+            traffic.record_path(self.state, &self.target, self.started, stage.is_some());
+        }
         if report && let Some(traffic) = &self.traffic {
             traffic.record(self.state, self.started, stage.is_some());
         }
@@ -273,6 +295,12 @@ impl<'a> Client<'a> {
     fn outbound_failed(&self, stage: &'static str, needs_body: bool, error: Option<&io::Error>) {
         if error.is_some_and(|error| error.kind() == io::ErrorKind::Interrupted) {
             return;
+        }
+        let reset_after_reply = self.group.auto_balance
+            && error.is_some_and(retryable_transport_error)
+            && self.evidence.lock().unwrap().observation == Observation::Replied;
+        if reset_after_reply && let Some(traffic) = &self.traffic {
+            traffic.record_path(self.state, &self.target, self.started, true);
         }
         let reported = self.finish(Some(stage), needs_body);
         // An established stream can reset after its first successful sample.
@@ -347,7 +375,7 @@ impl<'a> Client<'a> {
         };
         let transfer = tokio::io::copy_bidirectional(inbound, &mut tracked);
         tokio::pin!(transfer);
-        if self.route.is_some() || !self.group.passive {
+        if self.route.is_some() || !self.group.passive || self.group.auto_balance {
             tokio::select! {
                 result = &mut transfer => result?,
                 _ = self.timeout() => transfer.await?,

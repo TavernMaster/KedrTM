@@ -111,6 +111,10 @@ impl Transport {
         }
     }
 
+    pub(super) fn https(&self) -> &TlsConnector {
+        &self.https
+    }
+
     pub(super) fn tls(&self) -> &TlsConnector {
         &self.tls
     }

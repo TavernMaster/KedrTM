@@ -71,6 +71,7 @@ impl<'a> Discovery<'a> {
 
     pub async fn run(self, deadline: Instant) -> io::Result<(Upstream, DiscoveryReply)> {
         // Keep listening on the original association while testing the reserves.
+        let started = std::time::Instant::now();
         let primary = self.exchange(self.primary, deadline);
         tokio::pin!(primary);
         let early = tokio::select! {
@@ -94,6 +95,29 @@ impl<'a> Discovery<'a> {
                 }
                 let until = deadline.min(Instant::now() + FAILOVER_ATTEMPT);
                 if let Ok(result) = self.exchange(route, until).await {
+                    // A valid discovery reply confirms that the unanswered primary lost.
+                    let published = self.state.published_routes();
+                    let mut matching = self.matching;
+                    let decision = published.udp_decision(self.flow, &mut matching);
+                    if let Some(group) = decision
+                        .probe_group
+                        .and_then(|id| published.snapshot.probes.get(id))
+                    {
+                        group.record_path(
+                            &self.state.stability,
+                            self.target,
+                            &self.primary.method,
+                            true,
+                            started,
+                        );
+                        group.record_path(
+                            &self.state.stability,
+                            self.target,
+                            &route.method,
+                            false,
+                            std::time::Instant::now(),
+                        );
+                    }
                     return Some(result);
                 }
             }
@@ -183,11 +207,11 @@ impl<'a> Discovery<'a> {
         .and_then(|result| result);
         match result {
             Ok(response) => {
-                session.received_reply(self.state);
+                session.received_reply(self.state, self.target);
                 Ok((session, response))
             }
             Err(error) => {
-                session.report_first_outcome(self.state, true);
+                session.report_first_outcome(self.state, self.target, true);
                 if let Some(recorded) = &session.recorded {
                     recorded.failed(&error);
                 }

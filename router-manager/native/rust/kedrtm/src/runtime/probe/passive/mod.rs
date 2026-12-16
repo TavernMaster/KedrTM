@@ -486,6 +486,7 @@ async fn check_group(state: Arc<RuntimePlan>, group: Arc<Targets>, check: Check)
     if state.with_current_probe(&group, || ()).is_none() {
         return Ok(());
     }
+    let started = Instant::now();
     let _priority = (!check.recovering).then(|| state.probe_slots.track_failover());
     let (reserve_ready, confirmation) = staggered_confirmation(&state, &group, &check).unzip();
     let (mut results, clean_reserve) =
@@ -532,6 +533,29 @@ async fn check_group(state: Arc<RuntimePlan>, group: Arc<Targets>, check: Check)
                 .any(|sample| sample.pending_check(now))
         {
             if results.iter().any(|sample| sample.passed() != 0) {
+                // A reset after an actual reply can be transient. Withdraw that
+                // penalty only after checking the very same destination. A
+                // connect failure or an unanswered upload still needs a reserve.
+                if group.auto_balance
+                    && !check.recovering
+                    && winner == check.route.selected
+                    && usize::from(results[winner].passed()) == check.targets.len()
+                    && let Some(method) = group.methods.get(winner)
+                {
+                    for sample in &observed.clients.samples {
+                        if sample.stage == Some("tcp_stream")
+                            && check.targets.contains(&sample.endpoint)
+                        {
+                            group.record_path(
+                                &state.stability,
+                                &sample.endpoint.destination,
+                                method,
+                                false,
+                                started,
+                            );
+                        }
+                    }
+                }
                 results.retain(|sample| sample.attempts != 0 || sample.unconfirmed != 0);
                 observed.clients.verified = Some((Instant::now(), results));
                 if winner != check.route.selected {

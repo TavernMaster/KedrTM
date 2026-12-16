@@ -138,7 +138,7 @@ fn assign(policy: &mut Value, operation: &Row) -> io::Result<()> {
     let bad = || invalid("Invalid assignment operation");
     if !fields(
         operation,
-        "operation catalog method network exclude_devices force_tcp dns failover kill_switch balance_mode disabled_methods zapret_strategies",
+        "operation catalog method network exclude_devices force_tcp quic_mode dns failover kill_switch balance_mode disabled_methods zapret_strategies",
     ) {
         return Err(bad());
     }
@@ -176,6 +176,9 @@ fn assign(policy: &mut Value, operation: &Row) -> io::Result<()> {
         let mut udp = tcp.clone();
         tcp["network"] = json!("tcp");
         udp["network"] = json!("udp");
+        let tcp_fields = tcp.as_object_mut().unwrap();
+        tcp_fields.remove("quic_mode");
+        tcp_fields.remove("force_tcp");
         udp.as_object_mut().unwrap().remove("zapret_strategies");
         rows.splice(index..=index, [tcp, udp]);
     }
@@ -196,6 +199,26 @@ fn assign(policy: &mut Value, operation: &Row) -> io::Result<()> {
     for entry in rows.iter_mut().filter(|entry| selected(entry)) {
         let row = entry.as_object_mut().unwrap();
         row.insert("method".to_owned(), method.clone());
+        if let Some(mode) = operation.get("quic_mode") {
+            if operation.contains_key("force_tcp") {
+                return Err(bad());
+            }
+            row.remove("force_tcp");
+            row.remove("quic_mode");
+            match mode.as_str() {
+                Some("auto") => (),
+                // Keep manual blocking readable by earlier releases.
+                Some("off") => {
+                    row.insert("force_tcp".into(), json!(true));
+                }
+                Some("on") => {
+                    row.insert("quic_mode".into(), mode.clone());
+                }
+                _ => return Err(invalid("Invalid QUIC mode")),
+            }
+        } else if operation.contains_key("force_tcp") {
+            row.remove("quic_mode");
+        }
         for key in [
             "exclude_devices",
             "force_tcp",

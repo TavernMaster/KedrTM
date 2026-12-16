@@ -59,13 +59,40 @@ browser fingerprint emulation. DNS lookup of ECH configurations is unsupported.
 Invalid or incompatible entries count as skipped. If no enabled servers
 remain, the previous subscription stays in use.
 
+### QUIC and per-destination routing
+
+On **Прокси** (Proxies), open **Настройки правила** (rule settings).
+**QUIC** defaults to **Авто** (Auto). If a QUIC v1 or v2 Initial on UDP/443
+goes unanswered for two seconds, KedrTM tries a separate `HEAD /` request
+through a TCP proxy allowed by the same rule. It waits up to four seconds
+for a valid TLS certificate, negotiated HTTP/2 and a 2xx or 3xx response.
+Only then does it suppress new QUIC handshakes for that destination for up
+to 30 minutes. A late UDP reply clears the block. Other UDP traffic continues.
+
+**Выкл** (Off) preserves the old rule-wide UDP/443 block. **Вкл** (On) skips
+automatic suppression. The global LAN block and route restrictions still apply.
+Existing rules with QUIC disabled retain **Off**. Other rules default to **Auto**.
+Before downgrading, change **On** back to **Auto** or restore your policy backup.
+
 Choose **Балансировка** (balancing) beside **KillSwitch** on a rule card, then
 apply or save the change. **Auto** uses proxy order and rotates new connections
-when the chain contains a VLESS subscription. **Latency** compares connection
+when the chain contains a VLESS subscription. A failed proxy moves to the back
+for that destination. A working reserve takes priority until it fails or the
+entry expires. Manual balancing modes keep their own selection logic.
+**Latency** compares connection
 setup times, including the TLS handshake for HTTPS. **Stability** tracks recent
 probe failures and keeps the current proxy on a tie. **Priority** follows the
 order on the card, including for subscriptions. **Round robin** rotates new
 connections across available proxies.
+
+The core keeps up to 2,048 entries in RAM, keyed by routing group, domain or
+IP address and port. Separate TCP and UDP chains learn independently. Priorities
+expire after 30 minutes without updates. Restarting the core clears the table.
+
+While the client waits, KedrTM may retry connection setup, forward a prefix
+when the original socket accepted zero bytes, or retry a standalone TLS
+ClientHello without early data. If application bytes may have reached the server,
+the updated priority applies to the next connection without replaying those bytes.
 
 **Distribution** (Распределение) sends new TCP connections and UDP sessions to
 the healthy proxy with the fewest open flows for the rule. Ties rotate. Add

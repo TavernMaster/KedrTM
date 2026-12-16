@@ -235,7 +235,7 @@ pub(in crate::controller) fn remove(
         if row["exclude_devices"]
             .as_array()
             .is_some_and(|items| !items.is_empty())
-            || row["force_tcp"] == true
+            || crate::policy::quic_mode(row) != "auto"
             || row.get("dns").is_some()
         {
             row["method"] = json!("direct");

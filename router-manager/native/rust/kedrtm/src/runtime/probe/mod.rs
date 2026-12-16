@@ -1,5 +1,6 @@
 use super::snapshot::RuntimePlan;
 use super::socks::{FAILOVER_CONNECT_WAIT, Target};
+use super::stability::{Priorities, Scope, Table};
 use crate::policy::BalanceMode;
 use crate::routing::{ProbeGroup, ProbeTarget, TARGET_LIMIT};
 use serde::Serialize;
@@ -38,6 +39,8 @@ pub(super) struct Targets {
     single: bool,
     kill_switch: bool,
     balance: BalanceMode,
+    pub auto_balance: bool,
+    pub scope: Scope,
     changes: watch::Sender<()>,
     observed: Mutex<Observed>,
 }
@@ -115,6 +118,8 @@ impl Targets {
             single: group.single,
             kill_switch: group.kill_switch,
             balance: group.balance,
+            auto_balance: group.auto_balance,
+            scope: Scope::new(),
             changes: watch::Sender::new(()),
             observed: Mutex::new(Observed {
                 primary: Vec::new(),
@@ -202,6 +207,44 @@ impl Targets {
             && !observed.traffic.failing(method, now)
     }
 
+    pub fn priorities(&self, table: &Table, target: &Target) -> Option<Priorities> {
+        if !self.auto_balance {
+            return None;
+        }
+        table.priorities(&self.scope.key(target))
+    }
+
+    pub fn preferred(
+        &self,
+        table: &Table,
+        target: &Target,
+        allowed: impl Fn(&str) -> bool,
+    ) -> Option<&str> {
+        let order = self.priorities(table, target)?;
+        let observed = self.observed.lock().unwrap();
+        self.methods
+            .iter()
+            .enumerate()
+            .filter(|(index, id)| observed.selection.available(*index) && allowed(id))
+            .min_by_key(|(index, _)| order.rank(*index))
+            .map(|(_, method)| method.as_str())
+    }
+
+    pub fn record_path(
+        &self,
+        table: &Table,
+        target: &Target,
+        method: &str,
+        failed: bool,
+        started: Instant,
+    ) {
+        if self.auto_balance
+            && let Some(index) = self.methods.iter().position(|id| id == method)
+        {
+            table.outcome(&self.scope.key(target), index, failed, started);
+        }
+    }
+
     pub fn next_method(&self, tcp: bool) -> Option<&str> {
         let mut observed = self.observed.lock().unwrap();
         if self.balance.uses_pool() {
@@ -237,7 +280,7 @@ impl Targets {
     }
 
     pub fn tcp_reserve_available(&self, index: usize) -> bool {
-        self.balance != BalanceMode::Distribution
+        (!self.auto_balance && self.balance != BalanceMode::Distribution)
             || self.eligible(&self.observed.lock().unwrap(), index, true, Instant::now())
     }
 
@@ -471,6 +514,7 @@ impl Targets {
             && self.single == group.single
             && self.kill_switch == group.kill_switch
             && self.balance == group.balance
+            && self.auto_balance == group.auto_balance
     }
 
     pub fn preserve_route(&self, previous: &Self) {
@@ -636,6 +680,7 @@ mod tests {
         let group = |methods: &[String], resolver: &Value, balance| {
             Targets::new(
                 &ProbeGroup {
+                    auto_balance: false,
                     id: "chain",
                     catalog: "rule",
                     methods,
@@ -690,6 +735,7 @@ mod tests {
         let methods: Vec<_> = (0..13).map(|i| format!("p{i}")).collect();
         let group = Targets::new(
             &ProbeGroup {
+                auto_balance: false,
                 id: "chain",
                 catalog: "rule",
                 methods: &methods,
@@ -746,6 +792,7 @@ mod tests {
         let methods = ["first", "second", "third"].map(str::to_owned);
         let group = Targets::new(
             &ProbeGroup {
+                auto_balance: false,
                 id: "chain",
                 catalog: "rule",
                 methods: &methods,
@@ -793,6 +840,7 @@ mod tests {
     fn pool(methods: &[String], balance: BalanceMode) -> Arc<Targets> {
         Arc::new(Targets::new(
             &ProbeGroup {
+                auto_balance: false,
                 id: "pool",
                 catalog: "rule",
                 methods,

@@ -120,6 +120,7 @@ pub(super) fn project_with_icons(settings: &Settings, document: &Value, icons: &
                         "method",
                         "exclude_devices",
                         "force_tcp",
+                        "quic_mode",
                         "dns",
                         "failover",
                         "kill_switch",

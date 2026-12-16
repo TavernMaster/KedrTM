@@ -13,6 +13,7 @@ function node(tag, attrs = {}, content = []) {
     return {
         tag, attrs, children: Array.isArray(content) ? content : [content], isConnected: true,
         addEventListener() {}, replaceChildren(...children) { this.children = children; },
+        set textContent(value) { this.children = [value]; },
         get textContent() { return this.children.map(child => child?.textContent ?? child ?? '').join(''); }
     };
 }
@@ -95,7 +96,48 @@ async function exercise(phase) {
     assert.equal(page.catalogs.inert, false);
 }
 
+function exerciseQuic() {
+    const route = {method: 'first', failover: ['first', 'second'], kill_switch: true,
+        explicit: true, order: 0, exclude_devices: []};
+    for (const [saved, expected, chosen] of [
+        [{}, 'auto', 'off'], [{force_tcp: false}, 'auto', 'on'],
+        [{force_tcp: true}, 'off', 'on'], [{quic_mode: 'on'}, 'on', 'auto']
+    ]) {
+        let dialog, submitted;
+        const item = {id: 'sites', tcp: route, udp: {...route, ...saved}};
+        const group = {id: item.id, name: 'Sites', label: 'Sites', sources: [item]};
+        const sandbox = vm.createContext({
+            baseclass: {extend: value => value}, E: node, _: value => value,
+            display: {group: () => [group]}, proxyCard: {symbol: () => node('span')},
+            rpc: {declare: () => () => {}},
+            jobs: {observer: () => ({busy: () => false, start(action, args) {
+                assert.equal(action, 'assign');
+                submitted = args.operations;
+            }})},
+            ui: {showModal: (_, content) => { dialog = node('div', {}, content); }, hideModal() {}},
+            dnsEditor: {make: () => ({read: () => null, node: node('div')})}
+        });
+        const view = vm.runInContext('(function () {\n' + pageSource + '\n})()', sandbox);
+        const page = view.create({categories: [item]}, {redraw() {}, lock() {}});
+        const find = (root, test) => root && (test(root) ? root :
+            root.children?.map(child => find(child, test)).find(Boolean));
+        find(page.forMethod('first'), el => el.attrs?.['data-catalog-settings']).attrs.click();
+        const select = find(dialog, el => el.attrs?.name === 'quic_mode');
+        assert.equal(select.value, expected);
+        assert.equal(select.children.map(option => option.textContent).join('/'), 'Авто/Выкл/Вкл');
+        select.value = chosen;
+        find(dialog, el => el.tag === 'button' && el.textContent === 'Готово').attrs.click();
+        find(page.actions, el => el.attrs?.['data-save-routes']).attrs.click();
+        assert.equal(submitted.length, 1);
+        assert.equal(submitted[0].network, undefined);
+        assert.equal(submitted[0].quic_mode, chosen);
+        assert.equal(submitted[0].force_tcp, undefined);
+        assert.equal(submitted[0].kill_switch, true);
+    }
+}
+
 (async () => {
+    exerciseQuic();
     await exercise('applied');
     await exercise('rejected');
     console.log('Routing locks the cards during apply and retries the reload without resubmitting.');

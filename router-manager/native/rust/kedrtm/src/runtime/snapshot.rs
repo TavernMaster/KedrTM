@@ -306,6 +306,7 @@ pub(super) struct RuntimePlan {
     pub active_probe_wake: Notify,
     pub tcp_reserve_slots: Semaphore,
     pub udp_limits: Limits,
+    pub stability: super::stability::Table,
     pub journal: Option<Recorder>,
     startup: Arc<Sources>,
     current: RwLock<Snapshots>,
@@ -391,6 +392,7 @@ impl RuntimePlan {
             active_probe_wake: Notify::new(),
             tcp_reserve_slots: Semaphore::new(super::MAX_TCP_RESERVE_DIALS),
             udp_limits: Limits::new(),
+            stability: super::stability::Table::new(),
             journal,
             startup: sources,
             current: RwLock::new(Snapshots {

@@ -321,6 +321,10 @@ impl Dns {
                 .contains_key(crate::transport::profiles::subscription::parent(method))
     }
 
+    pub fn https(&self) -> &tokio_rustls::TlsConnector {
+        self.transport.https()
+    }
+
     pub fn tls(&self) -> &tokio_rustls::TlsConnector {
         self.transport.tls()
     }
