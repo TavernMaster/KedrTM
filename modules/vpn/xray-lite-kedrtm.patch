@@ -3058,10 +3058,10 @@ index 5b90d5e..4f89b28 100644
  
 diff --git a/src/subscription.rs b/src/subscription.rs
 new file mode 100644
-index 0000000..b95d326
+index 0000000..3c4822f
 --- /dev/null
 +++ b/src/subscription.rs
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,358 @@
 +use anyhow::{anyhow, Result};
 +use base64::{engine::general_purpose::STANDARD, Engine};
 +use bytes::Bytes;
@@ -3071,6 +3071,7 @@ index 0000000..b95d326
 +use hyper::{Method, Request, Response, StatusCode};
 +use hyper_util::rt::TokioIo;
 +use serde::Deserialize;
++use serde_json::{json, Value};
 +use std::{
 +    convert::Infallible,
 +    fs::{File, Metadata},
@@ -3159,7 +3160,9 @@ index 0000000..b95d326
 +    }
 +
 +    async fn refresh_certificate(&mut self) {
-+        let Ok(metadata) = tokio::fs::metadata(&self.bundle).await else { return };
++        let Ok(metadata) = tokio::fs::metadata(&self.bundle).await else {
++            return;
++        };
 +        let Ok(seen) = version(&metadata) else { return };
 +        if self.bundle_version == Some(seen) {
 +            return;
@@ -3209,15 +3212,93 @@ index 0000000..b95d326
 +#[derive(Deserialize)]
 +struct Accounts {
 +    users: Vec<Account>,
++    network: Network,
++    keys: Keys,
++    short_id: String,
++    path: String,
++}
++
++#[derive(Deserialize)]
++struct Network {
++    host: String,
++    port: u16,
++    cover: String,
++}
++
++#[derive(Deserialize)]
++struct Keys {
++    public: String,
 +}
 +
 +#[derive(Deserialize)]
 +struct Account {
 +    token: Option<String>,
 +    link: String,
++    id: String,
++    name: String,
 +}
 +
-+async fn subscription(path: &Path, input: &str) -> Option<String> {
++impl Accounts {
++    fn mobile_profile(&self, user: &Account, mode: &str) -> Value {
++        // URI authorities bracket IPv6 literals. Xray expects the bare address.
++        let host = self
++            .network
++            .host
++            .trim_start_matches('[')
++            .trim_end_matches(']');
++        let mut http = json!({"path":self.path, "mode":mode});
++        if mode == "stream-one" {
++            http["extra"] = json!({"noGRPCHeader":true});
++        }
++        // Only the VLESS outbound handles client traffic. The second outbound
++        // is the dialer for the connection to the VPN endpoint.
++        json!({
++            "remarks":format!("{} · {}", user.name, mode),
++            "log":{"loglevel":"warning"},
++            "inbounds":[{"tag":"socks", "listen":"127.0.0.1", "port":10808, "protocol":"socks",
++                "settings":{"auth":"noauth", "udp":true, "ip":"127.0.0.1"}}],
++            "outbounds":[
++                {"tag":"proxy", "protocol":"vless", "settings":{"vnext":[{
++                    "address":host, "port":self.network.port,
++                    "users":[{"id":user.id, "encryption":"none"}]
++                }]}, "streamSettings":{
++                    "network":"xhttp", "security":"reality",
++                    "realitySettings":{"serverName":self.network.cover, "fingerprint":"chrome",
++                        "password":self.keys.public, "shortId":self.short_id},
++                    "xhttpSettings":http, "sockopt":{"dialerProxy":"transport"}
++                }},
++                {"tag":"transport", "protocol":"freedom", "settings":{
++                    "fragment":{"packets":"tlshello", "length":"100-200", "interval":"1-2"}
++                }}
++            ]
++        })
++    }
++
++    fn content(&self, token: &str, mobile: bool) -> Option<String> {
++        let user = self.users.iter().find(|account| {
++            account
++                .token
++                .as_deref()
++                .is_some_and(|value| bool::from(value.as_bytes().ct_eq(token.as_bytes())))
++        })?;
++        if mobile {
++            let profiles = ["stream-one", "packet-up"].map(|mode| self.mobile_profile(user, mode));
++            serde_json::to_string(&profiles).ok()
++        } else {
++            Some(STANDARD.encode(format!("{}\n", user.link)))
++        }
++    }
++}
++
++fn subscription_path(path: &str) -> Option<(&str, bool)> {
++    let path = path.strip_prefix("/sub/")?;
++    let mobile = path.strip_suffix("/mobile.json");
++    let token = mobile.unwrap_or(path);
++    (token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()))
++        .then_some((token, mobile.is_some()))
++}
++
++async fn subscription(path: &Path, token: &str, mobile: bool) -> Option<String> {
 +    let mut bytes = Vec::new();
 +    tokio::fs::File::open(path)
 +        .await
@@ -3230,31 +3311,27 @@ index 0000000..b95d326
 +        return None;
 +    }
 +    let document: Accounts = serde_json::from_slice(&bytes).ok()?;
-+    let user = document.users.into_iter().find(|account| {
-+        account
-+            .token
-+            .as_deref()
-+            .is_some_and(|token| bool::from(token.as_bytes().ct_eq(input.as_bytes())))
-+    })?;
-+    Some(STANDARD.encode(user.link + "\n"))
++    document.content(token, mobile)
 +}
 +
 +async fn answer(path: &Path, request: Request<Incoming>) -> Response<Once> {
-+    let token =
-+        request.uri().path().strip_prefix("/sub/").filter(|token| {
-+            token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
-+        });
-+    let link = match (request.method(), token) {
-+        (&Method::GET, Some(token)) => subscription(path, token).await,
-+        _ => None,
++    let (data, mobile) = match (request.method(), subscription_path(request.uri().path())) {
++        (&Method::GET, Some((token, mobile))) => (subscription(path, token, mobile).await, mobile),
++        _ => (None, false),
 +    };
-+    let (status, data) = match link {
-+        Some(link) => (StatusCode::OK, Bytes::from(link)),
++    let (status, data) = match data {
++        Some(content) => (StatusCode::OK, Bytes::from(content)),
 +        None => (StatusCode::NOT_FOUND, Bytes::new()),
 +    };
-+    Response::builder()
-+        .status(status)
-+        .header("content-type", "text/plain; charset=utf-8")
++    let mut response = Response::builder().status(status);
++    if mobile && status == StatusCode::OK {
++        response = response
++            .header("content-type", "application/json; charset=utf-8")
++            .header("profile-title", "KedrTM Mobile");
++    } else {
++        response = response.header("content-type", "text/plain; charset=utf-8");
++    }
++    response
 +        .header("cache-control", "no-store")
 +        .body(Once(Some(data)))
 +        .expect("known subscription headers")
@@ -3275,6 +3352,72 @@ index 0000000..b95d326
 +
 +    fn size_hint(&self) -> SizeHint {
 +        SizeHint::with_exact(self.0.as_ref().map_or(0, |data| data.len() as u64))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn mobile_subscription_respects_user_scope_and_revocation() {
++        let token = "a".repeat(64);
++        let mut accounts: Accounts = serde_json::from_value(json!({
++            "network":{"host":"[2001:db8::1]", "port":8433, "cover":"cover.example"},
++            "keys":{"public":"public-key", "private":"secret-key"},
++            "path":"/path", "short_id":"1234",
++            "users":[
++                {"name":"other","id":"other-id","link":"other-link","token":"b".repeat(64)},
++                {"name":"Пользователь","id":"one","link":"vless://one","token":token}
++            ]
++        }))
++        .unwrap();
++        assert_eq!(
++            accounts.content(&token, false).unwrap(),
++            STANDARD.encode("vless://one\n")
++        );
++        let data = accounts.content(&token, true).unwrap();
++        for secret in ["secret-key", "other-id", "other-link", &token] {
++            assert!(!data.contains(secret));
++        }
++        let profiles: Vec<Value> = serde_json::from_str(&data).unwrap();
++        assert_eq!(profiles.len(), 2);
++        for (profile, mode) in profiles.iter().zip(["stream-one", "packet-up"]) {
++            let proxy = &profile["outbounds"][0];
++            let server = &proxy["settings"]["vnext"][0];
++            assert_eq!(server["address"], "2001:db8::1");
++            assert_eq!(server["users"][0]["id"], "one");
++            assert_eq!(proxy["streamSettings"]["xhttpSettings"]["mode"], mode);
++            assert_eq!(profile["inbounds"][0]["listen"], "127.0.0.1");
++            assert_eq!(
++                proxy["streamSettings"]["sockopt"]["dialerProxy"],
++                profile["outbounds"][1]["tag"]
++            );
++        }
++        accounts.users[1].token = None;
++        for mobile in [true, false] {
++            assert!(accounts.content(&token, mobile).is_none());
++        }
++    }
++
++    #[test]
++    fn only_exact_subscription_paths_are_accepted() {
++        let token = "f".repeat(64);
++        let path = format!("/sub/{token}");
++        assert_eq!(subscription_path(&path), Some((token.as_str(), false)));
++        assert_eq!(
++            subscription_path(&format!("{path}/mobile.json")),
++            Some((token.as_str(), true))
++        );
++        for bad in [
++            "/sub/mobile.json",
++            "/sub/aa/mobile.json",
++            &format!("{path}/other"),
++            &format!("{path}0/mobile.json"),
++            &format!("{path}/mobile.json/"),
++        ] {
++            assert!(subscription_path(bad).is_none());
++        }
 +    }
 +}
 diff --git a/src/transport/reality/hello_parser.rs b/src/transport/reality/hello_parser.rs

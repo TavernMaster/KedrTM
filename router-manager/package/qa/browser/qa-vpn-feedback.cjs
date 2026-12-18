@@ -47,7 +47,28 @@ module.exports = async function checkVpnFeedback({evaluate, until, setFixture}) 
     await until(`!(${visibleProgress(form)}) && !${form}.querySelector('button').disabled &&
       ${form}.querySelector('[role=status]')?.textContent === _('Пользователь добавлен') &&
       ${host}.querySelector('.kedrtm-vpn-users').textContent.includes('QA new user')`, 'VPN user added');
-    return {toggleImmediate, addImmediate};
+    const link = 'vless://test@vpn.example.org:18443';
+    const subscription = 'https://vpn.example.org:18444/sub/' + 'a'.repeat(64);
+    const mobile = subscription + '/mobile.json';
+    for (const links of [[link, subscription, mobile], [link, subscription], [link]]) {
+      setFixture((method, params) => method === 'vpn_share' && params.id === user.id
+        ? {link, subscription:links[1], mobile_subscription:links[2]} : undefined);
+      await evaluate(`${row}.querySelector('.kedrtm-vpn-user-actions button').click()`);
+      await until("!!document.querySelector('#kedrtm-vpn-share-vless')", 'VPN links');
+      const valid = await evaluate(`(() => {
+        const panel = document.querySelector('.modal .kedrtm-vpn-share');
+        const fields = [...panel.querySelectorAll('input')];
+        const expected = ${JSON.stringify(links)};
+        const ok = fields.length === expected.length &&
+          fields.every((field, i) => field.readOnly && field.value === expected[i]) &&
+          (expected.length !== 3 || fields[2].labels[0]?.textContent === 'JSON');
+        panel.querySelector('.kedrtm-vpn-share-actions button:last-child').click();
+        return ok;
+      })()`);
+      if (!valid) throw Error(`Invalid VPN link fields, expected ${links.length}`);
+      await until("!document.body.classList.contains('modal-overlay-active')", 'VPN links closed');
+    }
+    return {toggleImmediate, addImmediate, shareLinks:true};
   } finally {
     for (const request of pending) request.resolve(initial);
     setFixture(null);

@@ -63,6 +63,20 @@ browser fingerprint emulation. DNS lookup of ECH configurations is unsupported.
 Invalid or incompatible entries count as skipped. If no enabled servers
 remain, the previous subscription stays in use.
 
+### JSON subscription
+
+Update KedrTM and **XRay-Server**. Once HTTPS subscriptions are configured,
+open **XRay-Server → Пользователи → Ссылки** and copy the **JSON** URL
+into a client that accepts subscriptions containing an array of Xray configurations.
+Both URLs share one token. Rotating it replaces both URLs. Revoking it stops
+both downloads. To disable previously downloaded profiles, remove the user.
+
+On mobile data, try **stream-one** first, then **packet-up**. Both use VLESS,
+XHTTP and REALITY with a fragmented TLS ClientHello. The second profile
+uploads data in separate requests. Both require the original server address
+and port to be reachable. When importing a full Xray configuration, a client
+may skip its own routing rules.
+
 ### QUIC and per-destination routing
 
 On **Прокси** (Proxies), open **Настройки правила** (rule settings).

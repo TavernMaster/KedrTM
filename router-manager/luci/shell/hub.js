@@ -7,7 +7,7 @@
 'require routermanager.own_catalog_v52 as ownCatalog';
 'require routermanager.dns_settings_v16 as dnsSettings';
 /* @kedrtm-module-import */
-'require routermanager.vpn_v17 as vpn';
+'require routermanager.vpn_v18 as vpn';
 
 const readPower=rpc.declare({nobatch:true,object:'luci.kedrtm',method:'power_status'});
 const readFeatures=rpc.declare({object:'luci.kedrtm',method:'module_features'});

@@ -203,7 +203,8 @@ return baseclass.extend({
                     const result = checked(await share(user.id));
                     if (!modalVisible(panel)) return;
                     const fields = [shareField('vless', _('VLESS-ссылка'), result.link),
-                        shareField('subscription', _('Подписка'), result.subscription)].filter(Boolean);
+                        shareField('subscription', _('Подписка'), result.subscription),
+                        shareField('mobile', 'JSON', result.mobile_subscription)].filter(Boolean);
                     if (subscriptionsEnabled) actions.insertBefore(button(result.subscription ? _('Обновить ссылку подписки') : _('Выдать подписку'),
                         () => change('subscription_new')), close);
                     if (result.subscription) actions.insertBefore(button(_('Отозвать подписку'),

@@ -5,5 +5,6 @@
   "cargo_lock_sha256": "37fb8805485f407ba46c5e4cec7b8efb558022d33aa872855fae373b33876b45",
   "license": "MIT AND Apache-2.0 AND ISC",
   "patch": "xray-lite-kedrtm.patch",
-  "patch_sha256": "8b6222575a0e80dbdaa34f07d065b47d72ae49c5ba9433c0f9b05a7756d9c822"
+  "patch_sha256": "7d77e4a797bb2e7b6f87e36d35fce71aeb3d2d7fc1dfbdedc92f1992f11c7e95",
+  "mobile_subscription": true
 }

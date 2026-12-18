@@ -24,7 +24,7 @@ const UI_MODULES: &[(&str, &[u32])] = &[
     ("shell/activation.js", &[12]),
     ("shell/jobs.js", &[16]),
     ("shell/operation.js", &[4]),
-    ("shell/vpn.js", &[17]),
+    ("shell/vpn.js", &[18]),
 ];
 
 // Keep the order used by the installed stylesheet's cascade.

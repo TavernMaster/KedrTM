@@ -38,6 +38,7 @@
 .kedrtm-vpn-user strong{overflow-wrap:anywhere}
 .kedrtm-vpn-user-info{display:grid;gap:4px;min-width:0}
 .kedrtm-vpn-user-routing{display:flex;align-items:center;gap:6px;color:var(--k-text);font-size:13px}
+.kedrtm-page .modal:has(>.kedrtm-vpn-share)>h4{min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
 .kedrtm-vpn-share{display:grid;gap:14px;min-width:0}
 .kedrtm-vpn-share-row{display:grid;grid-template-columns:minmax(0,1fr) 7.5rem;grid-template-rows:auto minmax(38px,auto);align-items:stretch;gap:5px 8px;min-width:0}
 .kedrtm-vpn-share-row label{grid-column:1/-1;margin:0;color:var(--k-ink);font-size:13px;font-weight:630}
@@ -53,4 +54,6 @@
   .kedrtm .kedrtm-vpn .kedrtm-vpn-card{padding:15px}
   .kedrtm-vpn-tls{padding:10px}
   .kedrtm-vpn-share-row{grid-template-columns:minmax(0,1fr) 7rem}
+  .kedrtm-vpn-share-actions{display:grid;grid-template-columns:minmax(0,1fr) auto}
+  .kedrtm-vpn-share-actions .btn:first-child:nth-last-child(3),.kedrtm-vpn-share-actions .btn:only-child{grid-column:1/-1}
 }

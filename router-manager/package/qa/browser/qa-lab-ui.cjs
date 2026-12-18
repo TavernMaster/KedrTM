@@ -96,12 +96,15 @@ let ws, session;
       if (methodFixture && body.length) {
         let rpc;
         try { rpc = JSON.parse(body); } catch { }
+        const batch = Array.isArray(rpc) && rpc.length === 1;
+        if (batch) rpc = rpc[0];
         if (rpc?.params?.[1] === 'luci.kedrtm') {
           const value = methodFixture(rpc.params[2], rpc.params[3]);
           if (value !== undefined) {
             Promise.resolve(value).then(value => {
               response.writeHead(200, {'Content-Type': 'application/json'});
-              response.end(JSON.stringify({jsonrpc:'2.0', id:rpc.id, result:[0, value]}));
+              const reply = {jsonrpc:'2.0', id:rpc.id, result:[0, value]};
+              response.end(JSON.stringify(batch ? [reply] : reply));
             }, () => {
               response.writeHead(500);
               response.end();
