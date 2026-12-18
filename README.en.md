@@ -32,11 +32,15 @@ SVG, WebP or PNG file, or enter a website URL and click **Load favicon**.
 Check the preview and click **Save**. The router fetches icons from public
 HTTP or HTTPS sites and stores only a 48 × 48 PNG copy in the settings.
 
-In the **Journal**, click **+** next to a connection or DNS query. Choose
-a domain or IP, find the rule and click **Add**. Domains match exactly
-(`=example.com`) unless you select **Include subdomains**. Temporary FakeIP
-addresses are excluded. Entries go into **My addresses** and survive source
-updates. The editor keeps a blank line at the bottom as you type or paste.
+In the **Journal**, click **+** next to a connection or DNS query. To add
+another address from the same entry, open its details and click **+** next to
+the domain or IP. Temporary FakeIP addresses are excluded. Expand a category
+or use search, select a rule and click **Add**. Domains match exactly
+(`=example.com`) unless you select **Include subdomains**.
+
+Added addresses survive source updates. The rule editor hides `/32` and
+`/128` for individual IPv4 and IPv6 addresses and shows prefix lengths for
+subnets. It keeps a blank line at the bottom as you type or paste.
 
 On the **Proxies** tab, VLESS subscriptions refresh every 24 hours. Use
 **Refresh subscription** on the card to check immediately. After a download
@@ -62,6 +66,8 @@ remain, the previous subscription stays in use.
 ### QUIC and per-destination routing
 
 On **Прокси** (Proxies), open **Настройки правила** (rule settings).
+Shared settings appear directly in the dialog. When DNS or device exclusions
+differ, expand the relevant protocol or source. QUIC applies to UDP.
 **QUIC** defaults to **Авто** (Auto). If a QUIC v1 or v2 Initial on UDP/443
 goes unanswered for two seconds, KedrTM tries a separate `HEAD /` request
 through a TCP proxy allowed by the same rule. It waits up to four seconds

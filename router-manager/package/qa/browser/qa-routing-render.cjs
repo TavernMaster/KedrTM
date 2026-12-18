@@ -122,6 +122,9 @@ function exerciseQuic() {
         const find = (root, test) => root && (test(root) ? root :
             root.children?.map(child => find(child, test)).find(Boolean));
         find(page.forMethod('first'), el => el.attrs?.['data-catalog-settings']).attrs.click();
+        assert.ok(find(dialog, el => el.attrs?.class === 'kedrtm-route-fields'));
+        assert.ok(!find(dialog, el => el.attrs?.class === 'kedrtm-route-details'));
+        assert.ok(!find(dialog, el => el.attrs?.class === 'kedrtm-device-exceptions'));
         const select = find(dialog, el => el.attrs?.name === 'quic_mode');
         assert.equal(select.value, expected);
         assert.equal(select.children.map(option => option.textContent).join('/'), 'Авто/Выкл/Вкл');

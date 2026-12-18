@@ -31,6 +31,13 @@ const collectionLabels = {Custom: _('Пользовательские'), Categor
     Messaging: _('Мессенджеры'), Games: _('Игры'), Social: _('Соцсети'), Ecosystems: _('Экосистемы'),
     Cloud: _('Облако'), Regions: _('Регионы'), AI: _('ИИ'), Development: _('Разработка')};
 
+// A host route has the same spelling as a single address in the editor.
+function ipText(value) {
+    if (value.endsWith('/32') && /^(?:\d{1,3}\.){3}\d{1,3}\/32$/.test(value)) return value.slice(0, -3);
+    if (value.endsWith('/128') && /^[a-f0-9]*:[a-f0-9:.]+\/128$/i.test(value)) return value.slice(0, -4);
+    return value;
+}
+
 function label(item) {
     const id = canonical.get(item.id) || item.id;
     if (Object.hasOwn(names, id)) return names[id];
@@ -48,8 +55,10 @@ function group(items) {
         const caption = label(item), key = normalizedName(caption);
         const separator = caption.indexOf(' / ');
         const collection = item.collection || (separator < 0 ? 'Custom' : caption.slice(0, separator));
-        const name = item.collection ? item.label : separator < 0 ? caption : caption.slice(separator + 3);
-        const group = rows.get(id) || labels.get(key) || {id, label: caption, name,
+        const raw = item.collection ? (item.label || item.id).trim() : separator < 0 ? caption : caption.slice(separator + 3);
+        const name = ipText(raw);
+        const title = name !== raw && caption.endsWith(raw) ? caption.slice(0, -raw.length) + name : caption;
+        const group = rows.get(id) || labels.get(key) || {id, label: title, name,
             collection: collection === 'Gaming' ? 'Games' : collection, sources: []};
         rows.set(id, group);
         labels.set(key, group);
@@ -88,7 +97,7 @@ function primary(group) {
 }
 
 function source(item) {
-    return Object.hasOwn(sourceNames, item.id) ? sourceNames[item.id] : item.label || item.id;
+    return Object.hasOwn(sourceNames, item.id) ? sourceNames[item.id] : ipText(item.label || item.id);
 }
 
-return baseclass.extend({label, group, collections, collectionLabel, source, primary, matchingName});
+return baseclass.extend({label, group, collections, collectionLabel, source, primary, matchingName, ipText});

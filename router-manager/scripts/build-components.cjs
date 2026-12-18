@@ -11,7 +11,7 @@ if ((text.match(/return view\.extend\(/g) || []).length !== 1 || !text.includes(
 const replacement = text.includes("'require baseclass';") ? '' : "'require baseclass';";
 const component = text.replace("'require view';", replacement)
   .replace('return view.extend(', 'return baseclass.extend(')
-  .replace('routerpanel.app_v3', 'routermanager.journal.app_v2')
+  .replace('routerpanel.app_v3', 'routermanager.journal.app_v3')
   .replace('luci.router-panel', 'luci.kedrtm-journal')
   .replace('routerpanel/dashboard_v2.html', 'routermanager/journal/dashboard_v1.html')
   .replace('routerpanel/style_v2.css', 'routermanager/journal/style_v2.css');

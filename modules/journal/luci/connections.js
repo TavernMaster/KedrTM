@@ -2,7 +2,7 @@
 'require baseclass';
 'require rpc';
 'require request';
-'require routermanager.journal.app_v2 as panel';
+'require routermanager.journal.app_v3 as panel';
 
 const query = rpc.declare({
     object: 'luci.kedrtm-journal',

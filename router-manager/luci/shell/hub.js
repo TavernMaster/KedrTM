@@ -3,8 +3,8 @@
 'require rpc';
 'require ui';
 'require routermanager.operation_v4 as operation';
-'require routermanager.methods_v145 as methods';
-'require routermanager.own_catalog_v51 as ownCatalog';
+'require routermanager.methods_v146 as methods';
+'require routermanager.own_catalog_v52 as ownCatalog';
 'require routermanager.dns_settings_v16 as dnsSettings';
 /* @kedrtm-module-import */
 'require routermanager.vpn_v17 as vpn';
@@ -255,8 +255,8 @@ return view.extend({
     },
     render: function(data) {
         document.body.classList.add('kedrtm-page');
-        const href = typeof L.resource === 'function' ? L.resource('routermanager/kedrtm_v95.css')
-            : '/luci-static/resources/routermanager/kedrtm_v95.css';
+        const href = typeof L.resource === 'function' ? L.resource('routermanager/kedrtm_v96.css')
+            : '/luci-static/resources/routermanager/kedrtm_v96.css';
         const style=document.querySelector('link[data-kedrtm-style]');
         if (!style) {
             document.head.appendChild(E('link', { rel: 'stylesheet', href: href, 'data-kedrtm-style': 'true' }));
@@ -268,7 +268,7 @@ return view.extend({
             { id: 'vpn', label: 'XRay-Server', page: vpn, module: 'vpn' },
             { id: 'dns', slug: 'settings', label: _('Настройки'), page: dnsSettings },
             { id: 'connections', slug: 'journal', label: _('Журнал'), module: 'journal',
-                loadPage: () => L.require('routermanager.journal.connections_v2') }
+                loadPage: () => L.require('routermanager.journal.connections_v3') }
         ];
         const bar = E('div', {class: 'kedrtm-tab-list', role: 'tablist'});
         const navigation = E('div', {class: 'kedrtm-tabs'}, bar);

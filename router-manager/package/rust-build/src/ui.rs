@@ -15,12 +15,12 @@ const UI_MODULES: &[(&str, &[u32])] = &[
     ("proxies/benchmark.js", &[21]),
     ("proxies/core_proxy_fields.js", &[1, 3, 5]),
     ("proxies/method_editor.js", &[34]),
-    ("proxies/methods.js", &[145]),
+    ("proxies/methods.js", &[146]),
     ("proxies/proxy_card.js", &[24]),
-    ("rules/catalog_display.js", &[1, 5]),
+    ("rules/catalog_display.js", &[1, 6]),
     ("rules/geoip.js", &[2]),
-    ("rules/own_catalog.js", &[51]),
-    ("rules/own_distribution.js", &[117]),
+    ("rules/own_catalog.js", &[52]),
+    ("rules/own_distribution.js", &[118]),
     ("shell/activation.js", &[12]),
     ("shell/jobs.js", &[16]),
     ("shell/operation.js", &[4]),
@@ -56,7 +56,7 @@ fn hub_script(source: &Path, modules: bool) -> Result<String> {
 pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
     let luci = manager.join("luci");
     let openwrt = manager.join("native/rust/openwrt");
-    let (hub, css) = ("routermanager/hub_v237", "kedrtm_v95.css");
+    let (hub, css) = ("routermanager/hub_v238", "kedrtm_v96.css");
     payload.add(
         &format!("{RESOURCE}view/{hub}.js"),
         hub_script(&luci.join("shell/hub.js"), modular)?.into_bytes(),
@@ -139,14 +139,14 @@ fn add_journal(payload: &mut Payload, manager: &Path) -> Result<()> {
     let panel = manager.join("../router-panel/luci/generated");
     let dest = format!("{RESOURCE}routermanager/journal");
     for (source, name) in [
-        ("app_v3.js", "app_v2.js"),
+        ("app_v3.js", "app_v3.js"),
         ("dashboard_v2.html", "dashboard_v1.html"),
     ] {
         payload.source(&panel.join(source), &format!("{dest}/{name}"), 0o644)?;
     }
     payload.source(
         &journal.join("luci/connections.js"),
-        &format!("{dest}/connections_v2.js"),
+        &format!("{dest}/connections_v3.js"),
         0o644,
     )?;
     let mut css = normalized_text(&panel.join("style_v2.css"))?;

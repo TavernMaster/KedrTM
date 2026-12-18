@@ -220,7 +220,9 @@ let ws, session;
   const checkRouteRedraw = require('./qa-route-redraw.cjs');
   if (ruleToolsTest) {
     await until("!!document.querySelector('.kedrtm-add-method')", 'Proxies tab');
-    const tools = {evaluate, until, wait, setFixture(value) { methodFixture = value; }};
+    const tools = {evaluate, until, wait, setFixture(value) { methodFixture = value; },
+      viewport: (width,height) => call('Emulation.setDeviceMetricsOverride',
+        {width,height,deviceScaleFactor:1,mobile:width<600})};
     const icons = await require('./qa-icon-feedback.cjs')(tools);
     const rules = await require('./qa-rule-tools.cjs')(tools);
     if (errors.length) throw Error(JSON.stringify(errors));
@@ -1139,7 +1141,7 @@ ubus call luci.kedrtm module_action '${payload}'
         if (${distinctRulesTest}) {
           board.querySelector('[data-catalog-chain=youtube] .kedrtm-rule-settings').click();
           const dialog = document.querySelector('.modal');
-          const sections = [...dialog.querySelectorAll('.kedrtm-route-details summary')].map(row=>row.textContent);
+          const sections = [...dialog.querySelectorAll('.kedrtm-route-details > summary')].map(row=>row.textContent);
           sourceSettings = sections.length > 1 && ['Внешний список','Локальный список Zapret','Пользовательский список Zapret']
             .every(name=>sections.some(title=>title.includes(name)));
           [...dialog.querySelectorAll('button')].find(item=>item.textContent==='Отмена')?.click();
@@ -1642,7 +1644,7 @@ ubus call luci.kedrtm module_action '${payload}'
       result.youtubeSettings = await evaluate(`(() => {
         document.querySelector('[data-route-catalog=youtube] [data-catalog-settings]').click();
         const modal=document.querySelector('.modal');
-        const shared=modal.querySelectorAll('.kedrtm-route-details').length>0 && !modal.textContent.includes('Способ обхода');
+        const shared=!!modal.querySelector('.kedrtm-rule-options .kedrtm-route-fields') && !modal.textContent.includes('Способ обхода');
         [...modal.querySelectorAll('button')].find(node=>node.textContent==='Отмена').click();
         return shared;
       })()`);

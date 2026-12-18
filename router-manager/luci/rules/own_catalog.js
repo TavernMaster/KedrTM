@@ -4,7 +4,7 @@
 'require rpc';
 'require ui';
 'require routermanager.jobs_v16 as jobs';
-'require routermanager.catalog_display_v5 as display';
+'require routermanager.catalog_display_v6 as display';
 'require routermanager.proxy_card_v24 as proxyCard';
 'require routermanager.geoip_v2 as geoip';
 
@@ -23,7 +23,8 @@ function addresses(rules) {
         for (const rule of list || []) {
             for (const [field, prefix] of Object.entries(prefixes)) {
                 if (rule[field] == null) continue;
-                for (const value of [rule[field]].flat()) lines.add(prefix + value);
+                for (const value of [rule[field]].flat())
+                    lines.add(field === 'ip_cidr' ? display.ipText(value) : prefix + value);
             }
             visit(rule.rules);
         }
@@ -84,7 +85,7 @@ function journalAddresses(row) {
             try {
                 const host = new URL('http://' + (value.includes(':') ? '[' + value + ']' : value)).hostname;
                 const ip = host.replace(/^\[|\]$/g, '');
-                choices.set(ip + (ip.includes(':') ? '/128' : '/32'), ip);
+                choices.set(ip, ip);
             } catch {}
         } else if (value.length <= 253 && value.split('.').every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part))) {
             choices.set('=' + value, value);
@@ -93,49 +94,120 @@ function journalAddresses(row) {
     return choices;
 }
 
-function addFromJournal(choices, getEditor) {
-    const address = E('select', {'data-journal-address':'true'}, Array.from(choices, ([value, label]) => E('option', {value}, label)));
+function catalogGroups(model) {
+    const blocked = new Set((model.methods || []).filter(method => method.module_disabled).map(method => method.id));
+    const groups = display.group(model.categories).map(group => {
+        const address = addressLabel(group.name) || addressLabel(group.label);
+        const categoryId = address ? _('IP-адреса') : group.collection;
+        const collection = display.collectionLabel(categoryId);
+        const title = address ? _('IP-правило') : group.name || group.label;
+        const routes = group.sources.flatMap(item => ['tcp','udp'].flatMap(protocol => {
+            const route = item[protocol];
+            return [route?.method, ...(route?.failover || [])].filter(id => id && id !== 'direct');
+        }));
+        return {...group, title, categoryId, address, moduleInactive:routes.length > 0 && routes.every(id => blocked.has(id)),
+            index:[title, address, collection, group.label, group.collection, ...group.sources.map(item => item.id)].join(' ').toLowerCase()};
+    });
+    const collections = display.collections(groups, group => group.categoryId);
+    const custom = collections.findIndex(([name]) => name === 'Custom');
+    if (custom > 0) collections.unshift(...collections.splice(custom, 1));
+    return {groups, collections};
+}
+
+function ruleEntry(group, current, click) {
+    return E('li', {}, E('button', {type:'button', 'data-edit':'true', 'data-rule-pick':group.id,
+        'data-module-inactive':String(group.moduleInactive), 'aria-current':String(current),
+        title:group.moduleInactive ? _('Модуль маршрутизации выключен') : '', click},
+        [icons.rule(display.primary(group)), E('span', {}, [E('strong', {}, group.title),
+            group.address ? E('small', {}, group.address) : ''])]));
+}
+
+function ruleCategories(collections, terms, category, expanded, pick, busy) {
+    const filtered = terms.length > 0 || !!category;
+    const rows = [];
+    for (const [name, items] of collections) {
+        if (category && category !== name) continue;
+        const matches = items.filter(group => terms.every(term => group.index.includes(term)));
+        if (!matches.length) continue;
+        const entries = E('ul', {class:'kedrtm-rule-entries'});
+        const section = E('details', {class:'kedrtm-rule-collection', 'data-rule-category':name}, [
+            E('summary', {}, display.collectionLabel(name)), entries]);
+        function populate() {
+            if (entries.childElementCount) return;
+            entries.append(...matches.map(pick));
+            if (busy()) entries.querySelectorAll('[data-edit]').forEach(control => {control.disabled = true;});
+        }
+        section.open = filtered || expanded.has(name);
+        if (section.open) populate();
+        section.addEventListener('toggle', () => {
+            if (!section.isConnected) return;
+            if (section.open) populate();
+            if (filtered) return;
+            if (section.open) expanded.add(name);
+            else expanded.delete(name);
+        });
+        rows.push(E('li', {}, section));
+    }
+    return rows;
+}
+
+function sourceTitle(item) {
+    return addressLabel(item.label || item.id) ? _('Локальный источник') : display.source(item);
+}
+
+function addFromJournal(address, label, getEditor) {
+    const domain = address.startsWith('=');
     const suffix = E('input', {type:'checkbox'});
-    const include = E('label', {}, [suffix, ' ', _('Включая поддомены')]);
     const search = E('input', {type:'search', placeholder:_('Поиск правил'), 'aria-label':_('Поиск правил')});
-    const rules = E('select', {'data-journal-rule':'true', 'aria-label':_('Правило'), disabled:true});
-    const status = E('p', {role:'status'}, _('Загружаем правила…'));
+    const results = E('ul', {class:'kedrtm-rule-results', 'data-journal-rule':'true', 'aria-label':_('Правила')});
+    const sources = E('fieldset', {class:'kedrtm-journal-sources', hidden:true});
+    const status = E('div', {role:'status'}, _('Загружаем правила…'));
     const submit = E('button', {class:'btn cbi-button-action', type:'button', 'data-journal-save':'true', disabled:true, click:save}, _('Добавить'));
     const cancel = E('button', {class:'btn', type:'button', click:ui.hideModal}, _('Отмена'));
-    let model, groups;
-    function refresh() {
-        include.hidden = !address.value.startsWith('=');
-        submit.disabled = !rules.value;
-        if (model) status.textContent = rules.options.length > 1 ? '' : _('Правила не найдены.');
+    const expanded = new Set();
+    let model, collections, selected, saving = false;
+
+    function select(group) {
+        selected = group;
+        submit.disabled = !group;
+        sources.replaceChildren();
+        sources.hidden = !group || group.sources.length < 2;
+        if (sources.hidden) return;
+        sources.append(E('legend', {}, _('Источник правила')), ...group.sources.map(item => {
+            const input = E('input', {type:'radio', name:'journal-source', value:item.id});
+            input.checked = item === display.primary(group);
+            return E('label', {}, [input, sourceTitle(item)]);
+        }));
     }
+
     function filter() {
-        if (!groups) return;
-        const previous = rules.value;
-        const term = search.value.trim().toLowerCase();
-        rules.replaceChildren(E('option', {value:''}, _('Выберите правило')));
-        for (const [collection, entries] of groups) {
-            const label = display.collectionLabel(collection);
-            const items = [];
-            for (const group of entries) {
-                for (const row of group.sources) {
-                    const title = group.sources.length > 1 ? group.name + ' · ' + display.source(row) : group.name;
-                    if ([label, title, row.id].join(' ').toLowerCase().includes(term))
-                        items.push(E('option', {value:row.id}, title));
-                }
-            }
-            if (items.length) rules.append(E('optgroup', {label}, items));
-        }
-        rules.value = previous;
-        if (!rules.value) rules.selectedIndex = 0;
-        rules.disabled = rules.options.length < 2;
-        refresh();
+        if (!collections || saving) return;
+        const terms = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+        if (selected && !terms.every(term => selected.index.includes(term))) select(null);
+        const pick = group => ruleEntry(group, selected === group, event => {
+            if (saving || selected === group) return;
+            results.querySelector('[aria-current=true]')?.setAttribute('aria-current', 'false');
+            event.currentTarget.setAttribute('aria-current', 'true');
+            expanded.add(group.categoryId);
+            select(group);
+            status.textContent = '';
+        });
+        const rows = ruleCategories(collections, terms, '', expanded, pick, () => saving);
+        results.replaceChildren(...rows);
+        results.scrollTop = 0;
+        status.textContent = rows.length ? '' : _('Правила не найдены.');
     }
+
     const open = () => submit.isConnected && document.body.classList.contains('modal-overlay-active');
+    function lock(value) {
+        saving = submit.disabled = search.disabled = suffix.disabled = sources.disabled = value;
+        results.querySelectorAll('button').forEach(button => {button.disabled = value;});
+    }
     async function save() {
-        if (!open() || submit.disabled) return;
-        const id = rules.value;
-        const value = suffix.checked && !include.hidden ? address.value.slice(1) : address.value;
-        submit.disabled = rules.disabled = search.disabled = address.disabled = suffix.disabled = true;
+        if (!open() || submit.disabled || !selected) return;
+        const id = sources.querySelector('input:checked')?.value || selected.sources[0].id;
+        const value = domain && suffix.checked ? label : address;
+        lock(true);
         status.textContent = _('Проверяем адрес…');
         try {
             if (getEditor()?.hasAddressDraft?.(id)) throw Error(_('Сначала сохраните черновик этого правила в разделе «Правила».'));
@@ -144,8 +216,8 @@ function addFromJournal(choices, getEditor) {
             if (detail.source_missing) throw Error(_('Сначала загрузите источник в разделе «Правила».'));
             jobs.checked(detail);
             const lines = addresses(detail.user_rules).split('\n').filter(Boolean);
-            if (lines.includes(value) || (value.startsWith('=') && lines.includes(value.slice(1))))
-                throw Error(_('Этот адрес уже есть в списке «Мои адреса».'));
+            if (lines.includes(value) || (value.startsWith('=') && lines.includes(label)))
+                throw Error(_('Этот адрес уже есть в правиле.'));
             const {args, policyRevision, apply} = await checkAddresses(id, detail.revision, [...lines, value].join('\n'), model);
             if (!open()) return;
             if (policyRevision !== model.revision) throw Error(_('Правила изменились. Откройте список заново.'));
@@ -155,22 +227,24 @@ function addFromJournal(choices, getEditor) {
             }}).start('rule_edit', args, policyRevision, apply);
         } catch (error) {
             status.textContent = error.message || String(error);
-            submit.disabled = rules.disabled = search.disabled = address.disabled = suffix.disabled = false;
+            lock(false);
         }
     }
-    address.addEventListener('change', refresh);
-    rules.addEventListener('change', refresh);
     search.addEventListener('input', filter);
-    refresh();
     ui.showModal(_('Добавить адрес в правило'), [
-        E('label', {class:'kedrtm-field'}, [_('Адрес'), address]), include,
-        E('div', {class:'kedrtm-field'}, [_('Правило'), search, rules, E('small', {}, _('Адрес попадёт в список «Мои адреса».'))]), status,
+        E('div', {class:'kedrtm-journal-picker'}, [
+            E('div', {class:'kedrtm-journal-target'}, [
+                E('strong', {'data-journal-address':'true', dir:'ltr'}, label),
+                domain ? E('label', {}, [suffix, _('Включая поддомены')]) : ''
+            ]),
+            search, results, sources, status
+        ]),
         E('div', {class:'kedrtm-form-actions'}, [cancel, submit])
     ]);
     inventory().then(jobs.checked).then(data => {
         if (!open()) return;
         model = data;
-        groups = display.collections(display.group(data.categories));
+        collections = catalogGroups(model).collections;
         filter();
     }).catch(error => {status.textContent = error.message || String(error);});
 }
@@ -181,9 +255,22 @@ return baseclass.extend({
         const choices = journalAddresses(row);
         if (!choices.size) return;
         const title = _('Добавить адрес в правило');
+        if (cell.tagName === 'DL') {
+            const actions = E('dd', {class:'kedrtm-journal-targets'});
+            for (const [address, label] of choices) {
+                actions.append(E('button', {type:'button', click() {
+                    cell.closest('dialog').close();
+                    addFromJournal(address, label, getEditor);
+                }}, ['+ ', label]));
+            }
+            cell.append(E('dt', {}, title), actions);
+            return;
+        }
+        const [address, label] = choices.entries().next().value;
+        const action = title + ' · ' + label;
         cell.classList.add('kedrtm-journal-destination');
-        cell.append(E('button', {type:'button', class:'kedrtm-journal-add', title, 'aria-label':title,
-            click(event) { event.stopPropagation(); addFromJournal(choices, getEditor); }}, '+'));
+        cell.append(E('button', {type:'button', class:'kedrtm-journal-add', title:action, 'aria-label':action,
+            click(event) { event.stopPropagation(); addFromJournal(address, label, getEditor); }}, '+'));
     },
     load:function(){return inventory().then(jobs.checked);},
     render:function(data,{rule,onRuleChange,onSaveProgress}={}){
@@ -300,22 +387,7 @@ return baseclass.extend({
             const hasGeoip=Array.isArray(model.geoip_countries);
             geoipSelected=hasGeoip && value===geoipId;
             if(geoipSelected)value=selected();
-            const blocked=new Set((model.methods||[]).filter(method=>method.module_disabled).map(method=>method.id));
-            groups=display.group(model.categories).map(group=>{
-                const address=addressLabel(group.name)||addressLabel(group.label);
-                const categoryId=address?_('IP-адреса'):group.collection;
-                const collection=display.collectionLabel(categoryId);
-                const title=address?_('IP-правило'):group.name||group.label;
-                const routes=group.sources.flatMap(item=>['tcp','udp'].flatMap(protocol=>{
-                    const route=item[protocol];
-                    return [route?.method,...(route?.failover||[])].filter(id=>id&&id!=='direct');
-                }));
-                return {...group,title,categoryId,address,moduleInactive:routes.length>0&&routes.every(id=>blocked.has(id)),
-                    index:[title,collection,group.label,group.collection,...group.sources.map(item=>item.id)].join(' ').toLowerCase()};
-            });
-            collections=display.collections(groups,group=>group.categoryId);
-            const custom=collections.findIndex(([name])=>name==='Custom');
-            if(custom>0)collections.unshift(...collections.splice(custom,1));
+            ({groups, collections} = catalogGroups(model));
             const previous=category.value;
             category.replaceChildren(E('option',{value:''},_('Все категории')),
                 ...collections.map(([name])=>E('option',{value:name},display.collectionLabel(name))),
@@ -351,7 +423,7 @@ return baseclass.extend({
         function sourceChoices(value){
             const items=chosen?.sources||[];
             sources.replaceChildren(...items.map(item=>E('option',{value:item.id},
-                addressLabel(item.label||item.id)?_('Локальный источник'):display.source(item))));
+                sourceTitle(item))));
             if(items.some(item=>item.id===value))sources.value=value;
             else if(items.some(item=>item.id===chosen.id))sources.value=chosen.id;
             sources.hidden=items.length<2;
@@ -366,41 +438,19 @@ return baseclass.extend({
         }
         function drawResults(){
             const terms=search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-            const filtered=terms.length>0||!!category.value;
-            const pick=group=>E('li',{},E('button',{type:'button','data-edit':'true',
-                'data-rule-pick':group.id,'data-module-inactive':String(group.moduleInactive),
-                title:group.moduleInactive?_('Модуль маршрутизации выключен'):'',
-                'aria-current':String(!geoipSelected && chosen===group),click:event=>{
-                    if(busy() || (!geoipSelected && chosen===group))return;
-                    results.querySelector('[aria-current=true]')?.setAttribute('aria-current','false');
-                    event.currentTarget.setAttribute('aria-current','true');
-                    geoipSelected=false;
-                    chosen=group;
-                    expanded.add(group.categoryId);
-                    operation.replaceChildren();
-                    sourceChoices();onRuleChange?.(root);openCached();
-                    editor.scrollTop=0;
-                    revealEditor();
-                }},[icons.rule(display.primary(group)),E('span',{},[E('strong',{},group.title),
-                    group.address?E('small',{},group.address):''])]));
-            const rows=[];
-            for(const [name, items] of collections){
-                if(category.value && category.value!==name)continue;
-                const matches=items.filter(group=>terms.every(term=>group.index.includes(term)));
-                if(!matches.length)continue;
-                const entries=E('ul',{class:'kedrtm-rule-entries'});
-                const section=E('details',{class:'kedrtm-rule-collection','data-rule-category':name},[
-                    E('summary',{},display.collectionLabel(name)),entries]);
-                section.open=filtered||expanded.has(name);
-                const populate=()=>entries.replaceChildren(...matches.map(pick));
-                if(section.open)populate();else lazy(section,populate);
-                if(!filtered)section.addEventListener('toggle',()=>{
-                    if(!section.isConnected)return;
-                    if(section.open)expanded.add(name);
-                    else expanded.delete(name);
-                });
-                rows.push(E('li',{},section));
-            }
+            const pick=group=>ruleEntry(group,!geoipSelected && chosen===group,event=>{
+                if(busy() || (!geoipSelected && chosen===group))return;
+                results.querySelector('[aria-current=true]')?.setAttribute('aria-current','false');
+                event.currentTarget.setAttribute('aria-current','true');
+                geoipSelected=false;
+                chosen=group;
+                expanded.add(group.categoryId);
+                operation.replaceChildren();
+                sourceChoices();onRuleChange?.(root);openCached();
+                editor.scrollTop=0;
+                revealEditor();
+            });
+            const rows=ruleCategories(collections,terms,category.value,expanded,pick,busy);
             if(Array.isArray(model.geoip_countries) && (!category.value || category.value===geoipFilter) &&
                 terms.every(term=>('geoip '+_('Страна или территория').toLowerCase()).includes(term)))
                 rows.push(E('li',{},E('button',{type:'button','data-edit':'true','data-rule-category':geoipId,
@@ -420,15 +470,6 @@ return baseclass.extend({
             openCached();
             editor.scrollTop=0;
             revealEditor();
-        }
-        function lazy(details,populate){
-            function open(){
-                if(!details.open)return;
-                details.removeEventListener('toggle',open);
-                populate();
-                if(busy())details.querySelectorAll('[data-edit]').forEach(control=>{control.disabled=true;});
-            }
-            details.addEventListener('toggle',open);
         }
         async function readDetail(ident,sequence,detail,fresh){
             const revision=model.revision;

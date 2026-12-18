@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 async function setup(model) {
   const installed = performance.getEntriesByType('resource').map(e => e.name.match(/\/routermanager\/(\w+_v\d+)\.js/)?.[1]);
   const page = prefix => L.require('routermanager.' + installed.find(name => name?.startsWith(prefix)));
-  const [catalog, methods, panel] = await Promise.all([page('own_catalog_v'), page('methods_v'), L.require('routermanager.journal.app_v2')]);
+  const [catalog, methods, panel] = await Promise.all([page('own_catalog_v'), page('methods_v'), L.require('routermanager.journal.app_v3')]);
   const editor = catalog.render(model);
   const proxies = methods.render({policy:{methods:model.methods, revision:model.revision}, routing:model});
   const journal = E('div', {class:'router-panel'});
@@ -24,18 +24,23 @@ async function setup(model) {
   return true;
 }
 
-module.exports = async function checkRuleTools({evaluate, until, setFixture}) {
+module.exports = async function checkRuleTools({evaluate, until, setFixture, viewport}) {
   const model = {revision:'qa-tools', methods:[{id:'qa_proxy',label:'QA proxy',kind:'socks',enabled:true}],
+    devices:[{ip:'192.0.2.50',label:'Device with a long name on a narrow screen'}],
     categories:[{id:'qa_list', label:'QA list', tcp:{explicit:true,method:'qa_proxy',failover:['qa_proxy']},
-      udp:{method:'direct',failover:[]}}],
+      udp:{method:'direct',failover:[]}},
+      {id:'qa_ip',label:'192.0.2.2/32'}, {id:'qa_ip6',label:'2001:db8::2/128'},
+      {id:'youtube'}, {id:'youtube_zapret_user_domains_ruleset'}],
     core:{phase:'active',api_ready:true,capture_applied:true}};
   const svg = '<svg width="20" height="20" xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="10"/></svg>';
   const writes = [], previews = [], icons = [];
   setFixture((method, params) => {
     if (method === 'routing_read') return model;
     if (method === 'rule_read' && params.id === 'qa_list') return {id:params.id, revision:'one',
-      policy_revision:model.revision, user_rules:[{domain_suffix:['keep.example']}, ...(writes.length ? [{domain:['www.example']}] : [])],
-      ruleset:{rules:[{domain:['upstream.example']}]}};
+      policy_revision:model.revision, user_rules:[{domain_suffix:['keep.example']}, ...(writes.length ?
+        [{domain:['www.example']},{ip_cidr:['192.0.2.1/32','2001:db8::1/128','2001:db8::/32']}] : [])],
+      ruleset:{rules:[{domain:['upstream.example']},
+        {rules:[{ip_cidr:['192.0.2.1/32','192.0.2.0/24','2001:db8::1/128','2001:db8::/32']}]}]}};
     if (method === 'rule_preview' && params.id === 'qa_list') {
       previews.push(params);
       return {policy_revision:model.revision};
@@ -60,7 +65,8 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture}) {
     await until("qaTools.area() && qaTools.journal.querySelector('.kedrtm-journal-add') !== null", 'Editor and connections', 15000);
     const lines = await run(`
       const input = area(), before = input.value;
-      if (before !== 'keep.example\\n' || !editor.querySelector('[data-source-addresses]').value.endsWith('\\n')) return false;
+      if (before !== 'keep.example\\n' || editor.querySelector('[data-source-addresses]').value !==
+          '=upstream.example\\n192.0.2.1\\n192.0.2.0/24\\n2001:db8::1\\n2001:db8::/32\\n') return false;
       input.focus();
       input.setSelectionRange(before.length,before.length);
       document.execCommand('insertText', false, 'a');
@@ -93,8 +99,17 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture}) {
     }
     async function openJournalRule() {
       await run("journal.querySelector('.kedrtm-journal-add').click()");
-      await until("qaTools.modal('[data-journal-rule]')?.options.length === 2", 'Journal rule list', 10000);
-      await run("const rule=modal('[data-journal-rule]');rule.value='qa_list';rule.dispatchEvent(new Event('change'))");
+      await until("!!qaTools.modal('[data-journal-rule] summary')", 'Journal rule list', 10000);
+      assert.equal(await run(`
+        const list=modal('[data-journal-rule]'), box=modal('.kedrtm-journal-picker');
+        return !modal('select') && !list.querySelector('details[open]') &&
+          list.querySelectorAll('details').length === 3 && modal('[data-journal-save]').disabled &&
+          !box.textContent.includes('Мои адреса') && box.scrollWidth <= box.clientWidth &&
+          modal('input[type=search]').getBoundingClientRect().right <= box.getBoundingClientRect().right + 1;
+      `), true);
+      await run("modal('[data-rule-category=Custom] summary').click()");
+      await until("!!qaTools.modal('[data-rule-pick=qa_list]')", 'Expand custom rules', 5000);
+      await run("modal('[data-rule-pick=qa_list]').click()");
     }
     const save = () => run("modal('[data-journal-save]').click()");
     const cancel = () => run("modal('.kedrtm-form-actions button').click()");
@@ -107,9 +122,14 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture}) {
     assert.equal(await run('return area().value'), 'keep.example\ndraft.example\n');
     await run("area().value='keep.example';area().dispatchEvent(new Event('input'))");
     await openJournalRule();
-    assert.equal(await run("return !journal.querySelector('dialog[open]') && modal('[data-journal-address]').value === '=www.example'"), true);
+    assert.equal(await run(`
+      const address=modal('[data-journal-address]');
+      return !journal.querySelector('dialog[open]') && address.textContent === 'www.example' &&
+        !address.matches('input,select,textarea') && !address.isContentEditable;
+    `), true);
     await save();
     await until("qaTools.area()?.value.includes('=www.example')", 'Refresh updated editor', 10000);
+    assert.equal(await run('return area().value'), 'keep.example\n=www.example\n192.0.2.1\n2001:db8::1\n2001:db8::/32\n');
     assert.equal(writes.length, 1);
     assert.equal(writes[0].action, 'rule_edit');
     assert.ok(writes[0].apply);
@@ -120,12 +140,78 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture}) {
     await until("qaTools.modal('[role=status]')?.textContent.includes('уже есть')", 'Duplicate address', 5000);
     assert.equal(writes.length, 1);
     await cancel();
+    await openJournalRule();
+    assert.equal(await run(`
+      const search=modal('input[type=search]');
+      const find=value=>{search.value=value;search.dispatchEvent(new Event('input'))};
+      find('ip-адреса');
+      if (!modal('[data-journal-save]').disabled || !modal('details[open]') ||
+          modal('[data-rule-pick=qa_ip] small').textContent!=='192.0.2.2' ||
+          modal('[data-rule-pick=qa_ip6] small').textContent!=='2001:db8::2') return false;
+      find('youtube');
+      modal('[data-rule-pick=youtube]').click();
+      if (modal('input[name=journal-source]:checked').value!=='youtube') return false;
+      find('missing-rule');
+      return !modal('details') && modal('[data-journal-save]').disabled;
+    `), true);
+    await cancel();
     await run("journal.querySelector('[data-tab=dns]').click()");
     await until("qaTools.journal.querySelector('tbody').textContent.includes('dns.example')", 'DNS results', 10000);
     await run("journal.querySelector('.kedrtm-journal-add').click()");
-    assert.deepEqual(await run("return [...modal('[data-journal-address]').options].map(item=>item.value)"), ['=dns.example','2001:db8::1/128']);
+    assert.equal(await run("return modal('[data-journal-address]').textContent"), 'dns.example');
     await cancel();
-    return {lines, favicon:icons.map(icon=>icon.target), journal:true, dns:true, draft:true, duplicate:true};
+    await run("journal.querySelector('tbody tr').click()");
+    assert.deepEqual(await run(`
+      const choices=[...journal.querySelectorAll('dialog[open] .kedrtm-journal-targets button')];
+      choices.at(-1).click();
+      return choices.map(button=>button.textContent);
+    `), ['+ dns.example','+ 2001:db8::1']);
+    assert.equal(await run("return modal('[data-journal-address]').textContent"), '2001:db8::1');
+    assert.equal(await run("return !modal('input[type=checkbox]') && !journal.querySelector('dialog[open]')"), true);
+    await until("!!qaTools.modal('[data-rule-category=Custom] summary')", 'DNS rule list', 10000);
+    await run("modal('[data-rule-category=Custom] summary').click()");
+    await until("!!qaTools.modal('[data-rule-pick=qa_list]')", 'Expand DNS choices', 5000);
+    await run("modal('[data-rule-pick=qa_list]').click()");
+    await save();
+    await until("qaTools.modal('[role=status]')?.textContent.includes('уже есть')", 'Duplicate IPv6 host route', 5000);
+    assert.equal(writes.length, 1);
+    await cancel();
+    const checkSettings = () => run(`
+      const open = () => proxies.querySelector('[data-catalog-chain=qa_list] .kedrtm-rule-settings').click();
+      const action = text => Array.from(modal('.kedrtm-form-actions').querySelectorAll('button'))
+          .find(button => button.textContent === text).click();
+      open();
+      const form = modal('.kedrtm-rule-options'), dns = modal('[data-dns=type]');
+      const fits = () => form.scrollWidth <= form.clientWidth && [...form.querySelectorAll('input,select,summary')]
+          .filter(node => node.offsetWidth).every(node => {
+            const rect = node.getBoundingClientRect(), box = form.getBoundingClientRect();
+            return rect.left >= box.left - 1 && rect.right <= box.right + 1;
+          });
+      if (form.querySelector('.kedrtm-route-details') || !modal('[name=quic_mode]') ||
+          modal('[data-dns=server]').offsetWidth || !fits()) return false;
+      dns.value = 'https';
+      dns.dispatchEvent(new Event('change'));
+      modal('[data-dns=server]').value = 'dns.example';
+      modal('.kedrtm-device-exceptions summary').click();
+      if (!modal('[data-ip]').checked) modal('[data-ip]').click();
+      if (!modal('[data-dns=path]').offsetWidth || modal('.kedrtm-exception-count').textContent !== '1' || !fits()) return false;
+      const ip = modal('.kedrtm-device-choices small');
+      if (ip.offsetHeight > parseFloat(getComputedStyle(ip).lineHeight) + 1) return false;
+      action('Готово');
+      open();
+      const kept = modal('[data-dns=server]').value === 'dns.example' && modal('[data-ip]').checked;
+      action('Отмена');
+      return kept;
+    `);
+    assert.ok(await checkSettings(), 'Desktop rule settings');
+    await viewport(320,640);
+    try {
+      await run("proxies.tabActions.querySelector('[data-reset-routes]').click()");
+      assert.ok(await checkSettings(), 'Mobile rule settings');
+    } finally {
+      await viewport(1440,1000);
+    }
+    return {lines, favicon:icons.map(icon=>icon.target), journal:true, dns:true, draft:true, duplicate:true, ruleSettings:true};
   } finally {
     setFixture(null);
     await evaluate('window.qaTools?.root.remove();delete window.qaTools');

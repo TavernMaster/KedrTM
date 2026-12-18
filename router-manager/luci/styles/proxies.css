@@ -69,9 +69,6 @@
 .kedrtm .kedrtm-drag-handle:enabled{cursor:grab}
 .kedrtm-catalog-picker{display:grid;gap:9px;min-width:0}
 .kedrtm-catalog-picker select{width:100%;}
-.kedrtm-route-details{padding:8px 12px;margin:8px 0;border:1px solid var(--k-line);border-radius:8px}
-.kedrtm-route-details summary{cursor:pointer;font-weight:600}
-.kedrtm-route-details[open] summary{margin-bottom:10px}
 .kedrtm-catalog-own [data-catalog-source][hidden]{display:none}
 .kedrtm-card-actions,.kedrtm-form-actions{display:flex;gap:8px;flex-wrap:wrap}
 .kedrtm-card-actions{justify-content:flex-end;gap:4px;min-width:32px}

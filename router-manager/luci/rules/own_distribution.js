@@ -5,7 +5,7 @@
 'require routermanager.dns_editor_v1 as dnsEditor';
 'require routermanager.jobs_v16 as jobs';
 'require routermanager.activation_v12 as activation';
-'require routermanager.catalog_display_v5 as display';
+'require routermanager.catalog_display_v6 as display';
 'require routermanager.rule_icons_v12 as icons';
 'require routermanager.proxy_card_v24 as proxyCard';
 'require routermanager.benchmark_v21 as benchmark';
@@ -57,6 +57,21 @@ function dialogActions(label, confirm) {
 
 function field(label, control) {
     return E('label', {class: 'kedrtm-field'}, [E('span', {}, label), control]);
+}
+
+function settingsScope(group, rows) {
+    const sources = protocol => rows.filter(row => row.protocol === protocol).map(row => row.item);
+    const tcp = sources('tcp'), udp = sources('udp');
+    const names = items => items.map(display.source).join(', ');
+    if (tcp.length === udp.length && tcp.every((item, index) => item === udp[index]))
+        return tcp.length === group.sources.length ? '' : names(tcp);
+
+    const line = (protocol, items) => E('span', {}, [
+        E('b', {}, protocol), items.length < group.sources.length ? E('span', {}, names(items)) : ''
+    ]);
+    return E('span', {class: 'kedrtm-rule-scope'}, [
+        tcp.length ? line('TCP', tcp) : '', udp.length ? line('UDP', udp) : ''
+    ]);
 }
 
 function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasurements, onSubscriptionOpen, onSaveProgress}) {
@@ -226,7 +241,7 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
             toggle.checked = fakeipDrafts.get(item.id) ?? (item.fakeip !== false);
             const title = group.sources.length === 1 ? _('FakeIP') : _('FakeIP') + ' · ' + display.source(item);
             const label = E('label', {class: 'kedrtm-rule-switch kedrtm-switch',
-                title: _('Выдавать подставные IPv4-адреса для доменов правила')}, [title, toggle]);
+                title: _('Выдавать подставные IPv4-адреса для доменов правила')}, [E('span', {}, title), toggle]);
             return {item, toggle, label};
         });
         const byOptions = new Map();
@@ -236,11 +251,10 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
             if (!byOptions.has(key)) byOptions.set(key, []);
             byOptions.get(key).push(row);
         }
-        const forms = [...byOptions.values()].map(shared => {
+        const forms = [...byOptions.values()].map((shared, index) => {
             const {route} = shared[0];
-            const networks = protocols.filter(protocol => shared.some(row => row.protocol === protocol));
             const udp = shared.filter(row => row.protocol === 'udp');
-            const dns = dnsEditor.make(route.dns, _('По умолчанию используется DNS из настроек KedrTM. DNS, заданный для правила, работает через назначенный прокси.'));
+            const dns = dnsEditor.make(route.dns, _('Запросы к этому DNS пойдут через прокси правила.'));
             const initialDns = JSON.stringify(dns.read());
             const excluded = new Set(route.exclude_devices || []);
             const known = [...(data.devices || [])];
@@ -252,14 +266,17 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
                 return {device, checkbox};
             });
             const devicesList = E('div', {class: 'kedrtm-device-choices'}, choices.map(({device, checkbox}) =>
-                E('label', {}, [checkbox, device.label === device.ip ? device.ip : device.label + ' · ' + device.ip])));
-            const summary = E('summary');
+                E('label', {}, [checkbox, E('span', {}, device.label || device.ip),
+                    device.label && device.label !== device.ip ? E('small', {}, device.ip) : ''])));
+            const count = E('span', {class: 'kedrtm-exception-count'});
             function updateCount() {
-                summary.textContent = _('Исключено устройств') + ' · ' + choices.filter(({checkbox}) => checkbox.checked).length;
+                const total = choices.filter(({checkbox}) => checkbox.checked).length;
+                count.textContent = total ? String(total) : '';
             }
             devicesList.addEventListener('change', updateCount);
             updateCount();
-            const devices = E('details', {class: 'kedrtm-device-exceptions'}, [summary, devicesList]);
+            const devices = E('details', {class: 'kedrtm-device-exceptions'}, [
+                E('summary', {}, [E('span', {}, _('Исключения для устройств')), count]), devicesList]);
             const modes = new Set(udp.map(row => quicMode(row.route)));
             const quic = E('select', {name: 'quic_mode', 'aria-label': _('QUIC'),
                 title: _('Авто отключает QUIC только для адресов, где QUIC не отвечает, а HTTP/2 работает.')}, [
@@ -269,14 +286,13 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
                 E('option', {value: 'on'}, _('Вкл'))
             ]);
             quic.value = modes.size > 1 ? '' : [...modes][0] || 'auto';
-            const settings = E('div', {}, [
-                udp.length ? field(_('QUIC'), quic) : '', dns.node, devices]);
-            const sources = [...new Set(shared.map(row => row.item))];
-            const title = networks.map(protocol => protocol.toUpperCase()).join(' / ') +
-                (sources.length < group.sources.length ? ' · ' + sources.map(display.source).join(', ') : '');
-            const node = E('details', {class: 'kedrtm-route-details'}, [
-                    E('summary', {}, title), settings]);
-            node.open = byOptions.size === 1;
+            const title = settingsScope(group, shared);
+            const settings = E('div', {class: 'kedrtm-route-fields'}, [
+                byOptions.size === 1 && title ? E('strong', {}, title) : '',
+                udp.length ? field(_('QUIC'), quic) : '', dns.node, choices.length ? devices : '']);
+            const node = byOptions.size === 1 ? settings : E('details', {class: 'kedrtm-route-details'}, [
+                E('summary', {}, E('span', {}, title)), settings]);
+            if (byOptions.size > 1) node.open = index === 0;
             return {
                 node,
                 value: () => {
@@ -299,7 +315,9 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
                 }
             };
         });
-        ui.showModal(group.name, [...fakeip.map(({label}) => label), ...forms.map(form => form.node), dialogActions(_('Готово'), () => {
+        const settings = E('div', {class: 'kedrtm-rule-options'}, [
+            ...fakeip.map(({label}) => label), ...forms.map(form => form.node)]);
+        const modal = ui.showModal(group.name, [settings, dialogActions(_('Готово'), () => {
             if (busy()) return;
             for (const {item, toggle} of fakeip) {
                 if (toggle.checked === (item.fakeip !== false)) fakeipDrafts.delete(item.id);
@@ -308,6 +326,7 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
             stage(forms.flatMap(form => form.value()));
             ui.hideModal();
         })]);
+        modal?.querySelector(':scope > h4')?.prepend(icons.rule(display.primary(group)));
     }
 
     function clearDrag() {
@@ -1014,6 +1033,7 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
             }
             const tile = proxyCard.render(method, {name: link, dot, latency: footer, toggle: localSwitch, detach, children: servers});
             tile.dataset.proxyId = id;
+            if (label.length > 24) tile.classList.add('kedrtm-proxy-wide');
             if (moduleDisabled) {
                 if (!moduleInactive) tile.dataset.moduleInactive = 'true';
                 tile.inert = true;

@@ -108,7 +108,7 @@ fn module_files(id: &str) -> io::Result<bool> {
         "journal" => &[
             "/usr/libexec/kedrtm/kedrtm-journal.init",
             "/usr/libexec/rpcd/luci.kedrtm-journal",
-            "/www/luci-static/resources/routermanager/journal/connections_v2.js",
+            "/www/luci-static/resources/routermanager/journal/connections_v3.js",
         ],
         "compat" => &["/usr/libexec/kedrtm/kedrtm-compat"],
         "telegram_ws" if Path::new(process::TELEGRAM_PROGRAM).is_file() => {
