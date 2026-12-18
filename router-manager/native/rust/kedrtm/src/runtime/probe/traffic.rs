@@ -122,7 +122,7 @@ impl Traffic {
         started: Instant,
         failed: bool,
     ) {
-        if self.group.auto_balance {
+        if self.group.auto_balance() {
             state
                 .stability
                 .outcome(&self.group.scope.key(target), self.index, failed, started);

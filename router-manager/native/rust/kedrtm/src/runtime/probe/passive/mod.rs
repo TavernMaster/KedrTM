@@ -536,7 +536,7 @@ async fn check_group(state: Arc<RuntimePlan>, group: Arc<Targets>, check: Check)
                 // A reset after an actual reply can be transient. Withdraw that
                 // penalty only after checking the very same destination. A
                 // connect failure or an unanswered upload still needs a reserve.
-                if group.auto_balance
+                if group.auto_balance()
                     && !check.recovering
                     && winner == check.route.selected
                     && usize::from(results[winner].passed()) == check.targets.len()

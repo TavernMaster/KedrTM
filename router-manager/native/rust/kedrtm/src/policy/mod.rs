@@ -32,10 +32,9 @@ type Validation = Result<(), &'static str>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum BalanceMode {
+    #[serde(skip_deserializing)]
+    Auto,
     Priority,
-    Latency,
-    Stability,
-    RoundRobin,
     Distribution,
 }
 
@@ -50,18 +49,10 @@ pub(crate) fn quic_mode(row: &Value) -> &str {
 }
 
 impl BalanceMode {
-    pub fn uses_pool(self) -> bool {
-        matches!(self, Self::RoundRobin | Self::Distribution)
-    }
-
-    pub fn from_assignment(row: &Value, subscription: bool) -> Self {
+    pub fn from_assignment(row: &Value) -> Self {
         row.get("balance_mode")
             .and_then(|mode| serde_json::from_value(mode.clone()).ok())
-            .unwrap_or(if subscription {
-                Self::RoundRobin
-            } else {
-                Self::Priority
-            })
+            .unwrap_or(Self::Auto)
     }
 }
 
@@ -85,9 +76,26 @@ pub fn revision(path: &Path, mut output: impl Write) -> io::Result<()> {
 
 pub(super) fn load_file(path: &Path) -> io::Result<(Vec<u8>, Value)> {
     let raw = read_regular(path, MAX_FILE)?;
-    let value = decode(&raw).map_err(invalid_data)?;
-    validate(&value).map_err(invalid_data)?;
+    let mut value = decode(&raw).map_err(invalid_data)?;
+    validate_stored(&mut value).map_err(invalid_data)?;
     Ok((raw, value))
+}
+
+// Keep the original bytes for revision checks and rollback. The next policy
+// edit persists the converted assignments. New writes always use strict validation.
+pub(crate) fn validate_stored(value: &mut Value) -> Validation {
+    if let Some(rows) = value.get_mut("assignments").and_then(Value::as_array_mut) {
+        for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+            match row.get("balance_mode").and_then(Value::as_str) {
+                Some("latency" | "stability") => {
+                    row.remove("balance_mode");
+                }
+                Some("round_robin") => row["balance_mode"] = json!("distribution"),
+                _ => {}
+            }
+        }
+    }
+    validate(value)
 }
 
 pub(super) fn read_regular(path: &Path, limit: u64) -> io::Result<Vec<u8>> {

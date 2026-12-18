@@ -689,8 +689,7 @@ pub(super) async fn probe_capacity(
                 json!([{"domain":"background-a.test"},{"domain":"background-b.test"}]),
                 "background_a",
             )
-            .failover(&["background_a", "background_b"], true)
-            .balance("latency"),
+            .failover(&["background_a", "background_b"], true),
         ],
         &[],
         &[],
@@ -1091,10 +1090,13 @@ pub(super) async fn tls_retry(fixture: &Fixture, wrapper: &Path) -> io::Result<(
         &listeners,
         resolver.address,
         vec![
-            Catalog::new("client", json!([rule(DEST), rule(SLOW), rule(REFUSED)]), "first")
-                .network("tcp")
-                .failover(&["first", "reserve", "third"], false)
-                .balance("stability"),
+            Catalog::new(
+                "client",
+                json!([rule(DEST), rule(SLOW), rule(REFUSED)]),
+                "first",
+            )
+            .failover(&["first", "reserve", "third"], false)
+            .balance("priority"),
         ],
         &[],
         &[],
@@ -1624,16 +1626,13 @@ pub(super) async fn active_probe_capacity(
                     json!([{"domain":"background-a.test"},{"domain":"background-b.test"}]),
                     "background_a",
                 )
-                .failover(&["background_a", "background_b"], true)
-                .balance("latency"),
+                .failover(&["background_a", "background_b"], true),
             );
         }
         if client {
             catalogs.push(
                 Catalog::new("client", json!([rule(destination)]), "first")
-                    .network("tcp")
-                    .failover(&["first", "reserve"], true)
-                    .balance("latency"),
+                    .failover(&["first", "reserve"], true),
             );
         }
         probe::settings(

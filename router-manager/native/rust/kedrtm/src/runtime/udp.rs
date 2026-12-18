@@ -1062,7 +1062,7 @@ async fn transfer(
                 }
                 if let Some(resolver) = session.dns_check {
                     let last_sent_at = session.last_send.unwrap_or(sent_at);
-                    udp_check = Some(Box::pin(check_udp_routes(state, &target, &flow, session.route.clone(), resolver, matching, last_sent_at)));
+                    udp_check = Some(Box::pin(check_udp_routes(state, &flow, session.route.clone(), resolver, matching, last_sent_at)));
                 }
             }
             retry_at = async { udp_check.as_mut().unwrap().await }, if udp_check.is_some() => {
@@ -1289,7 +1289,6 @@ async fn udp_path_responds(state: &RuntimePlan, method: &str, resolver: SocketAd
 
 async fn check_udp_routes(
     state: &RuntimePlan,
-    target: &Target,
     flow: &Flow,
     route: Route,
     resolver: SocketAddr,
@@ -1383,13 +1382,8 @@ async fn check_udp_routes(
         None => return None,
     };
     state.with_current_probe(group, || {
-        group.record_path(
-            &state.stability,
-            target,
-            &route.method,
-            true,
-            last_sent_at.into_std(),
-        );
+        // This probe reached the DNS resolver, not the client's destination.
+        // Keep the handoff UDP-only and let recovery checks clear it.
         group.publish_udp_handoff(
             &route.method,
             &reserve,

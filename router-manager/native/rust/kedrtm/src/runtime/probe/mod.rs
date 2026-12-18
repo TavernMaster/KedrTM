@@ -39,7 +39,6 @@ pub(super) struct Targets {
     single: bool,
     kill_switch: bool,
     balance: BalanceMode,
-    pub auto_balance: bool,
     pub scope: Scope,
     changes: watch::Sender<()>,
     observed: Mutex<Observed>,
@@ -118,7 +117,6 @@ impl Targets {
             single: group.single,
             kill_switch: group.kill_switch,
             balance: group.balance,
-            auto_balance: group.auto_balance,
             scope: Scope::new(),
             changes: watch::Sender::new(()),
             observed: Mutex::new(Observed {
@@ -207,8 +205,12 @@ impl Targets {
             && !observed.traffic.failing(method, now)
     }
 
+    pub fn auto_balance(&self) -> bool {
+        self.balance == BalanceMode::Auto && self.methods.len() > 1
+    }
+
     pub fn priorities(&self, table: &Table, target: &Target) -> Option<Priorities> {
-        if !self.auto_balance {
+        if !self.auto_balance() {
             return None;
         }
         table.priorities(&self.scope.key(target))
@@ -238,7 +240,7 @@ impl Targets {
         failed: bool,
         started: Instant,
     ) {
-        if self.auto_balance
+        if self.auto_balance()
             && let Some(index) = self.methods.iter().position(|id| id == method)
         {
             table.outcome(&self.scope.key(target), index, failed, started);
@@ -247,18 +249,14 @@ impl Targets {
 
     pub fn next_method(&self, tcp: bool) -> Option<&str> {
         let mut observed = self.observed.lock().unwrap();
-        if self.balance.uses_pool() {
+        if self.balance == BalanceMode::Distribution {
             let total = self.methods.len();
             let now = Instant::now();
-            let mut candidates = (0..total)
+            // Rotate ties, including bursts whose UDP associations are still opening.
+            let next = (0..total)
                 .map(|offset| (observed.next_candidate + offset) % total)
-                .filter(|&index| self.eligible(&observed, index, tcp, now));
-            let next = if self.balance == BalanceMode::Distribution {
-                // Rotate ties, including bursts whose UDP associations are still opening.
-                candidates.min_by_key(|&i| self.active_flows[i].load(Relaxed))
-            } else {
-                candidates.next()
-            };
+                .filter(|&index| self.eligible(&observed, index, tcp, now))
+                .min_by_key(|&i| self.active_flows[i].load(Relaxed));
             if let Some(index) = next {
                 observed.next_candidate = (index + 1) % total;
                 return self.path(index);
@@ -280,7 +278,7 @@ impl Targets {
     }
 
     pub fn tcp_reserve_available(&self, index: usize) -> bool {
-        (!self.auto_balance && self.balance != BalanceMode::Distribution)
+        (!self.auto_balance() && self.balance != BalanceMode::Distribution)
             || self.eligible(&self.observed.lock().unwrap(), index, true, Instant::now())
     }
 
@@ -316,7 +314,7 @@ impl Targets {
             })
             .min_by_key(|(index, row)| {
                 if self.balance == BalanceMode::Distribution {
-                    self.active_flows[*index].load(Relaxed) as u64
+                    (0, self.active_flows[*index].load(Relaxed) as u64)
                 } else {
                     observed.selection.rank(*index, row, self.balance)
                 }
@@ -514,7 +512,6 @@ impl Targets {
             && self.single == group.single
             && self.kill_switch == group.kill_switch
             && self.balance == group.balance
-            && self.auto_balance == group.auto_balance
     }
 
     pub fn preserve_route(&self, previous: &Self) {
@@ -530,6 +527,20 @@ impl Targets {
                 .position(|candidate| candidate == method)
         {
             observed.selection.selected = index;
+        }
+        // A passive chain may not probe again until the next failure. Apply
+        // an explicit change of priority immediately for new connections.
+        if self.balance == BalanceMode::Priority
+            && (previous.balance != self.balance || self.methods != previous.methods)
+            && let Some(first) = self.methods.iter().position(|id| {
+                previous
+                    .methods
+                    .iter()
+                    .position(|old_id| old_id == id)
+                    .is_none_or(|index| old.available(index))
+            })
+        {
+            observed.selection.selected = first;
         }
     }
 
@@ -623,7 +634,7 @@ impl Targets {
                 self.selected_targets(&observed).is_empty()
             },
             selected,
-            balanced: self.balance.uses_pool(),
+            balanced: self.balance == BalanceMode::Distribution,
             measurements,
             traffic,
             udp_reserves: observed
@@ -680,7 +691,6 @@ mod tests {
         let group = |methods: &[String], resolver: &Value, balance| {
             Targets::new(
                 &ProbeGroup {
-                    auto_balance: false,
                     id: "chain",
                     catalog: "rule",
                     methods,
@@ -694,7 +704,7 @@ mod tests {
                 Arc::from([]),
             )
         };
-        let original = group(&methods, &dns, BalanceMode::Latency);
+        let original = group(&methods, &dns, BalanceMode::Auto);
         let due = Instant::now() + Duration::from_secs(4);
         original.publish_udp_handoff("first", "second", due);
 
@@ -735,7 +745,6 @@ mod tests {
         let methods: Vec<_> = (0..13).map(|i| format!("p{i}")).collect();
         let group = Targets::new(
             &ProbeGroup {
-                auto_balance: false,
                 id: "chain",
                 catalog: "rule",
                 methods: &methods,
@@ -792,7 +801,6 @@ mod tests {
         let methods = ["first", "second", "third"].map(str::to_owned);
         let group = Targets::new(
             &ProbeGroup {
-                auto_balance: false,
                 id: "chain",
                 catalog: "rule",
                 methods: &methods,
@@ -840,7 +848,6 @@ mod tests {
     fn pool(methods: &[String], balance: BalanceMode) -> Arc<Targets> {
         Arc::new(Targets::new(
             &ProbeGroup {
-                auto_balance: false,
                 id: "pool",
                 catalog: "rule",
                 methods,
@@ -924,30 +931,28 @@ mod tests {
     }
 
     #[test]
-    fn rotates_between_available_paths() {
-        let methods = ["sub--a".to_owned(), "sub--b".to_owned(), "other".to_owned()];
-        let pool = pool(&methods, BalanceMode::RoundRobin);
-        let next = || pool.next_method(true).unwrap();
-        assert_eq!(
-            [next(), next(), next(), next()],
-            ["sub--a", "sub--b", "other", "sub--a"]
-        );
-        let mut samples = methods
-            .iter()
-            .map(|method| {
-                let mut sample = Measurement::new(method.clone());
-                sample.attempts = 1;
-                sample.failed = u8::from(method == "sub--b");
-                sample
-            })
-            .collect::<Vec<_>>();
-        for _ in 0..2 {
-            pool.observed
-                .lock()
-                .unwrap()
-                .selection
-                .observe(&mut samples, BalanceMode::RoundRobin);
+    fn switching_to_priority_or_reordering_uses_the_first_available_proxy() {
+        let methods = ["a", "b"].map(str::to_owned);
+        let auto = pool(&methods, BalanceMode::Auto);
+        auto.observed.lock().unwrap().selection.selected = 1;
+        let ordered = pool(&methods, BalanceMode::Priority);
+        ordered.preserve_route(&auto);
+        assert_eq!(ordered.next_method(true), Some("a"));
+
+        let reordered = pool(&["b".into(), "a".into()], BalanceMode::Priority);
+        reordered.preserve_route(&ordered);
+        assert_eq!(reordered.next_method(true), Some("b"));
+    }
+
+    #[test]
+    fn auto_keeps_the_selected_subscription_server_across_connections() {
+        let methods = ["sub--a", "sub--b", "other"].map(str::to_owned);
+        let group = pool(&methods, BalanceMode::Auto);
+        assert!(group.auto_balance());
+        for selected in [0, 1, 2] {
+            group.observed.lock().unwrap().selection.selected = selected;
+            assert_eq!(group.next_method(true), Some(methods[selected].as_str()));
+            assert_eq!(group.next_method(false), Some(methods[selected].as_str()));
         }
-        assert_eq!([next(), next(), next()], ["other", "sub--a", "other"]);
     }
 }

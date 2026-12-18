@@ -99,7 +99,42 @@ fn distribution_is_opt_in_and_reset_restores_the_original_assignment() {
     expected["assignments"][1]["balance_mode"] = json!("distribution");
     assert_eq!(edited["policy"], expected);
     assert_eq!(edit(&expected, Value::Null)["policy"], original);
-    assert!(edit(&original, json!("invalid"))["error"].is_string());
+    for mode in ["latency", "stability", "round_robin", "invalid"] {
+        assert!(edit(&original, json!(mode))["error"].is_string());
+    }
+}
+
+#[test]
+fn stored_proxy_modes_are_converted_without_invalidating_the_original_revision() {
+    let work = tempfile::tempdir().unwrap();
+    let path = work.path().join("policy.json");
+    for mode in [
+        "latency",
+        "stability",
+        "round_robin",
+        "priority",
+        "distribution",
+    ] {
+        let mut policy = sample();
+        policy["assignments"][1]["balance_mode"] = json!(mode);
+        let before = payload(&policy);
+        fs::write(&path, &before).unwrap();
+        let draft = work.path().join(format!("{mode}.json"));
+        let request = json!({"path":path, "revision":sha(&before), "destination":draft,
+            "operations":[{"operation":"unassign_rule","catalog":"local"}]});
+        let preview = framed_json(&mut command("policy-draft"), &request, &[]);
+        assert_eq!(preview["base_revision"], sha(&before));
+        let next: Value = serde_json::from_slice(&fs::read(&draft).unwrap()).unwrap();
+        assert_eq!(next["assignments"], preview["public"]["assignments"]);
+        let row = &next["assignments"][0];
+        assert_eq!(row["catalog"], "service");
+        match mode {
+            "latency" | "stability" => assert!(row.get("balance_mode").is_none()),
+            "priority" => assert_eq!(row["balance_mode"], "priority"),
+            _ => assert_eq!(row["balance_mode"], "distribution"),
+        }
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
 }
 
 #[test]

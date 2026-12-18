@@ -197,7 +197,7 @@ fn retry_route(
     };
     let eligible = |id: &str| id != primary && id != "direct" && !attempted.contains(id);
     let group = decision.probe_group.and_then(|id| snapshot.probes.get(id));
-    if !attempted.is_empty() && !group.is_some_and(|group| group.auto_balance) {
+    if !attempted.is_empty() && !group.is_some_and(|group| group.auto_balance()) {
         return None;
     }
     let method = group

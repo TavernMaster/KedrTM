@@ -130,7 +130,7 @@ impl Table {
     }
 
     pub fn outcome(&self, key: &Key, index: usize, failed: bool, started: Instant) {
-        // Successful connections alone must not pin a rotating subscription.
+        // Learn a preferred proxy only after a failure at this destination.
         if !failed {
             if let Some(entry) = self.entries.lock().unwrap().get_mut(key)
                 && entry

@@ -486,7 +486,7 @@ impl<'a> Collector<'a> {
                 {
                     return Err(storage::recovery("Unknown automatic policy backup"));
                 }
-                policy::validate(&self.json(&entry)?)
+                policy::validate_stored(&mut self.json(&entry)?)
                     .map_err(|_| storage::recovery("Invalid automatic policy backup"))?;
                 self.history(&entry, "backups".to_owned(), Layout::Temporary)?;
             }

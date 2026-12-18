@@ -80,16 +80,24 @@ automatic suppression. The global LAN block and route restrictions still apply.
 Existing rules with QUIC disabled retain **Off**. Other rules default to **Auto**.
 Before downgrading, change **On** back to **Auto** or restore your policy backup.
 
-Choose **Балансировка** (balancing) beside **KillSwitch** on a rule card, then
-apply or save the change. **Auto** uses proxy order and rotates new connections
-when the chain contains a VLESS subscription. A failed proxy moves to the back
-for that destination. A working reserve takes priority until it fails or the
-entry expires. Manual balancing modes keep their own selection logic.
-**Latency** compares connection
-setup times, including the TLS handshake for HTTPS. **Stability** tracks recent
-probe failures and keeps the current proxy on a tie. **Priority** follows the
-order on the card, including for subscriptions. **Round robin** rotates new
-connections across available proxies.
+**Выбор прокси** (proxy selection) appears beside **KillSwitch** when at least
+one protocol has multiple enabled proxies or VLESS subscription servers.
+Select a mode and apply or save the change.
+
+| Mode | How KedrTM selects a proxy |
+|---|---|
+| Auto (Авто) | The default. Active checks favor fewer recent failures, then lower latency. Small fluctuations do not trigger a switch. After a failure, KedrTM remembers the working proxy for that destination. |
+| Priority (По приоритету) | Uses the first available proxy in the order shown on the card, including for subscriptions. |
+| Least connections (По нагрузке) | Sends new TCP connections and UDP sessions to the healthy proxy with the fewest open flows for this rule. Ties rotate. |
+
+Auto starts in rule order. TCP-only chains without subscriptions use client
+traffic to detect failures. A failed proxy moves to the back for that destination.
+A working reserve takes priority until it fails or the entry expires. Manual
+modes ignore the destination's learned priorities.
+
+On upgrade, saved Latency and Stability settings become Auto. Round robin
+becomes Least connections. The core converts these settings on read and
+persists them with the next policy change.
 
 The core keeps up to 2,048 entries in RAM, keyed by routing group, domain or
 IP address and port. Separate TCP and UDP chains learn independently. Priorities
@@ -100,14 +108,13 @@ when the original socket accepted zero bytes, or retry a standalone TLS
 ClientHello without early data. If application bytes may have reached the server,
 the updated priority applies to the next connection without replaying those bytes.
 
-**Distribution** (Распределение) sends new TCP connections and UDP sessions to
-the healthy proxy with the fewest open flows for the rule. Ties rotate. Add
+For **Least connections**, add
 multiple proxies or a VLESS subscription with multiple enabled servers to the
 rule. Parallel downloads can gain aggregate throughput when the paths have
 independent capacity. Each TCP connection stays on one path. Different
 connections may use different public IP addresses.
 
-While healthy paths remain, Distribution excludes proxies with failed checks
+While healthy paths remain, Least connections excludes proxies with failed checks
 and readmits them after two consecutive successful rounds. Two consecutive
 client failures within four seconds also temporarily exclude a path. If every
 path is impaired, the usual fallback and **KillSwitch** settings apply.

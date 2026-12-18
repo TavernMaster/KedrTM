@@ -238,37 +238,32 @@ impl Selection {
         let best = (0..samples.len())
             .filter(|&i| eligible(i))
             .min_by_key(|&i| self.rank(i, &samples[i], mode))?;
-        if self.selected < samples.len() && eligible(self.selected) {
-            let current = self.selected;
-            let retain = match mode {
-                BalanceMode::Latency => {
-                    let delay = samples[current].latency_ms.unwrap_or(u64::MAX);
-                    samples[best]
-                        .latency_ms
-                        .unwrap_or(u64::MAX)
-                        .saturating_add((delay / 8).max(5))
-                        >= delay
-                }
-                BalanceMode::Stability => {
-                    self.availability[best].loss_per_mille
-                        == self.availability[current].loss_per_mille
-                }
-                _ => false,
-            };
-            if retain {
+        let current = self.selected;
+        if mode == BalanceMode::Auto
+            && current < samples.len()
+            && eligible(current)
+            && self.availability[best].loss_per_mille == self.availability[current].loss_per_mille
+        {
+            // Keep the current path when the difference could be measurement jitter.
+            let delay = samples[current].latency_ms.unwrap_or(u64::MAX);
+            if samples[best]
+                .latency_ms
+                .unwrap_or(u64::MAX)
+                .saturating_add((delay / 8).max(5))
+                >= delay
+            {
                 return Some(current);
             }
         }
         Some(best)
     }
 
-    pub(super) fn rank(&self, index: usize, sample: &Measurement, mode: BalanceMode) -> u64 {
+    pub(super) fn rank(&self, index: usize, sample: &Measurement, mode: BalanceMode) -> (u16, u64) {
+        let loss = self.availability[index].loss_per_mille;
         match mode {
-            BalanceMode::Latency => sample.latency_ms.unwrap_or(u64::MAX),
-            BalanceMode::Stability | BalanceMode::Distribution => {
-                u64::from(self.availability[index].loss_per_mille)
-            }
-            _ => index as u64,
+            BalanceMode::Auto => (loss, sample.latency_ms.unwrap_or(u64::MAX)),
+            BalanceMode::Distribution => (loss, 0),
+            BalanceMode::Priority => (0, index as u64),
         }
     }
 
@@ -419,11 +414,11 @@ mod tests {
     fn incomplete_round_promotes_only_a_confirmed_reserve_after_loss() {
         let mut selection = Selection::new(3);
         let mut samples = [None, Some(sample(2, 0, 1, Some(4))), None];
-        assert!(!selection.promote_confirmed_reserve(&samples, BalanceMode::Latency, true));
+        assert!(!selection.promote_confirmed_reserve(&samples, BalanceMode::Auto, true));
         samples[0] = Some(sample(2, 1, 0, Some(2)));
-        assert!(!selection.promote_confirmed_reserve(&samples, BalanceMode::Latency, true));
+        assert!(!selection.promote_confirmed_reserve(&samples, BalanceMode::Auto, true));
         samples[1] = Some(sample(3, 0, 0, Some(7)));
-        assert!(selection.promote_confirmed_reserve(&samples, BalanceMode::Latency, true));
+        assert!(selection.promote_confirmed_reserve(&samples, BalanceMode::Auto, true));
         assert_eq!(selection.selected, 1);
         assert!(!selection.available(0));
         assert!(selection.available(1));
@@ -643,23 +638,25 @@ mod tests {
     }
 
     #[test]
-    fn ranked_modes_react_to_one_loss_and_keep_healthy_flows_stable() {
+    fn auto_prefers_reliability_then_latency_and_ignores_jitter() {
         let clean = |ms| (3, 0, 0, Some(ms));
-        for mode in [BalanceMode::Latency, BalanceMode::Stability] {
-            let mut select = Selection::new(2);
-            let mut choose = |a, b| {
-                let mut samples = results(&[a, b]);
-                let round = select.observe(&mut samples, mode);
-                select.apply(round, &samples, 3, false, true, || false);
-                select.selected
-            };
-            assert_eq!(choose(clean(24), clean(22)), 0);
-            assert_eq!(choose(GOOD, clean(22)), 1);
-            assert_eq!(choose(clean(5), clean(22)), 1);
-            assert_eq!(
-                choose(clean(5), clean(22)),
-                if mode == BalanceMode::Latency { 0 } else { 1 }
-            );
+        let mut select = Selection::new(2);
+        let mut choose = |a, b| {
+            let mut samples = results(&[a, b]);
+            let round = select.observe(&mut samples, BalanceMode::Auto);
+            select.apply(round, &samples, 3, false, true, || false);
+            select.selected
+        };
+        assert_eq!(choose(clean(24), clean(22)), 0);
+        assert_eq!(choose(clean(30), clean(10)), 1);
+        assert_eq!(choose(clean(25), GOOD), 0);
+        // Two clean rounds restore availability, but recent loss still counts.
+        for _ in 0..3 {
+            assert_eq!(choose(clean(25), clean(5)), 0);
         }
+        for _ in 0..20 {
+            choose(clean(25), clean(5));
+        }
+        assert_eq!(choose(clean(25), clean(5)), 1);
     }
 }

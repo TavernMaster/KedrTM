@@ -25,11 +25,17 @@ module.exports = async function checkRouteRedraw({evaluate, setFixture, setJobFi
           id:'s'+i, label:'Server '+i, enabled:true, server:'127.0.0.1', port:4400+i, transport:'tcp'
         }))}};
       const plain = {id:'qa_batch_redraw_plain', label:'QA proxy', kind:'socks', enabled:true};
-      const methods = [feed, plain];
+      const other = {...plain, id:'qa_batch_redraw_other', label:'Other proxy'};
+      const single = {...feed, id:'qa_batch_redraw_single', label:'Single server',
+        subscription:{servers:[feed.subscription.servers[0], {...feed.subscription.servers[1],enabled:false}]}};
+      const methods = [feed, plain, other, single];
       const categories = Array.from({length:ruleCount}, (_, i) => {
-        const method = i === 0 || i === last ? feed.id : plain.id;
+        const method = i === 0 || i === last ? feed.id : i === 2 ? single.id : plain.id;
         const route = {explicit:true, method, failover:[method], kill_switch:false};
-        return {id:'qa_redraw_rule_'+i, label:'QA rule '+i, tcp:route, udp:route};
+        const pair = {...route, failover:[plain.id, other.id]};
+        const tcp = i === 3 ? pair : route;
+        const udp = i === 4 ? {...route,method:other.id,failover:[other.id]} : tcp;
+        return {id:'qa_redraw_rule_'+i, label:'QA rule '+i, tcp, udp};
       });
       const orderKey = 'kedrtm-distribution-order';
       const savedOrder = localStorage.getItem(orderKey);
@@ -65,16 +71,21 @@ module.exports = async function checkRouteRedraw({evaluate, setFixture, setJobFi
         const editedServer = retainedServer(open[1]);
         const ruleServer = retainedServer(open[2]);
         const select = balance();
+        const choices = [1,2,4].every(i => !card(i).querySelector('[data-rule-balance]'))
+          && card(3).querySelector('[data-rule-balance]')?.value === 'auto'
+          && select.getAttribute('aria-label') === 'Выбор прокси'
+          && [...select.options].map(option => option.value + '=' + option.text).join('|') ===
+            'auto=Авто|priority=По приоритету|distribution=По нагрузке';
         select.focus();
         const started = performance.now();
-        select.value = 'latency';
+        select.value = 'priority';
         select.dispatchEvent(new Event('change', {bubbles:true}));
         root.getBoundingClientRect();
         const taskMs = Math.round((performance.now() - started) * 100) / 100;
         const current = cards();
         const total = current.length;
         const retained = current.filter((row, i) => row === old[i]).length;
-        const controls = balance().value === 'latency' && document.activeElement === balance()
+        const controls = choices && balance().value === 'priority' && document.activeElement === balance()
           && [...proxy().querySelectorAll('[data-method-action]')].every(button => button.disabled);
         const editedSubscription = details(card(0));
         const ownRowsAtReturn = editedSubscription.querySelectorAll('[data-subscription-server]').length;
@@ -88,7 +99,7 @@ module.exports = async function checkRouteRedraw({evaluate, setFixture, setJobFi
           && retainedServer(open[2]) === ruleServer && details(card(0)).open;
         kill().focus();
         kill().click();
-        const killFocus = kill().checked && balance().value === 'latency' && document.activeElement === kill();
+        const killFocus = kill().checked && balance().value === 'priority' && document.activeElement === kill();
         const killSubscriptionRetained = card(0) === old[0] && details(card(0)) === editedSubscription
           && retainedServer(editedSubscription) === editedServer;
         root.querySelector('[data-reset-routes]').click();
@@ -98,19 +109,19 @@ module.exports = async function checkRouteRedraw({evaluate, setFixture, setJobFi
           && [...proxy().querySelectorAll('[data-method-action]')].every(button => !button.disabled);
         const resetSubscriptionRetained = card(0) === old[0] && details(card(0)) === editedSubscription
           && retainedServer(editedSubscription) === editedServer;
-        balance().value = 'round_robin';
+        balance().value = 'distribution';
         balance().dispatchEvent(new Event('change', {bubbles:true}));
         kill().click();
         card(0).querySelector('[data-rule-proxy-enabled]').click();
         const paused = details(card(0));
         await waitForServers(paused);
         const pauseUpdatesServers = paused !== editedSubscription && paused.open && kill().checked
-          && balance().value === 'round_robin'
+          && !balance()
           && retainedServer(paused).querySelector('[data-proxy-status]').dataset.tone === 'disabled';
         root.querySelector('[data-reset-routes]').click();
         const resumed = details(card(0));
         await waitForServers(resumed);
-        const resumeUpdatesServers = resumed !== paused && resumed.open
+        const resumeUpdatesServers = balance()?.value === 'auto' && resumed !== paused && resumed.open
           && retainedServer(resumed).querySelector('[data-proxy-status]').dataset.tone !== 'disabled';
         const orderBeforeDrag = cards().map(node => node.dataset.catalogChain);
         const orderMatches = expected => cards().map(node => node.dataset.catalogChain).join() === expected.join();

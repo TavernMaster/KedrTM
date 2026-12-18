@@ -318,10 +318,7 @@ pub(super) async fn active_tls_stall(
         &listeners,
         resolver.address,
         vec![
-            Catalog::new("stable", domains(&names), "first")
-                .network("tcp")
-                .failover(&["first", "second"], false)
-                .balance("stability"),
+            Catalog::new("stable", domains(&names), "first").failover(&["first", "second"], false),
         ],
         &[],
         &[],
@@ -462,7 +459,7 @@ async fn distribution(runtime: &Runtime, delays: &Delays, name: &str, port: u16)
 
 pub(super) async fn balance(fixture: &Fixture, wrapper: &Path, xray: &Path) -> io::Result<()> {
     let root = fixture.root();
-    let names = ["lag", "round", "s1", "s2", "s3", "p1", "p2", "pool"]
+    let names = ["lag", "lag2", "s1", "s2", "s3", "p1", "p2", "pool"]
         .map(|host| format!("{host}.balance.test"));
     let cert = Arc::new(tls::server(root, &["*.balance.test"])?);
     let delays = Arc::new(RwLock::new(BTreeMap::new()));
@@ -471,10 +468,12 @@ pub(super) async fn balance(fixture: &Fixture, wrapper: &Path, xray: &Path) -> i
     let members = ["first", "second"];
     let mut held = None;
     for (name, marker, latency) in [("first", b'A', 130), ("second", b'B', 5)] {
-        delays
-            .write()
-            .unwrap()
-            .insert(name, names.iter().map(|n| (n.clone(), latency)).collect());
+        let mut times: BTreeMap<_, _> = names.iter().map(|n| (n.clone(), latency)).collect();
+        // The first proxy is faster only on the sites used to exercise loss.
+        for host in &names[2..5] {
+            times.insert(host.clone(), if marker == b'A' { 5 } else { 90 });
+        }
+        delays.write().unwrap().insert(name, times);
         let server = path(0, name, marker, cert.clone(), &delays, None)?;
         let replies = udp_path(server.address, marker).await?;
         if marker == b'A' {
@@ -491,16 +490,11 @@ pub(super) async fn balance(fixture: &Fixture, wrapper: &Path, xray: &Path) -> i
         &listeners,
         resolver.address,
         vec![
-            Catalog::new("lag", domains(&names[..1]), "first")
+            Catalog::new("lag", domains(&names[..2]), "first").failover(&members, true),
+            Catalog::new("stable", domains(&names[2..5]), "first").failover(&members, true),
+            Catalog::new("ordered", domains(&names[5..7]), "first")
                 .failover(&members, true)
-                .balance("latency"),
-            Catalog::new("turn", domains(&names[1..2]), "first")
-                .failover(&members, true)
-                .balance("round_robin"),
-            Catalog::new("stable", domains(&names[2..5]), "first")
-                .failover(&members, true)
-                .balance("stability"),
-            Catalog::new("ordered", domains(&names[5..7]), "first").failover(&members, true),
+                .balance("priority"),
             Catalog::new("pool", domains(&names[7..]), "first")
                 .failover(&members, true)
                 .balance("distribution"),
@@ -517,13 +511,8 @@ pub(super) async fn balance(fixture: &Fixture, wrapper: &Path, xray: &Path) -> i
         b'B',
         b"lowest latency",
     )?;
-    selected(&runtime, "turn", json!("first")).await?;
-    for marker in [b'A', b'B', b'A', b'B'] {
-        exchange(
-            &mut socks(runtime.socks, &names[1], 443)?,
-            marker,
-            b"rotate",
-        )?;
+    for _ in 0..4 {
+        exchange(&mut socks(runtime.socks, &names[1], 443)?, b'B', b"auto")?;
     }
     selected(&runtime, "stable", json!("first")).await?;
     let mut open = socks(runtime.socks, &names[2], 443)?;
@@ -575,7 +564,7 @@ pub(super) async fn balance(fixture: &Fixture, wrapper: &Path, xray: &Path) -> i
         "All 16 old-path UDP replies held until 650 ms after traffic reached the reserve were delivered."
     );
     println!(
-        "Latency, four rotating connections and stability passed. One failed TLS probe out of three moved new TCP and the live UDP flow in {elapsed:?}; established TCP remained usable."
+        "Auto kept the faster proxy across connections. One failed TLS probe out of three moved new TCP and the live UDP flow in {elapsed:?}; established TCP remained usable."
     );
     selected(&runtime, "ordered", json!("first")).await?;
     let started = std::time::Instant::now();
@@ -588,16 +577,14 @@ pub(super) async fn balance(fixture: &Fixture, wrapper: &Path, xray: &Path) -> i
     let moved = selected(&runtime, "ordered", json!("second")).await?;
     let elapsed = started.elapsed();
     ensure(methods(&moved)?["first"]["failed"] == 1, || {
-        format!("Missing loss in automatic mode: {moved}")
+        format!("Missing loss in priority mode: {moved}")
     })?;
     exchange(
         &mut socks(runtime.socks, &names[5], 443)?,
         b'B',
         b"priority failover",
     )?;
-    println!(
-        "An existing automatic TCP/UDP rule switched after one failed check out of two in {elapsed:?}."
-    );
+    println!("A priority TCP/UDP rule switched after one failed check out of two in {elapsed:?}.");
     {
         let mut delays = delays.write().unwrap();
         let second = delays.get_mut("second").unwrap();
@@ -1060,15 +1047,12 @@ pub(super) async fn udp_only_failover(
     let destination = ("127.0.0.1", fixture.port()?);
     let rule_dns =
         json!({"type":"udp","server":resolver.address.ip(),"server_port":resolver.address.port()});
-    let mut catalog = Catalog::new(
+    let catalog = Catalog::new(
         "udp_only",
         json!([{"domain":name}, {"port":destination.1}]),
         "first",
     )
     .failover(&METHODS[..2], true);
-    if reload_balance {
-        catalog = catalog.balance("latency");
-    }
     let config = probe::settings(
         fixture.root(),
         GENERATION,
@@ -1448,7 +1432,7 @@ pub(super) async fn udp_reserve_chain(
     let resolver = probe::resolver().await?;
     let destination = ("127.0.0.1", fixture.port()?);
     let balance = if case == UdpChainCase::Concurrent {
-        "round_robin"
+        "distribution"
     } else {
         "priority"
     };
@@ -1659,9 +1643,9 @@ pub(super) async fn balance_member(
         &listeners,
         resolver.address,
         vec![
-            Catalog::new("rotate", domains(&names), "first")
+            Catalog::new("pool", domains(&names), "first")
                 .failover(members, true)
-                .balance("round_robin"),
+                .balance("distribution"),
         ],
         &[],
         &[],
@@ -1674,7 +1658,7 @@ pub(super) async fn balance_member(
         &root.join("ca.pem"),
     )
     .await?;
-    selected(&runtime, "rotate", json!("first")).await?;
+    selected(&runtime, "pool", json!("first")).await?;
     let dest = (names[0].as_str(), fixture.port()?);
     let first = Flow::start(runtime.socks)?;
     first.send_via(dest, b"before on first", b'A')?;
@@ -1684,7 +1668,7 @@ pub(super) async fn balance_member(
     let second_path = &mut udp_paths[1];
     let (pending, peer) = timeout(Duration::from_secs(3), second_path.packets.recv())
         .await?
-        .ok_or_else(|| io::Error::other("Rotating UDP path closed before failover"))?;
+        .ok_or_else(|| io::Error::other("Pooled UDP path closed before failover"))?;
     {
         let mut paths = delays.write().unwrap();
         let faulty = paths.get_mut("second").unwrap();
@@ -1692,20 +1676,20 @@ pub(super) async fn balance_member(
         faulty.values_mut().for_each(|delay| *delay = 2500);
     }
     let state = probe::wait(&runtime, GENERATION, 10, |groups| {
-        methods(&groups["rotate"]).is_ok_and(|rows| {
+        methods(&groups["pool"]).is_ok_and(|rows| {
             rows.get("second")
                 .is_some_and(|row| row["unavailable"] == true)
         })
     })
     .await?;
-    let group = &state["rotate"];
+    let group = &state["pool"];
     let rows = methods(group)?;
     ensure(
         group["selected"] == "first"
             && rows["first"]["failed"] == 0
             && rows["second"]["failed"] == 1
             && rows["second"]["stale"] == true,
-        || format!("A rotating proxy was excluded only after its remaining checks: {group}"),
+        || format!("A pool member was excluded only after its remaining checks: {group}"),
     )?;
     for sequence in 0..32_u32 {
         second.send_via(dest, &sequence.to_be_bytes(), b'A')?;
@@ -1714,7 +1698,7 @@ pub(super) async fn balance_member(
     second.expect_reply(dest, b"hold/in-flight", b'B')?;
     first.send_via(dest, b"still on first", b'A')?;
     println!(
-        "One failed probe moved the live UDP flow before the rotating proxy's remaining checks finished. The old reply and all 32 reserve replies arrived."
+        "One failed probe moved the live UDP flow before the pool member's remaining checks finished. The old reply and all 32 reserve replies arrived."
     );
     Ok(())
 }
@@ -1785,11 +1769,7 @@ pub(super) async fn fast_reserve(
         GENERATION,
         &listeners,
         resolver.address,
-        vec![
-            Catalog::new("fast", domains(names), "first")
-                .failover(members, true)
-                .balance("stability"),
-        ],
+        vec![Catalog::new("fast", domains(names), "first").failover(members, true)],
         &[],
         &[],
     )?;

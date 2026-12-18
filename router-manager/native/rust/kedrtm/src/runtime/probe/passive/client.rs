@@ -172,7 +172,7 @@ impl<'a> Client<'a> {
     fn finish(&self, stage: Option<&'static str>, needs_body: bool) -> bool {
         let (sample, report, learn) = {
             let mut evidence = self.evidence.lock().unwrap();
-            let late_reply = self.group.auto_balance
+            let late_reply = self.group.auto_balance()
                 && stage.is_none()
                 && matches!(
                     evidence.observation,
@@ -186,7 +186,7 @@ impl<'a> Client<'a> {
                 return false;
             }
             let learn = late_reply
-                || self.group.auto_balance
+                || self.group.auto_balance()
                     && stage != Some("dns")
                     && evidence.observation == Observation::Pending;
             let timeout = matches!(stage, Some("first_response_timeout" | TLS_RESPONSE_TIMEOUT));
@@ -207,7 +207,7 @@ impl<'a> Client<'a> {
                     }
                     Some((sample, None))
                 }
-                (Observation::Pending, _) if self.group.auto_balance => {
+                (Observation::Pending, _) if self.group.auto_balance() => {
                     evidence.observation = match stage {
                         None => Observation::Replied,
                         Some(_) if timeout => Observation::TimedOut,
@@ -296,7 +296,7 @@ impl<'a> Client<'a> {
         if error.is_some_and(|error| error.kind() == io::ErrorKind::Interrupted) {
             return;
         }
-        let reset_after_reply = self.group.auto_balance
+        let reset_after_reply = self.group.auto_balance()
             && error.is_some_and(retryable_transport_error)
             && self.evidence.lock().unwrap().observation == Observation::Replied;
         if reset_after_reply && let Some(traffic) = &self.traffic {
@@ -375,7 +375,7 @@ impl<'a> Client<'a> {
         };
         let transfer = tokio::io::copy_bidirectional(inbound, &mut tracked);
         tokio::pin!(transfer);
-        if self.route.is_some() || !self.group.passive || self.group.auto_balance {
+        if self.route.is_some() || !self.group.passive || self.group.auto_balance() {
             tokio::select! {
                 result = &mut transfer => result?,
                 _ = self.timeout() => transfer.await?,

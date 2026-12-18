@@ -83,6 +83,20 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
     const savedPending = active && data.core.desired_policy_matches === false;
     const methods = data.methods?.length ? data.methods : [{id: 'direct', label: 'DIRECT'}];
     const methodsById = new Map(methods.map(method => [method.id, method]));
+    const pathCounts = new Map(methods.map(method => [method.id,
+        method.enabled === false || method.module_disabled ? 0 :
+            method.kind === 'vless_subscription' ? method.subscription?.servers.filter(server => server.enabled).length || 0 : 1]));
+
+    function hasProxyChoice({route, protocol}) {
+        let count = 0;
+        for (const id of assignedProxies(route)) {
+            if (route.disabled_methods?.includes(id)) continue;
+            if (protocol === 'udp' && ['http', 'ssh', 'shadowtls'].includes(methodsById.get(id)?.kind)) continue;
+            count += pathCounts.get(id) || 0;
+            if (count > 1) return true;
+        }
+        return false;
+    }
     const names = new Map(methods.map(item => [item.id, item.label || item.id]));
     const groups = display.group(data.categories);
     const groupByCatalog = new Map(groups.flatMap(group => group.sources.map(item => [item.id, group.id])));
@@ -896,30 +910,31 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
             if (!toggle.isConnected)
                 catalogCards.querySelector(`[data-rule-kill="${CSS.escape(group.id)}"]`)?.focus({preventScroll: true});
         });
-        const assignedRows = () => allRoutes(group).filter(({route}) => assignedProxies(route).length || route.failover);
+        const showChoice = !unsupported && routes.some(hasProxyChoice);
+        const choiceRows = () => allRoutes(group).filter(hasProxyChoice);
         const mixed = E('option', {value: 'mixed', disabled: true}, _('Разные режимы'));
-        const balance = E('select', {'aria-label': _('Балансировка'), 'data-rule-balance': group.id}, [
-            ...[['auto', _('Авто')], ['distribution', _('Распределение')], ['latency', _('По пингу')],
-                ['stability', _('По стабильности')], ['priority', _('По приоритету')], ['round_robin', _('По очереди')]]
-                .map(([value, name]) => E('option', {value}, name))
+        const balance = E('select', {'aria-label': _('Выбор прокси'), title: _('Выбор прокси'), 'data-rule-balance': group.id}, [
+            E('option', {value: 'auto'}, _('Авто')),
+            E('option', {value: 'priority'}, _('По приоритету')),
+            E('option', {value: 'distribution'}, _('По нагрузке'))
         ]);
         function refreshControls() {
             const sources = distribution(group).sources;
             toggle.checked = sources.every(source => source.kill);
             toggle.indeterminate = !toggle.checked && sources.some(source => source.kill);
-            const modes = new Set(assignedRows().map(({route}) => route.balance_mode || 'auto'));
+            if (!showChoice) return;
+            const modes = new Set(choiceRows().map(({route}) => route.balance_mode || 'auto'));
             if (modes.size > 1) {
                 if (!mixed.parentNode) balance.prepend(mixed);
             } else {
                 mixed.remove();
             }
             balance.value = modes.size > 1 ? 'mixed' : [...modes][0] || 'auto';
-            balance.disabled = unsupported || !modes.size;
         }
         refreshControls();
         balance.addEventListener('change', () => {
-            if (busy() || balance.disabled) return;
-            stage(assignedRows().map(row => ({...row, route: {...row.route,
+            if (busy() || !showChoice) return;
+            stage(choiceRows().map(row => ({...row, route: {...row.route,
                 balance_mode: balance.value === 'auto' ? null : balance.value}})));
             if (!balance.isConnected)
                 catalogCards.querySelector(`[data-rule-balance="${CSS.escape(group.id)}"]`)?.focus({preventScroll: true});
@@ -1063,7 +1078,7 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
         const card = E('section', {class: 'cbi-section kedrtm-chain-card', 'data-catalog-chain': group.id}, [
             E('div', {class: 'kedrtm-chain-header'}, [E('h4', {}, [icons.rule(display.primary(group)), E('span', {}, group.name)]),
                 E('div', {class: 'kedrtm-chain-tools'}, [E('label', {class: 'kedrtm-switch'}, ['KillSwitch', toggle]),
-                    E('span', {class: 'kedrtm-chain-balance'}, balance)])]),
+                    ...(showChoice ? [E('span', {class: 'kedrtm-chain-balance'}, balance)] : [])])]),
             priorities,
             ...(unsupported ? [E('p', {class: 'kedrtm-chain-status'}, _('Telegram WS использует прежнее назначение'))] : []),
             E('div', {class: 'kedrtm-chain-footer'}, [

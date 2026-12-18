@@ -127,7 +127,6 @@ struct RouteRule {
     action: Action,
     resolver: Option<Value>,
     probe_group: Option<String>,
-    auto_balance: bool,
     auto_quic: bool,
     zapret_marks: ZapretMarks,
 }
@@ -142,7 +141,6 @@ pub(super) struct ProbeGroup<'a> {
     pub single: bool,
     pub kill_switch: bool,
     pub balance: BalanceMode,
-    pub auto_balance: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -254,7 +252,6 @@ impl Assignment<'_> {
             action,
             resolver,
             probe_group,
-            auto_balance: self.row.get("balance_mode").is_none(),
             auto_quic: network != Some(Network::Tcp)
                 && crate::policy::quic_mode(self.row) == "auto",
             zapret_marks,
@@ -326,8 +323,10 @@ impl Assignment<'_> {
                 let subscription = candidates
                     .iter()
                     .any(|id| subscriptions.contains_key(id.as_str()));
-                let balance = BalanceMode::from_assignment(self.row, subscription);
-                let passive_tcp = balance == BalanceMode::Priority
+                let balance = BalanceMode::from_assignment(self.row);
+                // Ordinary TCP-only chains verify failures on client traffic.
+                let passive_tcp = (balance == BalanceMode::Priority
+                    || balance == BalanceMode::Auto && !subscription)
                     && network == Some(Network::Tcp)
                     && !candidates.is_empty();
                 let candidates = candidates
@@ -377,7 +376,7 @@ impl Assignment<'_> {
                     candidates: servers.clone(),
                     kill_switch: true,
                     passive_tcp: false,
-                    balance: BalanceMode::from_assignment(self.row, true),
+                    balance: BalanceMode::from_assignment(self.row),
                 },
             ));
             return;
@@ -649,7 +648,6 @@ impl Plan {
             };
             Some(ProbeGroup {
                 id,
-                auto_balance: rule.auto_balance && methods.len() > 1,
                 catalog: &rule.catalog,
                 methods,
                 resolver: rule.resolver.as_ref(),
@@ -693,7 +691,6 @@ impl Plan {
                 left.catalog == right.catalog
                     && left.filter == right.filter
                     && left.action == right.action
-                    && left.auto_balance == right.auto_balance
                     && (network == Network::Tcp || left.auto_quic == right.auto_quic)
                     && left.resolver == right.resolver
                     && (network == Network::Udp || left.zapret_marks == right.zapret_marks)
@@ -971,13 +968,13 @@ mod subscription_tests {
         ]);
         let plan = Plan::compile_with_listeners(&document, &sources, &listeners).unwrap();
         let group = plan.probe_groups().next().unwrap();
-        assert_eq!(group.balance, BalanceMode::RoundRobin);
+        assert_eq!(group.balance, BalanceMode::Auto);
         assert_eq!(group.methods, ["sub--a", "sub--b", "tunnel"]);
 
         document["assignments"][0] = json!({"catalog":"rule","method":"sub"});
         let plan = Plan::compile_with_listeners(&document, &sources, &listeners).unwrap();
         let group = plan.probe_groups().next().unwrap();
-        assert_eq!(group.balance, BalanceMode::RoundRobin);
+        assert_eq!(group.balance, BalanceMode::Auto);
         assert!(group.kill_switch);
         assert_eq!(group.methods, ["sub--a", "sub--b"]);
 
@@ -992,7 +989,7 @@ mod subscription_tests {
             "failover":["sub","tunnel"],"kill_switch":false,"disabled_methods":["sub"]});
         let plan = Plan::compile_with_listeners(&document, &sources, &listeners).unwrap();
         let group = plan.probe_groups().next().unwrap();
-        assert_eq!(group.balance, BalanceMode::Priority);
+        assert_eq!(group.balance, BalanceMode::Auto);
         assert_eq!(group.methods, ["tunnel"]);
     }
 }
