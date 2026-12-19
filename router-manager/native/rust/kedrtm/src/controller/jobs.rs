@@ -1007,7 +1007,9 @@ pub(super) fn held(path: &Path) -> io::Result<bool> {
     if !file.metadata()?.is_file() {
         return Err(invalid("Job lock must be a regular file"));
     }
-    match file.try_lock() {
+    // All owners take exclusive locks. Concurrent status probes must not
+    // mistake each other for an active owner.
+    match file.try_lock_shared() {
         Ok(()) => Ok(false),
         Err(std::fs::TryLockError::WouldBlock) => Ok(true),
         Err(error) => Err(io::Error::from(error)),

@@ -152,6 +152,37 @@ fn with_stderr(mut message: String, stderr: &[u8]) -> String {
 }
 
 fn run(timeout: u32, program: &str, args: &[&str]) -> io::Result<Output> {
+    let deadline = Instant::now() + Duration::from_secs(u64::from(timeout));
+    if program == MAIN && args == ["core-runtime", CONFIG, "stop-all"] {
+        // pre-upgrade still runs the installed core. Older versions fail
+        // immediately on lock contention, before changing the runtime. APK
+        // is already running, so allow a catalog pass to finish within the
+        // original command timeout.
+        let until = deadline.min(Instant::now() + Duration::from_secs(45));
+        return retry_legacy_stop(until, || run_until(deadline, program, args));
+    }
+    run_until(deadline, program, args)
+}
+
+fn retry_legacy_stop(
+    until: Instant,
+    mut stop: impl FnMut() -> io::Result<Output>,
+) -> io::Result<Output> {
+    loop {
+        let output = stop()?;
+        if output.status.code() != Some(1)
+            || output.stderr.trim_ascii() != b"kedrtm-rust: Another KedrTM policy edit is running"
+            || Instant::now() >= until
+        {
+            return Ok(output);
+        }
+        std::thread::sleep(
+            Duration::from_millis(500).min(until.saturating_duration_since(Instant::now())),
+        );
+    }
+}
+
+fn run_until(deadline: Instant, program: &str, args: &[&str]) -> io::Result<Output> {
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
     let mut child = Command::new(program)
@@ -162,7 +193,6 @@ fn run(timeout: u32, program: &str, args: &[&str]) -> io::Result<Output> {
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?)
         .spawn()?;
-    let deadline = Instant::now() + Duration::from_secs(u64::from(timeout));
     let status = loop {
         let error = match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -840,6 +870,37 @@ fn main() {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn legacy_stop_retries_only_the_known_lock_conflict_within_budget() -> io::Result<()> {
+        let busy = b"kedrtm-rust: Another KedrTM policy edit is running\n";
+        let now = Instant::now();
+        let later = now + Duration::from_secs(3);
+        for (until, status, stderr, expected_calls) in [
+            (now, 1, busy.as_slice(), 1),
+            (later, 2, busy, 1),
+            (later, 1, b"kedrtm-rust: Previous job requires recovery", 1),
+            (later, 1, busy, 2),
+        ] {
+            let mut calls = 0;
+            let result = retry_legacy_stop(until, || {
+                calls += 1;
+                Ok(Output {
+                    status: std::process::ExitStatus::from_raw(if calls == 1 {
+                        status << 8
+                    } else {
+                        0
+                    }),
+                    stdout: vec![],
+                    stderr: stderr.to_vec(),
+                })
+            })?;
+            assert_eq!(calls, expected_calls);
+            assert_eq!(result.status.success(), calls == 2);
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_failed_command_preserves_stderr_privately_after_a_successful_retry() -> io::Result<()> {

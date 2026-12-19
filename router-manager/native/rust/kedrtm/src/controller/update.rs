@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
 use std::io::{self, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -19,6 +20,7 @@ const TRANSACTION: &str = "/etc/kedrtm/rust-package-transaction.json";
 const MAX_METADATA: usize = 512 << 10;
 const MAX_DOWNLOAD: u64 = 64 << 20;
 const INTERRUPTED: &str = "The KedrTM update operation was interrupted";
+pub(super) const LOCK_WAIT: Duration = Duration::from_secs(8);
 
 #[derive(Deserialize)]
 struct Asset {
@@ -156,6 +158,64 @@ fn maintenance(settings: &Settings) -> bool {
 
 fn directory(settings: &Settings) -> PathBuf {
     settings.jobs_root.join("update")
+}
+
+pub(super) fn install_lock(settings: &Settings) -> PathBuf {
+    directory(settings).join("install.lock")
+}
+
+pub(super) struct RuntimeLocks {
+    _job: File,
+    _policy: File,
+    pub(super) core: File,
+}
+
+// Keep the same order as catalog publication. Take all three locks before
+// stopping or resuming any transports, with one deadline for the whole set.
+pub(super) fn runtime_locks(settings: &Settings, wait: Duration) -> io::Result<RuntimeLocks> {
+    let deadline = Instant::now() + wait;
+    let acquire = |path: &Path| {
+        policy::acquire_lock_with_interval(
+            path,
+            deadline.saturating_duration_since(Instant::now()),
+            Duration::from_millis(100),
+        )
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::WouldBlock {
+                io::Error::new(
+                    error.kind(),
+                    format!(
+                        "KedrTM is busy ({}). Retry the update when the operation finishes.",
+                        path.display()
+                    ),
+                )
+            } else {
+                error
+            }
+        })
+    };
+    Ok(RuntimeLocks {
+        _job: acquire(&settings.job_lock)?,
+        _policy: acquire(&settings.policy_lock)?,
+        core: acquire(&settings.core_lock)?,
+    })
+}
+
+fn prepare_install(settings: &Settings, config: &Path, wait: Duration) -> io::Result<File> {
+    // APK can replace files even when pre-upgrade exits with an error.
+    // Block new edits while draining in-flight work, including the watchdog.
+    // The hooks need the runtime locks themselves, so only the install lock
+    // survives the handoff to APK. Closing it clears the fence even on exit.
+    let deadline = Instant::now() + wait;
+    let guard = policy::acquire_lock_with_interval(
+        &install_lock(settings),
+        wait,
+        Duration::from_millis(100),
+    )?;
+    let _locks = runtime_locks(settings, deadline.saturating_duration_since(Instant::now()))?;
+    operating::require_terminal(settings, config)?;
+    jobs::require_terminal(settings, config)?;
+    Ok(guard)
 }
 
 pub(super) fn module_release(settings: &Settings) -> io::Result<Option<ModuleRelease>> {
@@ -761,9 +821,16 @@ fn install_staged(
         ));
     }
     verify_transaction(&args, &[(PACKAGE, version)])?;
-    operating::require_terminal(settings, config)?;
-    jobs::require_terminal(settings, config)?;
     verify_install_space(&staged.paths)?;
+    let _install = prepare_install(settings, config, LOCK_WAIT)?;
+    if settings.package_pending()
+        || Path::new(TRANSACTION).exists()
+        || installed()? != state.installed
+    {
+        return Err(invalid(
+            "The installed KedrTM package changed before the update",
+        ));
+    }
     if !Command::new(APK).args(args).status()?.success()
         || Path::new(TRANSACTION).exists()
         || installed()?.as_deref() != Some(version)
@@ -812,6 +879,57 @@ pub(super) fn worker(settings: &Settings, config: &Path, fd: i32) -> io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_settings(root: &Path) -> io::Result<Settings> {
+        let mut settings: Settings =
+            serde_json::from_slice(include_bytes!("../../../openwrt/defaults/controller.json"))?;
+        settings.jobs_root = root.join("jobs");
+        settings.job_lock = root.join("job.lock");
+        settings.policy_lock = root.join("policy.lock");
+        settings.core_lock = root.join("core.lock");
+        settings.package_marker = Some(root.join("pending.json"));
+        storage::mkdirs(&directory(&settings))?;
+        Ok(settings)
+    }
+
+    #[test]
+    fn install_waits_for_an_edit_and_leaves_runtime_locks_free_for_apk() -> io::Result<()> {
+        let work = tempfile::tempdir()?;
+        let settings = test_settings(work.path())?;
+        let editing = policy::acquire_lock(&settings.policy_lock, None)?;
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(editing);
+        });
+        let guard = prepare_install(&settings, work.path(), Duration::from_secs(2))?;
+        release.join().unwrap();
+        assert!(settings.package_fenced());
+        assert!(!settings.package_pending());
+        drop(runtime_locks(&settings, Duration::ZERO)?);
+        drop(guard);
+        assert!(!settings.package_fenced());
+        Ok(())
+    }
+
+    #[test]
+    fn busy_runtime_aborts_before_apk_and_releases_the_install_lock() -> io::Result<()> {
+        let work = tempfile::tempdir()?;
+        let settings = test_settings(work.path())?;
+        for path in [
+            &settings.job_lock,
+            &settings.policy_lock,
+            &settings.core_lock,
+        ] {
+            let busy = policy::acquire_lock(path, None)?;
+            let error = prepare_install(&settings, work.path(), Duration::ZERO).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+            assert!(error.to_string().contains(path.to_str().unwrap()));
+            assert!(!settings.package_fenced());
+            drop(busy);
+            drop(prepare_install(&settings, work.path(), Duration::ZERO)?);
+        }
+        Ok(())
+    }
 
     #[test]
     fn reads_package_size_before_embedded_binary_scripts() {

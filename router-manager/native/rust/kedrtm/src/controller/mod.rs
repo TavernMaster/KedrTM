@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::io;
 use std::net::SocketAddrV4;
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
@@ -130,10 +131,14 @@ impl Settings {
         Ok(self.core_root.join("generations").join(id))
     }
 
-    fn package_fenced(&self) -> bool {
+    fn package_pending(&self) -> bool {
         self.package_marker
             .as_ref()
             .is_some_and(|path| path.symlink_metadata().is_ok())
+    }
+
+    fn package_fenced(&self) -> bool {
+        self.package_pending() || jobs::held(&update::install_lock(self)).unwrap_or(true)
     }
 }
 
@@ -239,8 +244,10 @@ pub fn journal_enabled(file: &Path) -> io::Result<bool> {
 
 pub fn journal_default_off(file: &Path) -> io::Result<()> {
     let settings = Settings::read(file)?;
-    if !settings.package_fenced() {
-        return Err(invalid("Journal initialization requires a KedrTM package transaction"));
+    if !settings.package_pending() {
+        return Err(invalid(
+            "Journal initialization requires a KedrTM package transaction",
+        ));
     }
     modules::default_journal_off(&settings)
 }
@@ -341,11 +348,11 @@ pub fn runtime(settings: &Path, action: &str, generation: Option<&str>) -> io::R
     let settings = Settings::read(&file)?;
     let boot = action == "boot" && generation.is_none();
     if action == "stop-all" && generation.is_none() {
-        let _job = crate::policy::acquire_lock(&settings.job_lock, None)?;
+        let locks = update::runtime_locks(&settings, update::LOCK_WAIT)?;
         operating::require_terminal(&settings, &file)?;
         jobs::require_terminal(&settings, &file)?;
-        let _policy = crate::policy::acquire_lock(&settings.policy_lock, None)?;
-        let result = activation::dispatch(&settings, &file, "stop", None, None)?;
+        let result =
+            activation::dispatch(&settings, &file, "stop", None, Some(locks.core.as_raw_fd()))?;
         transports::shutdown(&settings)?;
         println!("{result}");
         return Ok(());
@@ -365,8 +372,7 @@ pub fn runtime(settings: &Path, action: &str, generation: Option<&str>) -> io::R
             ));
         }
         let resume: Vec<String> = serde_json::from_value(operation["resume_methods"].clone())?;
-        let _job = crate::policy::acquire_lock(&settings.job_lock, None)?;
-        let _policy = crate::policy::acquire_lock(&settings.policy_lock, None)?;
+        let locks = update::runtime_locks(&settings, update::LOCK_WAIT)?;
         let (_, document) = crate::policy::load_file(&settings.policy)?;
         transports::resume_set(&settings, &document, |method| {
             resume.iter().any(|id| method["id"] == id.as_str())
@@ -376,7 +382,13 @@ pub fn runtime(settings: &Path, action: &str, generation: Option<&str>) -> io::R
         }
         let prepared = generation::prepare(&settings, &settings.policy, None)?;
         let id = prepared["generation"].as_str().unwrap();
-        let result = activation::dispatch(&settings, &file, "apply", Some(id), None)?;
+        let result = activation::dispatch(
+            &settings,
+            &file,
+            "apply",
+            Some(id),
+            Some(locks.core.as_raw_fd()),
+        )?;
         println!("{result}");
         return Ok(());
     }
@@ -496,6 +508,9 @@ pub fn watch(path: &Path) -> io::Result<()> {
             if !jobs::held(&settings.job_lock)? {
                 modules::recover_upgrade(&settings, &file)?;
                 restore_methods(&settings, &file, false)?;
+            }
+            if settings.package_fenced() {
+                return Ok(());
             }
             if activation::needs_service(&settings, &file)? {
                 if let Some(worker) = &settings.catalog_worker {
