@@ -6,6 +6,7 @@ use regex::bytes::Regex;
 use std::path::Path;
 
 const RESOURCE: &str = "www/luci-static/resources/";
+const HUB: &str = "routermanager/hub";
 
 const UI_MODULES: &[(&str, &[u32])] = &[
     ("dns/dns_editor.js", &[1, 2]),
@@ -56,18 +57,22 @@ fn hub_script(source: &Path, modules: bool) -> Result<String> {
 pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
     let luci = manager.join("luci");
     let openwrt = manager.join("native/rust/openwrt");
-    let (hub, css) = ("routermanager/hub_v239", "kedrtm_v97.css");
-    payload.add(
-        &format!("{RESOURCE}view/{hub}.js"),
-        hub_script(&luci.join("shell/hub.js"), modular)?.into_bytes(),
-        0o644,
-    )?;
+    // LuCI appends the package database timestamp to the URL. Keep the menu
+    // path stable and serve the current imports to pages rendered before upgrade.
+    let hub = hub_script(&luci.join("shell/hub.js"), modular)?;
+    for path in [HUB, "routermanager/hub_v238", "routermanager/hub_v239"] {
+        payload.add(
+            &format!("{RESOURCE}view/{path}.js"),
+            hub.as_bytes().to_vec(),
+            0o644,
+        )?;
+    }
     let mut stylesheet = String::new();
     for source in STYLES {
         stylesheet.push_str(&normalized_text(&luci.join("styles").join(source))?);
     }
     payload.add(
-        &format!("{RESOURCE}routermanager/{css}"),
+        &format!("{RESOURCE}routermanager/kedrtm_v97.css"),
         stylesheet.into_bytes(),
         0o644,
     )?;
@@ -101,7 +106,7 @@ pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
         0o644,
     )?;
     let menu = format!(
-        "{{\"admin/services/KedrTM\": {{\"title\": \"KedrTM\", \"order\": 43, \"action\": {{\"type\": \"view\", \"path\": \"{hub}\"}}, \"depends\": {{\"acl\": [\"luci-app-kedrtm\"]}}}}}}\n"
+        "{{\"admin/services/KedrTM\": {{\"title\": \"KedrTM\", \"order\": 43, \"action\": {{\"type\": \"view\", \"path\": \"{HUB}\"}}, \"depends\": {{\"acl\": [\"luci-app-kedrtm\"]}}}}}}\n"
     );
     payload.add(
         "usr/share/luci/menu.d/luci-app-kedrtm.json",
@@ -132,6 +137,27 @@ pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
         0o755,
     )?;
     Ok(())
+}
+
+#[test]
+fn cached_and_current_luci_menus_load_the_same_view() {
+    let manager = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for modular in [false, true] {
+        let mut payload = Payload::default();
+        add(&mut payload, &manager, modular).unwrap();
+        let menu: serde_json::Value =
+            serde_json::from_slice(&payload.files["usr/share/luci/menu.d/luci-app-kedrtm.json"].0)
+                .unwrap();
+        let action = &menu["admin/services/KedrTM"]["action"];
+        assert_eq!(action["type"], "view");
+        assert_eq!(action["path"], "routermanager/hub");
+        let current = &payload.files[&format!("{RESOURCE}view/routermanager/hub.js")];
+        for version in [238, 239] {
+            let path = format!("{RESOURCE}view/routermanager/hub_v{version}.js");
+            assert_eq!(&payload.files[&path], current);
+        }
+        check(&payload, &["!podkop", "!luci-app-podkop"]).unwrap();
+    }
 }
 
 fn add_journal(payload: &mut Payload, manager: &Path) -> Result<()> {
