@@ -24,7 +24,7 @@ const UI_MODULES: &[(&str, &[u32])] = &[
     ("shell/activation.js", &[12]),
     ("shell/jobs.js", &[16]),
     ("shell/operation.js", &[4]),
-    ("shell/vpn.js", &[18]),
+    ("shell/vpn.js", &[19]),
 ];
 
 // Keep the order used by the installed stylesheet's cascade.
@@ -56,7 +56,7 @@ fn hub_script(source: &Path, modules: bool) -> Result<String> {
 pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
     let luci = manager.join("luci");
     let openwrt = manager.join("native/rust/openwrt");
-    let (hub, css) = ("routermanager/hub_v238", "kedrtm_v96.css");
+    let (hub, css) = ("routermanager/hub_v239", "kedrtm_v97.css");
     payload.add(
         &format!("{RESOURCE}view/{hub}.js"),
         hub_script(&luci.join("shell/hub.js"), modular)?.into_bytes(),

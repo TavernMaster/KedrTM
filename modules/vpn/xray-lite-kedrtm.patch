@@ -1280,10 +1280,10 @@ index 0000000..3228a4c
 +    }
 +}
 diff --git a/src/handler.rs b/src/handler.rs
-index eeaacac..4bf9628 100644
+index eeaacac..e37893f 100644
 --- a/src/handler.rs
 +++ b/src/handler.rs
-@@ -1,270 +1,103 @@
+@@ -1,270 +1,153 @@
 -use anyhow::Result;
 -use tracing::{info, error, debug};
 -use crate::server::AsyncStream;
@@ -1296,6 +1296,33 @@ index eeaacac..4bf9628 100644
 +use std::time::Duration;
 +use tokio::io::{AsyncReadExt, AsyncWriteExt};
 +use tokio::time::timeout;
++
++// Answer the client's connectivity check inside the authenticated tunnel.
++// This name is never resolved or passed to the router's outbound policy.
++pub(crate) const PROBE_HOST: &str = "xhttp.kedrtm.invalid";
++
++async fn answer_probe(stream: &mut dyn AsyncStream) -> Result<()> {
++    use http_body_util::Empty;
++    use hyper::{server::conn::http1, service::service_fn, Method, Response, StatusCode};
++    use hyper_util::rt::TokioIo;
++
++    let service = service_fn(|request| async move {
++        let status = if request.method() == Method::GET && request.uri().path() == "/" {
++            StatusCode::NO_CONTENT
++        } else {
++            StatusCode::NOT_FOUND
++        };
++        Response::builder()
++            .status(status)
++            .body(Empty::<bytes::Bytes>::new())
++    });
++    let connection = http1::Builder::new()
++        .keep_alive(false)
++        .max_buf_size(8192)
++        .serve_connection(TokioIo::new(stream), service);
++    timeout(Duration::from_secs(5), connection).await??;
++    Ok(())
++}
  
 -/// 处理 VLESS 会话核心逻辑
  pub async fn serve_vless(
@@ -1403,6 +1430,9 @@ index eeaacac..4bf9628 100644
 +        stream.flush().await?;
 +        match request.command {
 +            Command::Tcp => {
++                if matches!(&request.address, Address::Domain(host, 80) if host == PROBE_HOST) {
++                    return answer_probe(&mut *stream).await;
++                }
 +                let mut address = request.address;
 +                let mut initial = [0; 16 << 10];
 +                let mut count = 0;
@@ -1636,6 +1666,26 @@ index eeaacac..4bf9628 100644
 -
 -    Ok(())
  }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[tokio::test]
++    async fn probe_responds_once_and_closes() {
++        let (mut client, mut server) = tokio::io::duplex(1024);
++        let task = tokio::spawn(async move { answer_probe(&mut server).await });
++        client
++            .write_all(format!("GET / HTTP/1.1\r\nHost: {PROBE_HOST}\r\n\r\n").as_bytes())
++            .await
++            .unwrap();
++        let mut reply = String::new();
++        client.read_to_string(&mut reply).await.unwrap();
++        task.await.unwrap().unwrap();
++        assert!(reply.starts_with("HTTP/1.1 204 "));
++        assert!(reply.ends_with("\r\n\r\n"));
++    }
++}
 diff --git a/src/kedrtm_egress.rs b/src/kedrtm_egress.rs
 new file mode 100644
 index 0000000..c7c2197
@@ -3058,10 +3108,10 @@ index 5b90d5e..4f89b28 100644
  
 diff --git a/src/subscription.rs b/src/subscription.rs
 new file mode 100644
-index 0000000..3c4822f
+index 0000000..ccb55bc
 --- /dev/null
 +++ b/src/subscription.rs
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,409 @@
 +use anyhow::{anyhow, Result};
 +use base64::{engine::general_purpose::STANDARD, Engine};
 +use bytes::Bytes;
@@ -3239,7 +3289,7 @@ index 0000000..3c4822f
 +}
 +
 +impl Accounts {
-+    fn mobile_profile(&self, user: &Account, mode: &str) -> Value {
++    fn xhttp_outbound(&self, user: &Account, mode: &str) -> Value {
 +        // URI authorities bracket IPv6 literals. Xray expects the bare address.
 +        let host = self
 +            .network
@@ -3250,40 +3300,58 @@ index 0000000..3c4822f
 +        if mode == "stream-one" {
 +            http["extra"] = json!({"noGRPCHeader":true});
 +        }
-+        // Only the VLESS outbound handles client traffic. The second outbound
-+        // is the dialer for the connection to the VPN endpoint.
 +        json!({
-+            "remarks":format!("{} · {}", user.name, mode),
++            "tag":mode, "protocol":"vless", "settings":{"vnext":[{
++                "address":host, "port":self.network.port,
++                "users":[{"id":user.id, "encryption":"none"}]
++            }]}, "streamSettings":{
++                "network":"xhttp", "security":"reality",
++                "realitySettings":{"serverName":self.network.cover, "fingerprint":"chrome",
++                    "password":self.keys.public, "shortId":self.short_id},
++                "xhttpSettings":http, "sockopt":{"dialerProxy":"transport"}
++            }
++        })
++    }
++
++    fn json_profile(&self, user: &Account) -> Value {
++        // With a single candidate, Xray uses the primary until the observatory
++        // marks it down. The fragment dialer must never be a routing candidate.
++        const PRIMARY: &str = "stream-one";
++        const BACKUP: &str = "packet-up";
++        json!({
++            "remarks":user.name,
 +            "log":{"loglevel":"warning"},
 +            "inbounds":[{"tag":"socks", "listen":"127.0.0.1", "port":10808, "protocol":"socks",
 +                "settings":{"auth":"noauth", "udp":true, "ip":"127.0.0.1"}}],
 +            "outbounds":[
-+                {"tag":"proxy", "protocol":"vless", "settings":{"vnext":[{
-+                    "address":host, "port":self.network.port,
-+                    "users":[{"id":user.id, "encryption":"none"}]
-+                }]}, "streamSettings":{
-+                    "network":"xhttp", "security":"reality",
-+                    "realitySettings":{"serverName":self.network.cover, "fingerprint":"chrome",
-+                        "password":self.keys.public, "shortId":self.short_id},
-+                    "xhttpSettings":http, "sockopt":{"dialerProxy":"transport"}
-+                }},
++                self.xhttp_outbound(user, PRIMARY),
++                self.xhttp_outbound(user, BACKUP),
 +                {"tag":"transport", "protocol":"freedom", "settings":{
 +                    "fragment":{"packets":"tlshello", "length":"100-200", "interval":"1-2"}
 +                }}
-+            ]
++            ],
++            "observatory":{
++                "subjectSelector":[PRIMARY],
++                "probeUrl":format!("http://{}/", crate::handler::PROBE_HOST),
++                "probeInterval":"15s"
++            },
++            "routing":{
++                "rules":[{"type":"field","network":"tcp,udp","balancerTag":"xhttp"}],
++                "balancers":[{"tag":"xhttp","selector":[PRIMARY],
++                    "strategy":{"type":"random"},"fallbackTag":BACKUP}]
++            }
 +        })
 +    }
 +
-+    fn content(&self, token: &str, mobile: bool) -> Option<String> {
++    fn content(&self, token: &str, is_json: bool) -> Option<String> {
 +        let user = self.users.iter().find(|account| {
 +            account
 +                .token
 +                .as_deref()
 +                .is_some_and(|value| bool::from(value.as_bytes().ct_eq(token.as_bytes())))
 +        })?;
-+        if mobile {
-+            let profiles = ["stream-one", "packet-up"].map(|mode| self.mobile_profile(user, mode));
-+            serde_json::to_string(&profiles).ok()
++        if is_json {
++            serde_json::to_string(&[self.json_profile(user)]).ok()
 +        } else {
 +            Some(STANDARD.encode(format!("{}\n", user.link)))
 +        }
@@ -3291,14 +3359,19 @@ index 0000000..3c4822f
 +}
 +
 +fn subscription_path(path: &str) -> Option<(&str, bool)> {
-+    let path = path.strip_prefix("/sub/")?;
-+    let mobile = path.strip_suffix("/mobile.json");
-+    let token = mobile.unwrap_or(path);
-+    (token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()))
-+        .then_some((token, mobile.is_some()))
++    let (token, suffix) = path.strip_prefix("/sub/")?.split_at_checked(64)?;
++    if !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
++        return None;
++    }
++    match suffix {
++        "" => Some((token, false)),
++        // Keep URLs issued by r1085 working without redirecting the token.
++        ".json" | "/mobile.json" => Some((token, true)),
++        _ => None,
++    }
 +}
 +
-+async fn subscription(path: &Path, token: &str, mobile: bool) -> Option<String> {
++async fn subscription(path: &Path, token: &str, is_json: bool) -> Option<String> {
 +    let mut bytes = Vec::new();
 +    tokio::fs::File::open(path)
 +        .await
@@ -3311,12 +3384,14 @@ index 0000000..3c4822f
 +        return None;
 +    }
 +    let document: Accounts = serde_json::from_slice(&bytes).ok()?;
-+    document.content(token, mobile)
++    document.content(token, is_json)
 +}
 +
 +async fn answer(path: &Path, request: Request<Incoming>) -> Response<Once> {
-+    let (data, mobile) = match (request.method(), subscription_path(request.uri().path())) {
-+        (&Method::GET, Some((token, mobile))) => (subscription(path, token, mobile).await, mobile),
++    let (data, is_json) = match (request.method(), subscription_path(request.uri().path())) {
++        (&Method::GET, Some((token, is_json))) => {
++            (subscription(path, token, is_json).await, is_json)
++        }
 +        _ => (None, false),
 +    };
 +    let (status, data) = match data {
@@ -3324,10 +3399,10 @@ index 0000000..3c4822f
 +        None => (StatusCode::NOT_FOUND, Bytes::new()),
 +    };
 +    let mut response = Response::builder().status(status);
-+    if mobile && status == StatusCode::OK {
++    if is_json && status == StatusCode::OK {
 +        response = response
 +            .header("content-type", "application/json; charset=utf-8")
-+            .header("profile-title", "KedrTM Mobile");
++            .header("profile-title", "KedrTM JSON");
 +    } else {
 +        response = response.header("content-type", "text/plain; charset=utf-8");
 +    }
@@ -3360,7 +3435,7 @@ index 0000000..3c4822f
 +    use super::*;
 +
 +    #[test]
-+    fn mobile_subscription_respects_user_scope_and_revocation() {
++    fn json_subscription_respects_user_scope_and_revocation() {
 +        let token = "a".repeat(64);
 +        let mut accounts: Accounts = serde_json::from_value(json!({
 +            "network":{"host":"[2001:db8::1]", "port":8433, "cover":"cover.example"},
@@ -3381,22 +3456,42 @@ index 0000000..3c4822f
 +            assert!(!data.contains(secret));
 +        }
 +        let profiles: Vec<Value> = serde_json::from_str(&data).unwrap();
-+        assert_eq!(profiles.len(), 2);
-+        for (profile, mode) in profiles.iter().zip(["stream-one", "packet-up"]) {
-+            let proxy = &profile["outbounds"][0];
++        assert_eq!(profiles.len(), 1);
++        let profile = &profiles[0];
++        assert_eq!(profile["remarks"], "Пользователь");
++        assert_eq!(profile["inbounds"][0]["listen"], "127.0.0.1");
++        let routes = &profile["routing"];
++        let balancer = &routes["balancers"][0];
++        assert_eq!(routes["rules"][0]["network"], "tcp,udp");
++        assert_eq!(routes["rules"][0]["balancerTag"], balancer["tag"]);
++        assert_eq!(balancer["selector"], json!(["stream-one"]));
++        assert_eq!(balancer["fallbackTag"], "packet-up");
++        assert_eq!(
++            profile["observatory"]["subjectSelector"],
++            balancer["selector"]
++        );
++        assert_eq!(
++            profile["observatory"]["probeUrl"],
++            "http://xhttp.kedrtm.invalid/"
++        );
++        let outbounds = profile["outbounds"].as_array().unwrap();
++        assert_eq!(outbounds.len(), 3);
++        assert_eq!(outbounds[2]["settings"]["fragment"]["packets"], "tlshello");
++        for (proxy, mode) in outbounds.iter().zip(["stream-one", "packet-up"]) {
 +            let server = &proxy["settings"]["vnext"][0];
++            assert_eq!(proxy["protocol"], "vless");
++            assert_eq!(proxy["tag"], mode);
 +            assert_eq!(server["address"], "2001:db8::1");
 +            assert_eq!(server["users"][0]["id"], "one");
 +            assert_eq!(proxy["streamSettings"]["xhttpSettings"]["mode"], mode);
-+            assert_eq!(profile["inbounds"][0]["listen"], "127.0.0.1");
 +            assert_eq!(
 +                proxy["streamSettings"]["sockopt"]["dialerProxy"],
-+                profile["outbounds"][1]["tag"]
++                outbounds[2]["tag"]
 +            );
 +        }
 +        accounts.users[1].token = None;
-+        for mobile in [true, false] {
-+            assert!(accounts.content(&token, mobile).is_none());
++        for is_json in [true, false] {
++            assert!(accounts.content(&token, is_json).is_none());
 +        }
 +    }
 +
@@ -3405,15 +3500,21 @@ index 0000000..3c4822f
 +        let token = "f".repeat(64);
 +        let path = format!("/sub/{token}");
 +        assert_eq!(subscription_path(&path), Some((token.as_str(), false)));
-+        assert_eq!(
-+            subscription_path(&format!("{path}/mobile.json")),
-+            Some((token.as_str(), true))
-+        );
++        for suffix in [".json", "/mobile.json"] {
++            assert_eq!(
++                subscription_path(&format!("{path}{suffix}")),
++                Some((token.as_str(), true))
++            );
++        }
 +        for bad in [
-+            "/sub/mobile.json",
-+            "/sub/aa/mobile.json",
++            "/sub/.json",
++            "/sub/aa.json",
++            &format!("/sub/{}é.json", &token[..63]),
++            &format!("/sub/{}z.json", &token[..63]),
 +            &format!("{path}/other"),
-+            &format!("{path}0/mobile.json"),
++            &format!("{path}0.json"),
++            &format!("{path}.json/"),
++            &format!("{path}.json.json"),
 +            &format!("{path}/mobile.json/"),
 +        ] {
 +            assert!(subscription_path(bad).is_none());

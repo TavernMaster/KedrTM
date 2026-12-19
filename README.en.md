@@ -63,19 +63,29 @@ browser fingerprint emulation. DNS lookup of ECH configurations is unsupported.
 Invalid or incompatible entries count as skipped. If no enabled servers
 remain, the previous subscription stays in use.
 
-### JSON subscription
+### XRay-Server subscription
 
 Update KedrTM and **XRay-Server**. Once HTTPS subscriptions are configured,
-open **XRay-Server → Пользователи → Ссылки** and copy the **JSON** URL
-into a client that accepts subscriptions containing an array of Xray configurations.
-Both URLs share one token. Rotating it replaces both URLs. Revoking it stops
-both downloads. To disable previously downloaded profiles, remove the user.
+open **XRay-Server → Пользователи → Ссылки** and copy the **Подписка**
+(Subscription) URL into a desktop or mobile client. The `/sub/<token>.json`
+URL returns a single Xray profile named after the user. Refresh an existing
+JSON subscription in the client to get the new profile. The separate
+**VLESS-ссылка** (VLESS link) uses **stream-one** only.
 
-On mobile data, try **stream-one** first, then **packet-up**. Both use VLESS,
-XHTTP and REALITY with a fragmented TLS ClientHello. The second profile
-uploads data in separate requests. Both require the original server address
-and port to be reachable. When importing a full Xray configuration, a client
-may skip its own routing rules.
+Previously imported subscriptions will continue to update. If you rotate
+the token, add the new URL to your client. Revoking the subscription stops
+downloads through all its URLs. To disable previously downloaded profiles,
+remove the user.
+
+The profile contains two XHTTP modes using VLESS, REALITY and a fragmented
+TLS ClientHello. The client probes **stream-one** through the router at
+15-second intervals. After a failed check it routes new connections through
+**packet-up**. A successful check restores **stream-one** for new connections.
+Applications must reconnect interrupted sessions.
+
+Automatic switching requires a client that preserves the full Xray
+configuration, including `observatory` and `routing`. Both modes use the same
+address and port, so switching cannot help if the server is unreachable.
 
 ### QUIC and per-destination routing
 

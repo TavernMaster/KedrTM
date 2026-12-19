@@ -482,13 +482,13 @@ pub(super) fn rpc(
                 )
             });
         // The VPN module can be updated separately from the controller.
-        let mobile = subscription.as_ref().and_then(|url| {
+        let json_subscription = subscription.as_ref().and_then(|url| {
             let pin = Path::new("/usr/share/kedrtm/sources/vpn-upstream.lock.json");
             storage::read::<Value>(pin)
-                .is_ok_and(|info| info["mobile_subscription"] == true)
-                .then(|| format!("{url}/mobile.json"))
+                .is_ok_and(|info| info["json_subscription"] == true)
+                .then(|| format!("{url}.json"))
         });
-        return Ok(json!({"link":user.link,"subscription":subscription,"mobile_subscription":mobile}));
+        return Ok(json!({"link":user.link,"subscription":subscription,"json_subscription":json_subscription}));
     }
     let action = argument(arguments, "action")?;
     let gid = account(&root)?;
