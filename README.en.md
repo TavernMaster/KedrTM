@@ -29,8 +29,10 @@ keeping their match conditions and the Riot Games source updates.
 
 Click the icon on a proxy card or in a rule heading to change it. Choose an
 SVG, WebP or PNG file, or enter a website URL and click **Load favicon**.
-Check the preview and click **Save**. The router fetches icons from public
-HTTP or HTTPS sites and stores only a 48 × 48 PNG copy in the settings.
+You can also paste a direct image URL. The router follows `<link rel="icon">`
+on the requested page, then checks the site's home page. It tries
+`/favicon.ico` last. Only public HTTP and HTTPS addresses are supported.
+Check the preview and click **Save**. The settings store only a 48 × 48 PNG copy.
 
 In the **Journal**, click **+** next to a connection or DNS query. To add
 another address from the same entry, open its details and click **+** next to

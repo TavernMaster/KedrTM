@@ -3,9 +3,10 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use regex::Regex;
 use reqwest::{Client, Url, header::LOCATION, redirect::Policy};
 use serde_json::{Value, json};
-use std::{io, net::IpAddr, time::Duration};
+use std::{io, net::IpAddr, sync::LazyLock, time::Duration};
 
 const LIMIT: usize = 128 * 1024;
+const MAX_ICONS_PER_PAGE: usize = 3;
 const BAD_SITE: &str = "Укажите адрес общедоступного сайта HTTP или HTTPS.";
 const UNAVAILABLE: &str = "Не удалось получить иконку сайта. Проверьте адрес или выберите файл.";
 
@@ -26,7 +27,7 @@ pub(in crate::controller::luci) fn read(input: &str) -> io::Result<Value> {
         .enable_all()
         .build()?;
     let result = runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(8), discover(site))
+        tokio::time::timeout(Duration::from_secs(8), discover(site, fetch))
             .await
             .map_err(|_| invalid(UNAVAILABLE))?
     });
@@ -176,52 +177,107 @@ fn image(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn links(page: &[u8], base: &Url) -> Vec<Url> {
-    let tags = Regex::new(r"(?i)<link\s[^>]*>").unwrap();
-    let attrs = Regex::new(r#"(?i)\s(rel|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#).unwrap();
-    let mut links = Vec::new();
-    for tag in tags.find_iter(&String::from_utf8_lossy(page)) {
-        let (mut icon, mut href) = (false, None);
-        for attr in attrs.captures_iter(tag.as_str()) {
+fn links(page: &[u8], document: &Url) -> Vec<Url> {
+    static TAGS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?i)<(link|base)\s(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap());
+    static ATTRS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"\s([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#).unwrap()
+    });
+    let mut base = None;
+    let mut icons = Vec::new();
+    let mut touch = Vec::new();
+    for tag in TAGS.captures_iter(&String::from_utf8_lossy(page)) {
+        let (mut rel, mut href) = ("", None);
+        for attr in ATTRS.captures_iter(&tag[0]) {
             let value = attr.iter().skip(2).flatten().next().unwrap().as_str();
             if attr[1].eq_ignore_ascii_case("rel") {
-                icon = value.split_ascii_whitespace().any(|word| {
-                    word.eq_ignore_ascii_case("icon")
-                        || word.eq_ignore_ascii_case("apple-touch-icon")
-                });
-            } else if !value.is_empty() {
-                href = base.join(&value.replace("&amp;", "&")).ok();
+                rel = value;
+            } else if attr[1].eq_ignore_ascii_case("href") && !value.trim().is_empty() {
+                href = Some(value.trim());
             }
         }
-        if let Some(url) = href.filter(|u| icon && !links.contains(u)) {
-            links.push(url);
-            if links.len() == 2 {
-                break;
+        let Some(href) = href else { continue };
+        let href = href.replace("&amp;", "&");
+        if tag[1].eq_ignore_ascii_case("base") {
+            if base.is_none() {
+                base = document
+                    .join(&href)
+                    .ok()
+                    .filter(|url| matches!(url.scheme(), "http" | "https"));
+            }
+            continue;
+        }
+        let has = |name| {
+            rel.split_ascii_whitespace()
+                .any(|s| s.eq_ignore_ascii_case(name))
+        };
+        let candidates = if has("icon") {
+            &mut icons
+        } else if has("apple-touch-icon") {
+            &mut touch
+        } else {
+            continue;
+        };
+        if candidates.len() < MAX_ICONS_PER_PAGE
+            && let Ok(mut url) = base.as_ref().unwrap_or(document).join(&href)
+            && matches!(url.scheme(), "http" | "https")
+        {
+            url.set_fragment(None);
+            if !candidates.contains(&url) {
+                candidates.push(url);
             }
         }
+        if icons.len() == MAX_ICONS_PER_PAGE {
+            break;
+        }
     }
-    let fallback = base.join("/favicon.ico").unwrap();
-    if !links.contains(&fallback) {
-        links.push(fallback);
-    }
-    links
+    // A site may list several Apple touch sizes before its browser favicon.
+    touch.retain(|url| !icons.contains(url));
+    icons.extend(touch.into_iter().take(MAX_ICONS_PER_PAGE - icons.len()));
+    icons
 }
 
 fn response(bytes: &[u8]) -> Option<Value> {
     image(bytes).map(|mime| json!({"mime":mime,"data":STANDARD.encode(bytes)}))
 }
 
-async fn discover(site: Url) -> io::Result<Value> {
-    let (page, data) = fetch(site).await?;
-    if let Some(icon) = response(&data) {
-        return Ok(icon);
-    }
-    for url in links(&data, &page) {
-        if let Ok((_, bytes)) = fetch(url).await
-            && let Some(icon) = response(&bytes)
-        {
+async fn discover(
+    site: Url,
+    mut get: impl AsyncFnMut(Url) -> io::Result<(Url, Vec<u8>)>,
+) -> io::Result<Value> {
+    let (mut page, mut data) = get(site.clone()).await?;
+    let mut home = Some(page.join("/").unwrap());
+    let fallback = page.join("/favicon.ico").unwrap();
+    let mut tried = vec![site];
+    loop {
+        if let Some(icon) = response(&data) {
             return Ok(icon);
         }
+        tried.push(page.clone());
+        for url in links(&data, &page) {
+            if tried.contains(&url) {
+                continue;
+            }
+            tried.push(url.clone());
+            if let Ok((_, bytes)) = get(url).await
+                && let Some(icon) = response(&bytes)
+            {
+                return Ok(icon);
+            }
+        }
+        // A deep link or a missing /favicon.ico may have no HTML head.
+        // Check the final site's home page once before guessing a filename.
+        let Some(root) = home.take().filter(|url| !tried.contains(url)) else {
+            break;
+        };
+        let Ok(reply) = get(root).await else { break };
+        (page, data) = reply;
+    }
+    if !tried.contains(&fallback)
+        && let Ok((_, bytes)) = get(fallback).await
+        && let Some(icon) = response(&bytes)
+    {
+        return Ok(icon);
     }
     Err(invalid(UNAVAILABLE))
 }
@@ -262,7 +318,7 @@ mod tests {
             [
                 "https://example.org/app/i.svg",
                 "https://cdn.example.org/x.png",
-                "https://example.org/favicon.ico"
+                "https://example.org/extra"
             ]
         );
         assert!(response(page).is_none());
@@ -271,5 +327,82 @@ mod tests {
             image(b"<?xml version='1.0'?>\n<svg/>"),
             Some("image/svg+xml")
         );
+    }
+
+    #[test]
+    fn browser_icon_takes_priority_over_touch_icons_and_uses_the_document_base() {
+        let page = br#"<base href="../static/">
+            <link rel="apple-touch-icon" href="touch-128.png">
+            <link rel="apple-touch-icon" href="touch-256.png">
+            <link type="image/svg+xml" href='brand/mark.svg?v=2&amp;dark=1' rel="ICON">
+            <link rel="icon" href="brand/mark.svg?v=2&amp;dark=1#same">"#;
+        let base = Url::parse("https://example.org/app/page").unwrap();
+        assert_eq!(
+            links(page, &base)
+                .iter()
+                .map(Url::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "https://example.org/static/brand/mark.svg?v=2&dark=1",
+                "https://example.org/static/touch-128.png",
+                "https://example.org/static/touch-256.png"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn uses_the_declared_svg_from_the_site_or_a_direct_link() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>"#;
+        for path in ["/", "/login", "/favicon.ico", "/sidevisual-favicon.svg"] {
+            let site = Url::parse(&format!("https://sidevisual.com{path}")).unwrap();
+            let mut requests = Vec::new();
+            let result = discover(site, async |url| {
+                requests.push(url.path().to_owned());
+                let bytes = match url.path() {
+                    "/" => {
+                        br#"<link rel="icon" href="/sidevisual-favicon.svg" type="image/svg+xml">"#
+                            .to_vec()
+                    }
+                    "/sidevisual-favicon.svg" => svg.to_vec(),
+                    _ => Vec::new(),
+                };
+                Ok((url, bytes))
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                result,
+                json!({"mime":"image/svg+xml", "data":STANDARD.encode(svg)})
+            );
+            let mut expected = vec![path];
+            if matches!(path, "/login" | "/favicon.ico") {
+                expected.push("/");
+            }
+            if path != "/sidevisual-favicon.svg" {
+                expected.push("/sidevisual-favicon.svg");
+            }
+            assert_eq!(requests, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn tries_distinct_candidates_then_falls_back_once() {
+        let site = Url::parse("https://example.org/").unwrap();
+        let mut requests = Vec::new();
+        let result = discover(site, async |url| {
+            requests.push(url.path().to_owned());
+            let bytes = match url.path() {
+                "/" => br#"<link rel=icon href=/a><link rel=icon href=/b>
+                    <link rel=icon href=/a><link rel=icon href=/c>"#
+                    .to_vec(),
+                "/favicon.ico" => b"\x00\x00\x01\x00\x01\x00".to_vec(),
+                _ => b"<html>not an icon</html>".to_vec(),
+            };
+            Ok((url, bytes))
+        })
+        .await
+        .unwrap();
+        assert_eq!(result["mime"], "image/x-icon");
+        assert_eq!(requests, ["/", "/a", "/b", "/c", "/favicon.ico"]);
     }
 }
