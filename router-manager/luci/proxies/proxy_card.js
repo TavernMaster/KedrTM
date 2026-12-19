@@ -1,6 +1,6 @@
 'use strict';
 'require baseclass';
-'require routermanager.rule_icons_v12 as icons';
+'require routermanager.rule_icons_v13 as icons';
 'require routermanager.core_proxy_fields_v1 as coreProxy';
 
 const kinds = {amnezia: 'AmneziaWG', warp: 'WARP', zapret: 'zapret', telegram_ws: 'Telegram WS', ...coreProxy.labels};

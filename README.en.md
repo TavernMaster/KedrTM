@@ -20,6 +20,10 @@ package. The **Modules** tab shows installed components and available updates.
 Use that tab to turn the built-in **Journal** on or off.
 The **Rules** tab groups lists by category. Search opens matching categories,
 and the **Add** button next to the filter creates a rule.
+To update a rule you created, open it and click **Edit** beside its name.
+Rename it, pick an existing category or type a new one, and replace or remove
+the icon. Click **Save** to see the rule in its category. Its addresses and
+route assignments stay intact.
 On wide screens, the list and editor scroll separately, with search and filters
 pinned above the list.
 The URL saves the active tab and the open rule. For example, a link with
@@ -28,8 +32,8 @@ VALORANT, VALORANT Voice, and Riot Games can be combined in one rule while
 keeping their match conditions and the Riot Games source updates.
 
 Click the icon on a proxy card or in a rule heading to change it. Choose an
-SVG, WebP or PNG file, or enter a website URL and click **Load favicon**.
-You can also paste a direct image URL. The router follows `<link rel="icon">`
+SVG, WebP or PNG file, or paste an image or website URL and click **Load**.
+The router follows `<link rel="icon">`
 on the requested page, then checks the site's home page. It tries
 `/favicon.ico` last. Only public HTTP and HTTPS addresses are supported.
 Check the preview and click **Save**. The settings store only a 48 × 48 PNG copy.

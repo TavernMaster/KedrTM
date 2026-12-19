@@ -75,7 +75,9 @@ pub(super) fn project_with_icons(settings: &Settings, document: &Value, icons: &
         let counts = metadata.statistics(row).unwrap_or(Value::Null);
         let patterns = counts["patterns"].as_i64().unwrap_or(-1);
         let rank = routing::scope(id, row.as_object().unwrap()) as usize;
-        let title = row["label"].as_str().unwrap_or(id).to_lowercase();
+        let custom = super::rule_details::custom(row);
+        super::rule_details::project(icons, row, &mut view);
+        let title = view["label"].as_str().unwrap_or(id).to_lowercase();
         let display_rank = if row.get("ownership_scope").is_none()
             && (rank > 0 && title.starts_with("categories /")
                 || rank == 4 && !id.starts_with("catalog_") && patterns >= 5000)
@@ -84,8 +86,6 @@ pub(super) fn project_with_icons(settings: &Settings, document: &Value, icons: &
         } else {
             rank
         };
-        let custom = row["user_created"] == true || id.starts_with("list_");
-        icons.project(Target::Rule, row, &mut view);
         if metadata.retired.contains(id)
             && !selected.contains_key(&(id, "tcp"))
             && !selected.contains_key(&(id, "udp"))

@@ -11,7 +11,7 @@ const HUB: &str = "routermanager/hub";
 const UI_MODULES: &[(&str, &[u32])] = &[
     ("dns/dns_editor.js", &[1, 2]),
     ("dns/dns_settings.js", &[16]),
-    ("icons/rule_icons.js", &[12]),
+    ("icons/rule_icons.js", &[13]),
     ("icons/service_logos.js", &[3, 4]),
     ("proxies/benchmark.js", &[21]),
     ("proxies/core_proxy_fields.js", &[1, 3, 5]),
@@ -20,7 +20,7 @@ const UI_MODULES: &[(&str, &[u32])] = &[
     ("proxies/proxy_card.js", &[24]),
     ("rules/catalog_display.js", &[1, 6]),
     ("rules/geoip.js", &[2]),
-    ("rules/own_catalog.js", &[52]),
+    ("rules/own_catalog.js", &[53]),
     ("rules/own_distribution.js", &[118]),
     ("shell/activation.js", &[12]),
     ("shell/jobs.js", &[16]),
@@ -72,7 +72,7 @@ pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
         stylesheet.push_str(&normalized_text(&luci.join("styles").join(source))?);
     }
     payload.add(
-        &format!("{RESOURCE}routermanager/kedrtm_v97.css"),
+        &format!("{RESOURCE}routermanager/kedrtm_v98.css"),
         stylesheet.into_bytes(),
         0o644,
     )?;

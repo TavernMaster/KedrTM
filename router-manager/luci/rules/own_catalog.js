@@ -1,6 +1,6 @@
 'use strict';
 'require baseclass';
-'require routermanager.rule_icons_v12 as icons';
+'require routermanager.rule_icons_v13 as icons';
 'require rpc';
 'require ui';
 'require routermanager.jobs_v16 as jobs';
@@ -11,6 +11,8 @@
 const inventory=rpc.declare({ nobatch: true,object:'luci.kedrtm',method:'routing_read'});
 const initialize=rpc.declare({ nobatch: true,object:'luci.kedrtm',method:'initialize'});
 const read=rpc.declare({ nobatch: true,object:'luci.kedrtm',method:'rule_read',params:['id']});
+const saveDetails=rpc.declare({nobatch:true,object:'luci.kedrtm',method:'rule_details_save',
+    params:['id','revision','label','collection','icon']});
 const syncStatus=rpc.declare({nobatch:true,object:'luci.kedrtm',method:'rule_sync_status'});
 const preview=rpc.declare({ nobatch: true,object:'luci.kedrtm',method:'rule_preview',params:['id','revision','operation','field','value','rule_index']});
 const addressExample = _('domain.com, =domain.com или 192.168.1.0/24');
@@ -97,7 +99,8 @@ function journalAddresses(row) {
 function catalogGroups(model) {
     const blocked = new Set((model.methods || []).filter(method => method.module_disabled).map(method => method.id));
     const groups = display.group(model.categories).map(group => {
-        const address = addressLabel(group.name) || addressLabel(group.label);
+        const primary = display.primary(group);
+        const address = primary.custom_rule && primary.collection ? '' : addressLabel(group.name) || addressLabel(group.label);
         const categoryId = address ? _('IP-адреса') : group.collection;
         const collection = display.collectionLabel(categoryId);
         const title = address ? _('IP-правило') : group.name || group.label;
@@ -333,11 +336,12 @@ return baseclass.extend({
         const catalogReads=new Set();
         const addressDrafts=new Map();
         let current=null, model=data, wanted=null, loading=0, resumed=false, groups=[], collections=[], chosen=null;
-        let previewing=false, geoipSelected=false, geoipView, geoipBusy=false;
+        let previewing=false, geoipSelected=false, geoipView, geoipBusy=false, refreshRequest=0;
         const ruleView=E('div',{},[E('div',{class:'kedrtm-rule-editor-header'},[heading,sources]),syncInfo,operation,content]);
         editor.append(ruleView);
         function selected(){return sources.value;}
-        function isCustomRule(){return chosen?.sources.find(item=>item.id===selected())?.custom_rule===true;}
+        function selectedItem(){return chosen?.sources.find(item=>item.id===selected());}
+        function isCustomRule(){return selectedItem()?.custom_rule===true;}
         function selection(){return geoipSelected?geoipId:selected();}
         function active(){return model.core && model.core.phase==='active' && model.core.api_ready && model.core.capture_applied;}
         function fail(error){operation.replaceChildren(E('p',{class:'alert-message error'},String(error.message||error)));}
@@ -432,9 +436,10 @@ return baseclass.extend({
         }
         function drawHeading(){
             if(!chosen){heading.replaceChildren();return;}
-            editIcon.replaceChildren(icons.rule(display.primary(chosen)));
+            editIcon.replaceChildren(icons.rule(isCustomRule()?selectedItem():display.primary(chosen)));
             heading.replaceChildren(editIcon,E('div',{},[
                 E('h3',{},chosen.title),E('small',{},chosen.address||display.collectionLabel(chosen.categoryId))]));
+            if(isCustomRule())heading.append(editDetails);
         }
         function drawResults(){
             const terms=search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -574,39 +579,83 @@ return baseclass.extend({
                 syncButton.disabled=busy() || !model.revision;
             }
         }
-        function create(){
-            if(busy())return;
-            const name=E('input',{type:'text',maxlength:119,placeholder:_('Название правила')}),
-                collection=E('input',{type:'text',maxlength:64,value:'Custom',list:'kedrtm-rule-collections'}),
-                collections=E('datalist',{id:'kedrtm-rule-collections'},
-                    [...new Set(['Custom',...groups.map(group=>group.collection)])].sort().map(value=>E('option',{value}))),
-                area=addressArea(10);
+        function create(){ruleDialog();}
+        function ruleDialog(item){
+            if(busy()||previewing)return;
+            const originalName=item ? (item.collection ? item.label : chosen.name) || item.id : '';
+            const originalCategory=item ? item.collection || chosen.collection : 'Custom';
+            const options=new Map(['Custom',...groups.map(group=>group.collection),originalCategory]
+                .map(value=>[display.collectionLabel(value),value]));
+            const name=E('input',{type:'text',maxlength:119,value:originalName,placeholder:_('Название правила')}),
+                collection=E('input',{type:'text',maxlength:64,value:display.collectionLabel(originalCategory),
+                    placeholder:_('Выберите или введите категорию'),list:'kedrtm-rule-collections'}),
+                suggestions=E('datalist',{id:'kedrtm-rule-collections'},
+                    [...options.keys()].sort().map(value=>E('option',{value}))),
+                area=item?null:addressArea(10);
             const feedback=E('p', {class:'alert-message warning',role:'status'});
-            const icon=icons.picker({onChange:()=>{submit.disabled=!icon.ready;}});
-            const progress=E('progress', {'aria-label':_('Подготавливаем каталог правил'),hidden:true});
+            const icon=icons.picker({
+                initial:item?()=>icons.rule(item):undefined,
+                fallback:item?()=>icons.rule({...item,icon_sha256:null}):undefined,
+                canReset:!!item?.icon_sha256,onChange:updateSubmit
+            });
+            const progress=E('progress', {'aria-label':item?_('Сохранение правила'):_('Подготавливаем каталог правил'),hidden:true});
             let dismissed=false;
             const cancel=E('button',{class:'btn',type:'button',click:()=>{
                 dismissed=true;
                 ui.hideModal();
             }},_('Отмена'));
+            function categoryValue(){
+                const text=collection.value.trim();
+                return options.get(text)||text||'Custom';
+            }
+            function updateSubmit(){
+                feedback.hidden=true;
+                const unchanged=name.value.trim()===originalName && categoryValue()===originalCategory && icon.data===undefined;
+                submit.disabled=!progress.hidden || !icon.ready || (!!item && (!name.value.trim() || unchanged));
+            }
             function preparing(value){
-                name.disabled=collection.disabled=area.disabled=value;
+                name.disabled=collection.disabled=value;
+                if(area)area.disabled=value;
+                if(item)cancel.disabled=value;
                 icon.node.inert=value;
-                submit.disabled=value||!icon.ready;
                 progress.hidden=!value;
+                updateSubmit();
             }
             const open=()=>!dismissed&&name.isConnected&&document.body.classList.contains('modal-overlay-active');
+            async function saveExisting(){
+                preparing(true);
+                try {
+                    const reply=jobs.checked(await saveDetails(item.id,item.details_revision,name.value.trim(),categoryValue(),icon.data));
+                    if(!reply.saved||reply.rule?.id!==item.id)throw Error(_('Не удалось сохранить правило.'));
+                    refreshRequest++;
+                    const row=model.categories.find(row=>row.id===item.id);
+                    if(row){
+                        delete row.icon_sha256;
+                        Object.assign(row,reply.rule);
+                        choices(selection(),selected()===item.id&&!geoipSelected);
+                    }
+                    if(open())ui.hideModal();
+                } catch(error) {
+                    if(!open())return;
+                    preparing(false);
+                    feedback.textContent=error.code==='duplicate_rule_name'?_('Правило с таким названием уже существует.'):error.message;
+                    feedback.hidden=false;
+                    if(error.code==='policy_changed')root.refresh();
+                }
+            }
             const submit=E('button',{type:'button',class:'btn cbi-button-action',click:()=>{
                 if(busy()||submit.disabled||!open())return;
                 if(!name.value.trim()){name.focus();return;}
-                if(display.matchingName(groups,name.value)){
+                const others=item?groups.filter(group=>!group.sources.some(source=>source.id===item.id)):groups;
+                if(name.value.trim()!==originalName && display.matchingName(others,name.value)){
                     feedback.textContent=_('Правило с таким названием уже существует.');
                     feedback.hidden=false;
                     name.focus();
                     return;
                 }
+                if(item)return saveExisting();
                 const id='list_'+Date.now().toString(16)+'_'+Math.floor(Math.random()*0xffffff).toString(16);
-                const args={id,label:name.value.trim(),collection:collection.value.trim()||'Custom',
+                const args={id,label:name.value.trim(),collection:categoryValue(),
                     field:'mixed',text:addressText(area.value)};
                 if(icon.data)args.icon=icon.data;
                 feedback.hidden=true;
@@ -626,19 +675,23 @@ return baseclass.extend({
                     feedback.textContent=String(error.message||error);
                     feedback.hidden=false;
                 });
-            }},_('Добавить'));
-            feedback.hidden=true;
-            name.addEventListener('input',()=>{feedback.hidden=true;});
-            ui.showModal(_('Добавить правило'),[E('label',{class:'kedrtm-field'},[_('Название'),name]),
-                E('label',{class:'kedrtm-field'},[_('Коллекция'),collection]),collections,
+            }},item?_('Сохранить'):_('Добавить'));
+            updateSubmit();
+            name.addEventListener('input',updateSubmit);
+            collection.addEventListener('input',updateSubmit);
+            ui.showModal(item?_('Изменить правило'):_('Добавить правило'),[E('label',{class:'kedrtm-field'},[_('Название'),name]),
+                E('label',{class:'kedrtm-field'},[_('Категория'),collection]),suggestions,
                 icon.node,
-                E('label',{class:'kedrtm-field'},[_('Адреса'),area]),progress,feedback,
-                E('div',{class:'right'},[cancel,' ',submit])]);
+                ...(area?[E('label',{class:'kedrtm-field'},[_('Адреса'),area])]:[]),progress,feedback,
+                E('div',{class:'right kedrtm-form-actions'},[cancel,submit])]);
         }
+        const editDetails=E('button',{class:'btn',type:'button','data-edit':'true','data-rule-edit':'true',
+            'aria-label':_('Изменить правило'),click:()=>{if(isCustomRule())ruleDialog(selectedItem());}},_('Изменить'));
         const iconLabel=_('Изменить иконку');
         const editIcon=E('button',{class:'btn kedrtm-rule-icon-button',type:'button','data-edit':'true','data-rule-icon':'true',
             title:iconLabel,'aria-label':iconLabel,click:()=>{
             if(!chosen||busy())return;
+            if(isCustomRule())return ruleDialog(selectedItem());
             const item=display.primary(chosen);
             icons.edit('rule',item,sha=>{
                 if(sha)item.icon_sha256=sha;
@@ -653,7 +706,7 @@ return baseclass.extend({
             if(category.value===geoipFilter && !geoipSelected)selectGeoip();
             else drawResults();
         });
-        sources.addEventListener('change',()=>{onRuleChange?.(root);operation.replaceChildren();showSync();openCached();});
+        sources.addEventListener('change',()=>{onRuleChange?.(root);operation.replaceChildren();drawHeading();showSync();openCached();});
         const addLabel=_('Добавить правило');
         const addRule=E('button',{class:'btn cbi-button-action',type:'button','data-edit':'true',
             title:addLabel,'aria-label':addLabel,click:create},_('Добавить'));
@@ -671,8 +724,9 @@ return baseclass.extend({
         }).observe(root);
         root.refresh=()=>{
             refreshSync();
+            const request=++refreshRequest;
             inventory().then(jobs.checked).then(fresh=>{
-                if(!root.isConnected||busy())return;
+                if(!root.isConnected||busy()||request!==refreshRequest)return;
                 model=fresh;
                 syncButton.disabled=busy() || !model.revision;
                 choices(selection());

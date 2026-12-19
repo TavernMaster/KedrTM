@@ -3,6 +3,7 @@ mod icons;
 mod initial;
 pub(super) mod methods;
 mod routing;
+mod rule_details;
 pub(super) mod rules;
 
 use super::{
@@ -79,6 +80,8 @@ pub(super) fn list() -> Value {
     schema["icon_favicon"] = json!({"url":"String"});
     schema["icon_save"] =
         json!({"target":"String","id":"String","sha256":"String","data":"String"});
+    schema["rule_details_save"] = json!({"id":"String","revision":"String","label":"String",
+        "collection":"String","icon":"String"});
     schema
 }
 
@@ -97,6 +100,7 @@ pub(super) fn rpc(
                 | "policy_save"
                 | "method_save"
                 | "icon_save"
+                | "rule_details_save"
                 | "method_action"
                 | "module_action"
                 | "update_install"
@@ -156,6 +160,7 @@ fn request(settings: &Settings, config: &Path, method: &str, raw: &[u8]) -> io::
         return modules::rpc(settings, config, method, &arguments);
     }
     match method {
+        "rule_details_save" => return rule_details::save(settings, &arguments),
         "icon_favicon" if arguments.len() == 1 => {
             return icons::favicon::read(field(&arguments, "url")?);
         }
@@ -441,6 +446,14 @@ fn read_policy(
         })
         .transpose()?;
     let icons = icons::Icons::load(settings).unwrap_or_default();
+    for (row, view) in document["catalogs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(result["catalogs"].as_array_mut().unwrap())
+    {
+        icons.details.project(row, view);
+    }
     let runtime = method_states(
         settings,
         document,

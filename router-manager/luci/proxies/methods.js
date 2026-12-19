@@ -6,7 +6,7 @@
 'require routermanager.method_editor_v34 as editor';
 'require routermanager.own_distribution_v118 as routingPage';
 'require routermanager.proxy_card_v24 as proxyCard';
-'require routermanager.rule_icons_v12 as icons';
+'require routermanager.rule_icons_v13 as icons';
 'require routermanager.core_proxy_fields_v3 as coreProxy';
 
 const read = rpc.declare({ nobatch: true, object: 'luci.kedrtm', method: 'read' });

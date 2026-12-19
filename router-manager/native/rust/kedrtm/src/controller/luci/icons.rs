@@ -1,6 +1,6 @@
 pub(super) mod favicon;
 
-use super::{Settings, field, generation};
+use super::{Settings, field, generation, rule_details::RuleDetails};
 use crate::{catalog::storage, policy, transport::profiles::invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -17,7 +17,7 @@ pub(super) enum Target {
 }
 
 impl Target {
-    fn row<'a>(self, document: &'a Value, id: &str) -> io::Result<&'a Value> {
+    pub(super) fn row<'a>(self, document: &'a Value, id: &str) -> io::Result<&'a Value> {
         if !policy::valid_id(id) {
             return Err(invalid("Invalid icon target"));
         }
@@ -46,21 +46,30 @@ impl Target {
 pub(super) struct Icons {
     rules: Overrides,
     proxies: Overrides,
+    #[serde(skip)]
+    pub(super) details: RuleDetails,
 }
 
 impl Icons {
     pub fn load(settings: &Settings) -> io::Result<Self> {
         let path = settings.policy.with_file_name("icons.json");
-        match policy::read_regular(&path, LIMIT) {
-            Ok(raw) => serde_json::from_slice(&raw).map_err(|_| invalid("Invalid saved icons")),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error),
-        }
+        let mut icons: Self = match policy::read_regular(&path, LIMIT) {
+            Ok(raw) => serde_json::from_slice(&raw).map_err(|_| invalid("Invalid saved icons"))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::default(),
+            Err(error) => return Err(error),
+        };
+        icons.details = RuleDetails::load(settings)?;
+        Ok(icons)
     }
 
     fn effective<'a>(&'a self, target: Target, row: &'a Value) -> Option<&'a str> {
         let entries = match target {
-            Target::Rule => &self.rules,
+            Target::Rule => {
+                if let Some(icon) = self.details.icon(row) {
+                    return (!icon.is_empty()).then_some(icon);
+                }
+                &self.rules
+            }
             Target::Proxy => &self.proxies,
         };
         entries
@@ -126,6 +135,9 @@ pub(super) fn save(settings: &Settings, arguments: &Map<String, Value>) -> io::R
         return Err(invalid("Icon changed; reload before saving"));
     }
     if current != data {
+        if matches!(target, Target::Rule) && icons.details.set_icon(settings, row, supplied)? {
+            return Ok(json!({"saved":true,"sha256":data.map(hash)}));
+        }
         let entries = match target {
             Target::Rule => &mut icons.rules,
             Target::Proxy => &mut icons.proxies,

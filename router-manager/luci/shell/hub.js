@@ -4,7 +4,7 @@
 'require ui';
 'require routermanager.operation_v4 as operation';
 'require routermanager.methods_v146 as methods';
-'require routermanager.own_catalog_v52 as ownCatalog';
+'require routermanager.own_catalog_v53 as ownCatalog';
 'require routermanager.dns_settings_v16 as dnsSettings';
 /* @kedrtm-module-import */
 'require routermanager.vpn_v19 as vpn';
@@ -255,8 +255,8 @@ return view.extend({
     },
     render: function(data) {
         document.body.classList.add('kedrtm-page');
-        const href = typeof L.resource === 'function' ? L.resource('routermanager/kedrtm_v97.css')
-            : '/luci-static/resources/routermanager/kedrtm_v97.css';
+        const href = typeof L.resource === 'function' ? L.resource('routermanager/kedrtm_v98.css')
+            : '/luci-static/resources/routermanager/kedrtm_v98.css';
         const style=document.querySelector('link[data-kedrtm-style]');
         if (!style) {
             document.head.appendChild(E('link', { rel: 'stylesheet', href: href, 'data-kedrtm-style': 'true' }));

@@ -228,8 +228,9 @@ let ws, session;
         {width,height,deviceScaleFactor:1,mobile:width<600})};
     const icons = await require('./qa-icon-feedback.cjs')(tools);
     const rules = await require('./qa-rule-tools.cjs')(tools);
+    const details = await require('./qa-rule-details.cjs')(tools);
     if (errors.length) throw Error(JSON.stringify(errors));
-    console.log(JSON.stringify({icons, rules, errors}));
+    console.log(JSON.stringify({icons, rules, details, errors}));
     return;
   }
   if (routeRedrawTest || uxResponseTest) {

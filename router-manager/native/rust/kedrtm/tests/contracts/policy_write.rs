@@ -335,6 +335,96 @@ fn adds_replaces_and_resets_icons_independently_of_routing() {
 }
 
 #[test]
+fn edits_user_rule_details_together_without_touching_routes() {
+    const ICON: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
+    let work = tempfile::tempdir().unwrap();
+    let file = work.path().join("policy.json");
+    let settings = write_controller(work.path(), &file);
+    let mut policy = sample();
+    policy["catalogs"][0]["label"] = json!("Protected");
+    policy["catalogs"][1]["user_created"] = json!(true);
+    policy["catalogs"][1]["label"] = json!("Original");
+    policy["catalogs"][1]["collection"] = json!("Custom");
+    let original = payload(&policy);
+    fs::write(&file, &original).unwrap();
+    let rpc = |method: &str, request: Value| {
+        unframed(
+            command("luci-rpc").arg(&settings).args(["call", method]),
+            &[request],
+        )
+    };
+    let read = || {
+        rpc("routing_read", json!({}))["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "service")
+            .unwrap()
+            .clone()
+    };
+    let before = read();
+    let save = |changes: Value| {
+        let mut args = json!({"id":"service","revision":before["details_revision"],
+            "label":"  Новое имя  ","collection":"  Видео  ","icon":ICON});
+        args.as_object_mut()
+            .unwrap()
+            .extend(changes.as_object().unwrap().clone());
+        rpc("rule_details_save", args)
+    };
+    for bad in [
+        json!({"id":"local"}),
+        json!({"label":" "}),
+        json!({"label":"a".repeat(120)}),
+        json!({"collection":"a".repeat(65)}),
+        json!({"collection":" "}),
+        json!({"icon":"not-png"}),
+        json!({"path":"/tmp/ignored"}),
+    ] {
+        assert!(save(bad)["error"].is_string());
+    }
+    assert_eq!(
+        save(json!({"label":"PROTECTED"}))["error"],
+        "duplicate_rule_name"
+    );
+    assert_eq!(read(), before);
+    let saved = save(json!({}));
+    assert_eq!(saved["saved"], true, "{saved}");
+    let after = read();
+    assert_eq!(after["label"], "Новое имя");
+    assert_eq!(after["collection"], "Видео");
+    assert_eq!(after["icon_sha256"], sha(ICON.as_bytes()));
+    assert_eq!(after["details_revision"], saved["rule"]["details_revision"]);
+    assert!(after.get("icon").is_none());
+    for key in [
+        "tcp",
+        "udp",
+        "id",
+        "routing_revision",
+        "ownership_scope",
+        "fakeip",
+    ] {
+        assert_eq!(before[key], after[key]);
+    }
+    assert_eq!(
+        rpc("read", json!({}))["catalogs"][1]["label"],
+        after["label"]
+    );
+    assert_eq!(save(json!({"icon":""}))["error"], "policy_changed");
+    let moved = rpc(
+        "rule_details_save",
+        json!({"id":"service","revision":after["details_revision"],
+        "label":after["label"],"collection":"Streaming"}),
+    );
+    assert_eq!(moved["rule"]["icon_sha256"], after["icon_sha256"]);
+    assert_eq!(read()["collection"], "Streaming");
+    let reset = save(json!({"revision":moved["rule"]["details_revision"], "icon":""}));
+    assert_eq!(reset["saved"], true);
+    assert!(read().get("icon_sha256").is_none());
+    assert!(is_private(&work.path().join("rule-details.json")));
+    assert_eq!(fs::read(&file).unwrap(), original);
+}
+
+#[test]
 fn saves_catalog_fakeip_without_changing_assignments_and_rejects_stale_toggles() {
     let work = tempfile::tempdir().unwrap();
     let root = work.path();

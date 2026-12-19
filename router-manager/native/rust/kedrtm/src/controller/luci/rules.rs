@@ -1,11 +1,10 @@
-use super::{field, json_argument};
+use super::{field, json_argument, rule_details::RuleDetails};
 use crate::{
     catalog::{self, PolicySource},
     controller::{Settings, generation},
     policy, routing,
     transport::profiles::invalid,
 };
-use icu_normalizer::ComposingNormalizer;
 use serde_json::{Map, Value, json};
 use std::io;
 
@@ -113,8 +112,15 @@ pub(super) fn rpc(
         }
         result => result?,
     };
+    let view = |rules| -> io::Result<Value> {
+        let mut view = current.view(rules)?;
+        if super::rule_details::custom(current.entry) {
+            RuleDetails::load(settings)?.project(current.entry, &mut view);
+        }
+        Ok(view)
+    };
     match method {
-        "rule_read" if arguments.len() == 1 => current.view(&current.source.effective),
+        "rule_read" if arguments.len() == 1 => view(&current.source.effective),
         "rule_preview" | "rule_path_preview" if arguments.len() == 6 => {
             if !current.accepts_revision(field(arguments, "revision")?) {
                 return Err(invalid("Catalog changed; reload before editing"));
@@ -127,7 +133,7 @@ pub(super) fn rpc(
             if field(arguments, "operation")? == "user_addresses" {
                 return Ok(json!({"policy_revision":revision,"saved":false,"activated":false}));
             }
-            let mut response = current.view(&candidate)?;
+            let mut response = view(&candidate)?;
             response["base_revision"] = json!(current.revision);
             response["saved"] = json!(false);
             response["activated"] = json!(false);
@@ -231,26 +237,12 @@ pub(in crate::controller) fn change_policy(
             return Ok(());
         }
         "rule_create" => {
-            let normalizer = ComposingNormalizer::new_nfc();
-            let label = normalizer
-                .normalize(field(input, "label")?.trim())
-                .into_owned();
-            let normalized = label.to_lowercase();
-            let rules = policy["catalogs"].as_array().unwrap();
-            if rules.iter().any(|row| {
-                row["id"] == id
-                    || row["label"]
-                        .as_str()
-                        .is_some_and(|text| normalizer.normalize(text).to_lowercase() == normalized)
-            }) {
-                return Err(invalid("duplicate_rule_name"));
-            }
-            if label.is_empty()
-                || label.chars().count() > 119
-                || label.chars().any(char::is_control)
-            {
-                return Err(invalid("Invalid rule label"));
-            }
+            let label = RuleDetails::load(settings)?.checked_label(
+                policy,
+                id,
+                field(input, "label")?,
+                true,
+            )?;
             let collection = input
                 .get("collection")
                 .and_then(Value::as_str)

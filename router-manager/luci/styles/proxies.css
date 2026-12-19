@@ -21,8 +21,14 @@
 .kedrtm .kedrtm-method-heading h4{display:grid;grid-template-columns:20px minmax(0,1fr) 8px;align-items:center;gap:7px;margin:0 0 4px;line-height:1.25;overflow-wrap:anywhere}
 .kedrtm .kedrtm-proxy-icon-button{display:grid;place-items:center;cursor:pointer;width:26px;height:26px;margin:-3px;padding:0;border:0;border-radius:6px;background:transparent;color:inherit}
 .kedrtm .kedrtm-proxy-icon-button:hover:enabled{background:var(--k-hover);outline:1px solid var(--k-line)}
-.kedrtm-page .modal .kedrtm-favicon{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px}
-.kedrtm-page .modal .kedrtm-favicon input{flex:1 1 200px;min-width:0}
+.kedrtm-page .modal .kedrtm-favicon{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;margin:0 0 12px}
+.kedrtm-page .modal .kedrtm-favicon .kedrtm-field{flex:1 1 250px;margin:0}
+.kedrtm-page .modal .kedrtm-favicon .btn{min-height:38px;margin:0}
+@media(max-width:480px){
+ .kedrtm-page .modal .kedrtm-favicon .btn{width:100%}
+ /* LuCI forces 16px on mobile inputs, including the native file chooser. */
+ .kedrtm-page .modal .kedrtm-field input[data-icon-file]{font-size:12px!important;padding-inline:6px}
+}
 .kedrtm-method-heading a{color:inherit;text-decoration:none}
 .kedrtm-method-heading a:hover,.kedrtm-method-heading a:focus-visible{text-decoration:underline}
 .kedrtm-method-heading .kedrtm-probe-dot{width:8px;height:8px}

@@ -189,9 +189,9 @@ function picker({initial, fallback, canReset = false, onChange} = {}) {
     const loading = E('progress', {'aria-label': _('Загрузка иконки'), hidden: true});
     const feedback = E('p', {class: 'alert-message warning', role: 'status', hidden: true});
     const site = E('input', {type: 'text', inputmode: 'url', maxlength: 2048, autocomplete: 'off',
-        placeholder: 'https://example.com', 'data-icon-site': 'true', 'aria-label': _('Адрес сайта')});
+        placeholder: 'https://example.com', 'data-icon-site': 'true'});
     const download = E('button', {class: 'btn', type: 'button', 'data-icon-fetch': 'true', disabled: true,
-        click: () => load(() => readSite(site.value.trim()))}, _('Загрузить favicon'));
+        click: () => load(() => readSite(site.value.trim()))}, _('Загрузить'));
     let data, ready = true, generation = 0;
     const reset = E('button', {type: 'button', class: 'btn', 'data-icon-reset': 'true',
         click: () => {
@@ -254,7 +254,9 @@ function picker({initial, fallback, canReset = false, onChange} = {}) {
     const node = E('div', {}, [
         E('label', {class: 'kedrtm-field'}, [E('span', {class: 'kedrtm-rule-title'},
             [current, _('Иконка (SVG, WebP или PNG)')]), file]),
-        E('div', {class: 'kedrtm-favicon'}, [site, download]), reset, loading, feedback
+        E('div', {class: 'kedrtm-favicon'}, [
+            E('label', {class: 'kedrtm-field'}, [_('Ссылка на картинку или сайт (favicon)'), site]), download
+        ]), reset, loading, feedback
     ]);
     return {node, get ready() { return ready; }, get data() { return data; }};
 }

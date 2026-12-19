@@ -6,7 +6,7 @@
 'require routermanager.jobs_v16 as jobs';
 'require routermanager.activation_v12 as activation';
 'require routermanager.catalog_display_v6 as display';
-'require routermanager.rule_icons_v12 as icons';
+'require routermanager.rule_icons_v13 as icons';
 'require routermanager.proxy_card_v24 as proxyCard';
 'require routermanager.benchmark_v21 as benchmark';
 
