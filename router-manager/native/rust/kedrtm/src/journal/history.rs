@@ -165,12 +165,13 @@ impl History {
         !self.rows.is_empty() || !self.dns.is_empty()
     }
 
-    pub fn query(&self, options: &Options) -> Value {
+    pub fn query(&self, options: &Options, inventory: Option<&super::Inventory>) -> Value {
         options.response(
             self.rows.values(),
             self.dns.values(),
             self.names.values(),
             &self.health,
+            inventory,
             now(),
         )
     }
@@ -420,7 +421,9 @@ impl History {
                 let destination = row.tuple.destination_ip.parse::<IpAddr>().ok();
                 (row.route, row.kind) = match destination {
                     Some(address) if is_local(address) => ("LAN".to_owned(), "lan".to_owned()),
-                    Some(_) if self.health.api => ("KedrTM".to_owned(), "unknown".to_owned()),
+                    Some(_) if self.health.api || !native_available => {
+                        (String::new(), "unknown".to_owned())
+                    }
                     _ => ("DIRECT".to_owned(), "direct".to_owned()),
                 };
             }
@@ -435,9 +438,8 @@ impl History {
             {
                 continue;
             }
-            let (route, kind) = routing.map_or(("KedrTM", "unknown"), |routing| {
-                routing.kernel(&event.tuple)
-            });
+            let (route, kind) =
+                routing.map_or(("", "unknown"), |routing| routing.kernel(&event.tuple));
             fresh.insert(
                 key.clone(),
                 Connection {

@@ -138,7 +138,7 @@ fn stored_proxy_modes_are_converted_without_invalidating_the_original_revision()
 }
 
 #[test]
-fn journal_append_preserves_addresses_and_rejects_stale_previews() {
+fn journal_edits_and_pins_preserve_sources_and_reject_stale_previews() {
     let work = tempfile::tempdir().unwrap();
     let file = work.path().join("policy.json");
     let settings = write_controller(work.path(), &file);
@@ -197,6 +197,42 @@ fn journal_append_preserves_addresses_and_rejects_stale_previews() {
     assert!(rpc("rule_preview", edit)["error"].is_string());
     let current: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     assert_eq!(current["assignments"], policy["assignments"]);
+
+    let other = "list_other";
+    save(
+        "rule_create",
+        &json!({"id":other,"label":"Other","field":"mixed","text":"other.example"}),
+        &read()["policy_revision"],
+        "c",
+    );
+    let before = fs::read(&file).unwrap();
+    let original = read()["user_rules"].clone();
+    let address = "192.0.2.7";
+    let pin = |owner: &str, clear: bool, token: &str| {
+        save(
+            "rule_pin",
+            &json!({"id":owner,"address":address,"clear":clear}),
+            &read()["policy_revision"],
+            token,
+        );
+        assert_eq!(read()["user_rules"], original);
+    };
+    pin(other, false, "d");
+    let other_rule = || rpc("rule_read", json!({"id":other}));
+    assert_eq!(other_rule()["journal_addresses"], json!([address]));
+    let inventory = rpc("routing_read", json!({}));
+    assert!(
+        inventory["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| { row["id"] == other && row["journal_addresses"] == json!([address]) })
+    );
+    pin(id, false, "e");
+    assert_eq!(read()["journal_addresses"], json!([address]));
+    assert!(other_rule().get("journal_addresses").is_none());
+    pin(id, true, "f");
+    assert_eq!(fs::read(&file).unwrap(), before);
 }
 
 #[test]

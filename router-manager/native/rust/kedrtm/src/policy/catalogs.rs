@@ -8,9 +8,10 @@ use std::path::Path;
 
 pub(super) fn validate(rows: &[Value]) -> Result<HashSet<&str>, &'static str> {
     let mut catalog_ids = HashSet::new();
+    let mut pinned = HashSet::new();
     for value in rows {
         let row = value.as_object().filter(|row| {
-            fields(row, "id label collection distribution_hidden path url format fakeip download_method update_interval ownership_scope user_created icon")
+            fields(row, "id label collection distribution_hidden path url format fakeip download_method update_interval ownership_scope user_created icon journal_addresses")
         }).ok_or("Invalid catalog fields")?;
         check_flag(row, "user_created", "Invalid catalog origin")?;
         check_flag(row, "distribution_hidden", "Invalid rule visibility")?;
@@ -27,6 +28,21 @@ pub(super) fn validate(rows: &[Value]) -> Result<HashSet<&str>, &'static str> {
             return Err("Invalid rule collection");
         }
         let id = text(row, "id");
+        if let Some(addresses) = row.get("journal_addresses") {
+            let addresses = addresses
+                .as_array()
+                .filter(|items| !items.is_empty())
+                .ok_or("Invalid journal addresses")?;
+            if crate::catalog::geoip::country(id).is_some() {
+                return Err("Cannot pin an address to a GeoIP rule");
+            }
+            for value in addresses {
+                let address = value.as_str().ok_or("Invalid journal address")?;
+                if !valid_journal_address(address) || !pinned.insert(address) {
+                    return Err("Invalid or duplicate journal address");
+                }
+            }
+        }
         if !valid_id(id) {
             return Err("Invalid policy identifier");
         }
@@ -62,6 +78,25 @@ pub(super) fn validate(rows: &[Value]) -> Result<HashSet<&str>, &'static str> {
         }
     }
     Ok(catalog_ids)
+}
+
+// Exact domains use the editor's '=' notation. A bare domain includes subdomains.
+pub(crate) fn valid_journal_address(address: &str) -> bool {
+    if let Ok(ip) = address.parse::<std::net::IpAddr>() {
+        return ip.to_string() == address
+            && !matches!(ip, std::net::IpAddr::V4(v4) if matches!(v4.octets(), [198, 18 | 19, ..]));
+    }
+    let host = address.strip_prefix('=').unwrap_or(address);
+    host.len() <= 253
+        && host.parse::<std::net::IpAddr>().is_err()
+        && host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        })
 }
 
 pub(crate) fn validate_icon(icon: &Value) -> Result<(), &'static str> {

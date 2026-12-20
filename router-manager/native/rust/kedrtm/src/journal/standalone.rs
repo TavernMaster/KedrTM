@@ -121,6 +121,7 @@ pub(crate) fn run(args: &[OsString]) -> io::Result<()> {
         &policy,
         |_| Ok(None),
         controller::journal_device_hints,
+        |_| super::Inventory::default(),
     )
 }
 

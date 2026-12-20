@@ -234,6 +234,7 @@ pub fn journal_run(file: &Path) -> io::Result<()> {
         &settings.policy,
         |cursor| core_journal(&settings, &file, cursor),
         journal_device_hints,
+        luci::journal_inventory(&settings),
     )
 }
 

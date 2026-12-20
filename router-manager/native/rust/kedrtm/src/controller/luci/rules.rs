@@ -78,6 +78,9 @@ impl<'a> Current<'a> {
             "ownership_scope_explicit":self.entry.get("ownership_scope").is_some(),
             "scope_revision":scope_revision(self.entry),
         });
+        if let Some(addresses) = self.entry.get("journal_addresses") {
+            response["journal_addresses"] = addresses.clone();
+        }
         if source != *rules {
             response["source_ruleset"] = source;
         }
@@ -175,6 +178,7 @@ pub(in crate::controller) fn verify_job(action: &str, args: &Value) -> io::Resul
         "rule_edit_path" => "id revision operation field value rule_path",
         "rule_refresh" => "id revision",
         "rule_merge" => "id expected",
+        "rule_pin" => "id address clear",
         "rule_scope" => "id scope expected",
         _ => return Err(invalid("Invalid rule action")),
     };
@@ -186,6 +190,12 @@ pub(in crate::controller) fn verify_job(action: &str, args: &Value) -> io::Resul
     }
     if let Some(icon) = input.get("icon") {
         policy::validate_rule_icon(icon).map_err(invalid)?;
+    }
+    if action == "rule_pin"
+        && (!policy::valid_journal_address(field(input, "address")?)
+            || !input.get("clear").is_some_and(Value::is_boolean))
+    {
+        return Err(invalid("Invalid journal address selection"));
     }
     if let Some(expected) = input.get("expected")
         && !expected.as_str().is_some_and(catalog::storage::hash)
@@ -207,6 +217,36 @@ pub(in crate::controller) fn change_policy(
     let id = input["id"].as_str().unwrap();
     let root = settings.policy.with_file_name("catalogs");
     match action {
+        "rule_pin" => {
+            let address = field(input, "address")?;
+            let clear = input["clear"] == true;
+            policy_entry(policy, id)?;
+            // A single locked policy commit moves ownership. Never edit downloaded lists.
+            for entry in policy["catalogs"].as_array_mut().unwrap() {
+                let target = entry["id"] == id;
+                if let Some(items) = entry
+                    .get_mut("journal_addresses")
+                    .and_then(Value::as_array_mut)
+                {
+                    if clear && !target && items.iter().any(|item| item == address) {
+                        return Err(invalid("policy_changed"));
+                    }
+                    items.retain(|item| item != address);
+                    if items.is_empty() {
+                        entry.as_object_mut().unwrap().remove("journal_addresses");
+                    }
+                }
+            }
+            if !clear {
+                let target = policy_entry(policy, id)?.as_object_mut().unwrap();
+                target
+                    .entry("journal_addresses")
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!(address));
+            }
+        }
         "rule_merge" => catalog::merge::merge(
             &root,
             &settings.assets,
@@ -363,7 +403,10 @@ fn update_inventory(settings: &Settings, document: &mut Value) -> io::Result<()>
         .collect::<std::collections::HashSet<_>>();
     document["catalogs"].as_array_mut().unwrap().retain(|row| {
         let id = row["id"].as_str().unwrap();
-        !retired.contains(id) || used.contains(id) || row.get("icon").is_some()
+        !retired.contains(id)
+            || used.contains(id)
+            || row.get("icon").is_some()
+            || row.get("journal_addresses").is_some()
     });
     let Some(default) = inventory["catalogs"]
         .as_array()

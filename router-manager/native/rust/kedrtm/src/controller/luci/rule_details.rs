@@ -27,6 +27,32 @@ pub(super) fn custom(row: &Value) -> bool {
     row["user_created"] == true || row["id"].as_str().is_some_and(|id| id.starts_with("list_"))
 }
 
+// Fetching icons on every journal sample would be expensive. The details
+// file is replaced atomically. Cache only the small set of display names.
+pub(in crate::controller) fn journal_inventory(
+    settings: &Settings,
+) -> impl FnMut(&Value) -> crate::journal::Inventory + '_ {
+    use std::os::unix::fs::MetadataExt;
+    let path = settings.policy.with_file_name(FILE);
+    let mut previous = None;
+    let mut labels = BTreeMap::new();
+    move |document| {
+        let stamp = std::fs::symlink_metadata(&path)
+            .ok()
+            .map(|stat| (stat.ino(), stat.mtime(), stat.mtime_nsec()));
+        if stamp != previous {
+            labels = RuleDetails::load(settings)
+                .unwrap_or_default()
+                .0
+                .into_iter()
+                .map(|(id, details)| (id, details.label))
+                .collect();
+            previous = stamp;
+        }
+        crate::journal::Inventory::new(document, &labels)
+    }
+}
+
 impl RuleDetails {
     pub fn load(settings: &Settings) -> io::Result<Self> {
         match policy::read_regular(&settings.policy.with_file_name(FILE), LIMIT) {

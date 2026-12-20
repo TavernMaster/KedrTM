@@ -7,6 +7,115 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 
+// Keep the original tags for diagnostics and per-source probe filters. Normalize
+// the public names at read time so retained history uses the same service groups.
+fn service_name(name: &str) -> &str {
+    match name.strip_prefix("catalog-").unwrap_or(name) {
+        "youtube"
+        | "YouTube"
+        | "Community / youtube"
+        | "Streaming / YouTube"
+        | "youtube_zapret_local_domains_ruleset"
+        | "youtube_zapret_user_domains_ruleset" => "YouTube",
+        "discord"
+        | "Discord"
+        | "Community / discord"
+        | "Messaging / Discord"
+        | "discord_zapret_local_domains_ruleset"
+        | "discord_zapret_user_domains_ruleset" => "Discord",
+        _ => name,
+    }
+}
+
+// Resolve the IDs reported by the core against today's policy, including for
+// restored history. A conntrack-only observation cannot identify a proxy.
+#[derive(Default)]
+pub(crate) struct Inventory {
+    methods: BTreeMap<String, String>,
+    rules: BTreeMap<String, String>,
+}
+
+impl Inventory {
+    pub(crate) fn new(document: &Value, labels: &BTreeMap<String, String>) -> Self {
+        let mut current = Self::default();
+        for method in document["methods"].as_array().into_iter().flatten() {
+            let id = method["id"].as_str().unwrap();
+            let name = method["label"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id);
+            current.methods.insert(format!("method-{id}"), name.into());
+        }
+        for rule in document["catalogs"].as_array().into_iter().flatten() {
+            let id = rule["id"].as_str().unwrap();
+            let name = labels
+                .get(id)
+                .map(String::as_str)
+                .or_else(|| rule["label"].as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id);
+            let name = match service_name(id) {
+                "YouTube" => "YouTube",
+                "Discord" => "Discord",
+                _ => name,
+            };
+            current.rules.insert(format!("catalog-{id}"), name.into());
+        }
+        current
+    }
+
+    fn route(&self, row: &Connection) -> &str {
+        for chain in &row.chains {
+            let tag = chain.split("--dns-").next().unwrap();
+            match tag {
+                "direct" => return "DIRECT",
+                "method-reject" => return "REJECT",
+                _ => {}
+            }
+            if let Some(name) = self.methods.get(tag) {
+                return name;
+            }
+        }
+        match row.kind.as_str() {
+            "direct" if row.route == "DIRECT" => "DIRECT",
+            "lan" if row.route == "LAN" => "LAN",
+            _ => "",
+        }
+    }
+
+    fn project<'a>(&self, row: &'a Connection) -> std::borrow::Cow<'a, Connection> {
+        let route = self.route(row);
+        let mut projected = std::borrow::Cow::Borrowed(row);
+        if route != row.route || route.is_empty() && !row.interface.is_empty() {
+            let view = projected.to_mut();
+            view.route = route.to_owned();
+            if route.is_empty() {
+                view.interface.clear();
+            }
+        }
+        let mut names = Vec::new();
+        for tag in &row.collection_tags {
+            if let Some(label) = self.rules.get(tag)
+                && !names.contains(&label)
+            {
+                names.push(label);
+            }
+        }
+        if !names.iter().copied().eq(&row.collection_names)
+            || names.is_empty() && !row.collection.is_empty()
+            || names.len() == 1 && *names[0] != row.collection
+            || !row.collection_candidates.is_empty()
+        {
+            let view = projected.to_mut();
+            view.collection_names = names.into_iter().cloned().collect();
+            view.collection = view.collection_names.join(", ");
+            view.collection_candidates
+                .retain(|name| self.rules.values().any(|label| label == name));
+        }
+        projected
+    }
+}
+
 const OPTIONS_LIMIT: u64 = 128 << 10;
 const NUMERIC: &str = "time first_seen last_seen source_port destination_port download upload download_rate upload_rate latency";
 const TEXT: &str =
@@ -132,7 +241,13 @@ impl Options {
             "__defined__" if row.collection.is_empty() => return false,
             "__undefined__" if !row.collection.is_empty() => return false,
             "__defined__" | "__undefined__" | "" => (),
-            name if !row.collection_names.iter().any(|entry| entry == name) => return false,
+            name if !row
+                .collection_names
+                .iter()
+                .any(|entry| service_name(entry) == service_name(name)) =>
+            {
+                return false;
+            }
             _ => (),
         }
         let state = self.param("connection_state");
@@ -183,6 +298,7 @@ impl Options {
         dns: impl Iterator<Item = &'a Dns>,
         names: impl Iterator<Item = &'a String>,
         health: &Health,
+        inventory: Option<&Inventory>,
         now: f64,
     ) -> Value {
         let mut rows = Vec::new();
@@ -192,7 +308,9 @@ impl Options {
         let (mut active, mut direct, mut vpn, mut zapret, mut stored, mut dns_rows) =
             (0, 0, 0, 0, 0, 0);
         let (mut received, mut sent) = (0.0, 0.0);
-        for row in connections {
+        for recorded in connections {
+            let projected = inventory.map(|current| current.project(recorded));
+            let row = projected.as_deref().unwrap_or(recorded);
             stored += 1;
             if !row.route.is_empty() {
                 routes.insert(row.route.clone());
@@ -200,7 +318,12 @@ impl Options {
             if !row.device.is_empty() {
                 devices.insert(row.device.clone());
             }
-            collections.extend(row.collection_names.iter().cloned());
+            for name in &row.collection_names {
+                let name = service_name(name);
+                if !collections.contains(name) {
+                    collections.insert(name.to_owned());
+                }
+            }
             if row.active {
                 active += 1;
                 match row.kind.as_str() {
@@ -213,7 +336,26 @@ impl Options {
                 sent += row.upload_rate;
             }
             if !self.dns && self.connection(row, now) {
-                let data = json!(row);
+                let mut data = json!(row);
+                if !row.collection_names.is_empty() {
+                    let mut names = Vec::new();
+                    for name in &row.collection_names {
+                        let label = service_name(name);
+                        if !names.contains(&label) {
+                            names.push(label);
+                        }
+                    }
+                    data["collection"] = json!(names.join(", "));
+                    data["collection_names"] = json!(names);
+                }
+                if !row.collection_candidates.is_empty() {
+                    data["collection_candidates"] = json!(
+                        row.collection_candidates
+                            .iter()
+                            .map(|name| service_name(name))
+                            .collect::<BTreeSet<_>>()
+                    );
+                }
                 if self.lookup(&data) {
                     rows.push(data);
                 }
@@ -327,4 +469,122 @@ fn csv(rows: &[Value]) -> String {
         output.push_str("\r\n");
     }
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_history_uses_current_ids_and_hides_unknown_or_removed_routes() {
+        let doc = json!({"methods":[{"id":"vpn", "label":"Current proxy"}],
+            "catalogs":[{"id":"list_one","label":"Original rule"},
+                        {"id":"youtube_zapret_user_domains_ruleset","label":"Technical name"}]});
+        let current = Inventory::new(
+            &doc,
+            &BTreeMap::from([("list_one".into(), "Renamed".into())]),
+        );
+        let make = |route: &str, chain: &str, tag: &str| Connection {
+            route: route.into(),
+            chains: vec![chain.into()],
+            interface: "old".into(),
+            collection: "Old rule".into(),
+            collection_names: vec!["Old rule".into()],
+            collection_tags: vec![tag.into()],
+            active: true,
+            last_seen: 100.,
+            ..Connection::default()
+        };
+        let rows = [
+            make("Old proxy", "method-vpn", "catalog-list_one"),
+            make("KedrTM", "", ""),
+            make("Removed proxy", "method-deleted", "catalog-deleted"),
+            make(
+                "DIRECT",
+                "direct",
+                "catalog-youtube_zapret_user_domains_ruleset",
+            ),
+        ];
+        let query = |params: Value| {
+            let input = json!({"tab":"connections","params":params.to_string()});
+            Options::read(input.to_string().as_bytes())
+                .unwrap()
+                .response(
+                    rows.iter(),
+                    std::iter::empty(),
+                    std::iter::empty(),
+                    &Health::default(),
+                    Some(&current),
+                    101.,
+                )
+        };
+        let response = query(json!({}));
+        assert_eq!(response["routes"], json!(["Current proxy", "DIRECT"]));
+        assert_eq!(response["collections"], json!(["Renamed", "YouTube"]));
+        let renamed = query(json!({"route":"Current proxy","collection":"Renamed"}));
+        assert_eq!(renamed["total"], 1);
+        assert_eq!(renamed["rows"][0]["route"], "Current proxy");
+        assert_eq!(renamed["rows"][0]["collection"], "Renamed");
+        let blank = query(json!({"collection":"__undefined__"}));
+        assert_eq!(blank["total"], 2);
+        for row in blank["rows"].as_array().unwrap() {
+            assert_eq!(row["route"], "");
+            assert_eq!(row["interface"], "");
+            assert_eq!(row["collection"], "");
+        }
+        let csv = query(json!({"export":"csv"}));
+        let csv = csv["csv"].as_str().unwrap();
+        assert!(csv.contains("Renamed") && csv.contains("YouTube"));
+        assert!(!csv.contains("Old proxy") && !csv.contains("KedrTM"));
+        assert_eq!(rows[0].route, "Old proxy");
+    }
+
+    #[test]
+    fn historical_zapret_sources_share_the_service_filter_without_losing_tags() {
+        let mut rows = Vec::new();
+        for name in [
+            "Community / youtube",
+            "youtube_zapret_local_domains_ruleset",
+            "youtube_zapret_user_domains_ruleset",
+            "discord_zapret_local_domains_ruleset",
+            "Discord",
+        ] {
+            rows.push(Connection {
+                collection: name.into(),
+                collection_names: vec![name.into()],
+                collection_tags: vec![format!("catalog-{name}")],
+                active: true,
+                first_seen: 100.,
+                last_seen: 100.,
+                ..Connection::default()
+            });
+        }
+        for (filter, count) in [
+            ("YouTube", 3),
+            ("youtube_zapret_local_domains_ruleset", 3),
+            ("Discord", 2),
+        ] {
+            let query =
+                json!({"tab":"connections","params":json!({"collection":filter}).to_string()});
+            let opts = Options::read(query.to_string().as_bytes()).unwrap();
+            let response = opts.response(
+                rows.iter(),
+                std::iter::empty(),
+                std::iter::empty(),
+                &Health::default(),
+                None,
+                101.,
+            );
+            assert_eq!(response["collections"], json!(["Discord", "YouTube"]));
+            assert_eq!(response["total"], count);
+            assert!(
+                response["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|row| row["collection"] == service_name(filter)
+                        && !row["collection_tags"][0].is_null())
+            );
+        }
+    }
 }

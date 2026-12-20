@@ -3,6 +3,7 @@
 
 const families = {
     youtube: ['youtube', 'youtube_zapret_local_domains_ruleset', 'youtube_zapret_user_domains_ruleset'],
+    discord: ['discord', 'discord_zapret_local_domains_ruleset', 'discord_zapret_user_domains_ruleset'],
     telegram: ['telegram', 'catalog_telegram', 'telegram_capture_extra'],
     ...Object.fromEntries(['twitter', 'tiktok', 'roblox', 'cloudflare', 'digitalocean', 'hetzner', 'meta']
         .map(id => [id, [id, 'catalog_' + id]]))
@@ -23,6 +24,9 @@ const sourceNames = {
     youtube: _('Внешний список'),
     youtube_zapret_local_domains_ruleset: _('Локальный список Zapret'),
     youtube_zapret_user_domains_ruleset: _('Пользовательский список Zapret'),
+    discord: _('Основной список Discord'),
+    discord_zapret_local_domains_ruleset: _('Локальный список Zapret'),
+    discord_zapret_user_domains_ruleset: _('Пользовательский список Zapret'),
     telegram: _('Основной список Telegram'),
     telegram_capture_extra: _('Импорт правил перехвата Telegram')
 };
@@ -54,8 +58,9 @@ function group(items) {
         const id = canonical.get(item.id) || item.id;
         const caption = label(item), key = normalizedName(caption);
         const separator = caption.indexOf(' / ');
-        const collection = item.collection || (separator < 0 ? 'Custom' : caption.slice(0, separator));
-        const raw = item.collection ? (item.label || item.id).trim() : separator < 0 ? caption : caption.slice(separator + 3);
+        const customCollection = id !== 'youtube' && id !== 'discord' && item.collection;
+        const collection = customCollection || (separator < 0 ? 'Custom' : caption.slice(0, separator));
+        const raw = customCollection ? (item.label || item.id).trim() : separator < 0 ? caption : caption.slice(separator + 3);
         const name = ipText(raw);
         const title = name !== raw && caption.endsWith(raw) ? caption.slice(0, -raw.length) + name : caption;
         const group = rows.get(id) || labels.get(key) || {id, label: title, name,

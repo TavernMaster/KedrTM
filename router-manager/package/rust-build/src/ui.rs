@@ -18,9 +18,9 @@ const UI_MODULES: &[(&str, &[u32])] = &[
     ("proxies/method_editor.js", &[34]),
     ("proxies/methods.js", &[146]),
     ("proxies/proxy_card.js", &[24]),
-    ("rules/catalog_display.js", &[1, 6]),
+    ("rules/catalog_display.js", &[1, 6, 7]),
     ("rules/geoip.js", &[2]),
-    ("rules/own_catalog.js", &[54]),
+    ("rules/own_catalog.js", &[55]),
     ("rules/own_distribution.js", &[118]),
     ("shell/activation.js", &[12]),
     ("shell/jobs.js", &[16]),
@@ -72,7 +72,7 @@ pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
         stylesheet.push_str(&normalized_text(&luci.join("styles").join(source))?);
     }
     payload.add(
-        &format!("{RESOURCE}routermanager/kedrtm_v98.css"),
+        &format!("{RESOURCE}routermanager/kedrtm_v99.css"),
         stylesheet.into_bytes(),
         0o644,
     )?;

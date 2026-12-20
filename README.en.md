@@ -42,11 +42,19 @@ If the router's DNS returns only FakeIP addresses for a site, KedrTM
 automatically looks up its public IPv4 address using the DNS resolver
 for catalogs. Use the site's hostname in the URL.
 
-In the **Journal**, click **+** next to a connection or DNS query. To add
-another address from the same entry, open its details and click **+** next to
-the domain or IP. Temporary FakeIP addresses are excluded. Expand a category
-or use search, select a rule and click **Add**. Domains match exactly
-(`=example.com`) unless you select **Include subdomains**.
+In the **Journal**, click the name in the **Rule** column or **Choose rule**.
+Categories start collapsed. Expand one or search by name, then choose a rule
+and click **Apply**. To select a different address, open the row
+details and click the domain or IP. Temporary FakeIP addresses are excluded.
+Domains match exactly (`=example.com`) unless you select **Include subdomains**.
+
+For new connections a pinned rule with a configured route takes precedence
+over matching lists and subnets. The original lists stay intact. Click
+**Reset selection** to restore normal matching. You can also manage pins
+under **Pinned in the journal** in the rule editor. **Proxy** shows the
+actual route under the current proxy name. A dash means the proxy is unknown
+or has been removed. YouTube and Discord each include
+their Zapret lists under one rule name.
 
 Added addresses survive source updates. The rule editor hides `/32` and
 `/128` for individual IPv4 and IPv6 addresses and shows prefix lengths for

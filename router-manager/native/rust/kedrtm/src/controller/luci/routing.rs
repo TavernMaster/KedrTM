@@ -66,6 +66,7 @@ pub(super) fn project_with_icons(settings: &Settings, document: &Value, icons: &
                 "id",
                 "label",
                 "collection",
+                "journal_addresses",
                 "distribution_hidden",
                 "fakeip",
                 "format",
@@ -87,6 +88,7 @@ pub(super) fn project_with_icons(settings: &Settings, document: &Value, icons: &
             rank
         };
         if metadata.retired.contains(id)
+            && row.get("journal_addresses").is_none()
             && !selected.contains_key(&(id, "tcp"))
             && !selected.contains_key(&(id, "udp"))
             && view["icon_sha256"].is_null()

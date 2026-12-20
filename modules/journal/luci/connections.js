@@ -4,6 +4,13 @@
 'require request';
 'require routermanager.journal.app_v3 as panel';
 
+// L.resource() does not append the package version as L.require() does.
+function resource(path) {
+    const href = L.resource(path);
+    const version = L.env?.resource_version;
+    return version ? href + '?v=' + encodeURIComponent(version) : href;
+}
+
 const query = rpc.declare({
     object: 'luci.kedrtm-journal',
     method: 'query',
@@ -15,15 +22,12 @@ const probeStatus = rpc.declare({
 
 return baseclass.extend({
     load: function() {
-        return request.get(L.resource('routermanager/journal/dashboard_v1.html'));
+        return request.get(resource('routermanager/journal/dashboard_v1.html'));
     },
     stylesheet: function() {
-        // L.resource() does not append the package version as L.require() does.
-        const href = L.resource('routermanager/journal/style_v2.css');
-        const version = L.env?.resource_version;
-        return version ? href + '?v=' + encodeURIComponent(version) : href;
+        return resource('routermanager/journal/style_v2.css');
     },
-    render: function(response, initialFilter, decorateDestination) {
+    render: function(response, initialFilter, decorateRule) {
         const root = E('div', { 'class': 'router-panel' });
         root.innerHTML = response.text();
         const controls = root.querySelector('.panel-header .top-actions');
@@ -95,7 +99,7 @@ return baseclass.extend({
             };
         };
         requestAnimationFrame(function() {
-            panel.start(root, transport, controls, decorateDestination);
+            panel.start(root, transport, controls, decorateRule);
             started = true;
             if (filter) selectFailed();
         });

@@ -23,6 +23,14 @@ const FAMILIES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "discord",
+        &[
+            "discord",
+            "discord_zapret_local_domains_ruleset",
+            "discord_zapret_user_domains_ruleset",
+        ],
+    ),
+    (
         "catalog_category_ai_not_cn",
         &["catalog_category_ai_not_cn", "google_ai"],
     ),
@@ -88,8 +96,8 @@ impl<'a> Plan<'a> {
             // Only a chain that routes directly without additional options can do this.
             if !(canonical == VALORANT && applicable.iter().all(|row| paused_chain(row)))
                 && ids
-                .iter()
-                .any(|id| !applicable.iter().any(|row| row["catalog"] == *id))
+                    .iter()
+                    .any(|id| !applicable.iter().any(|row| row["catalog"] == *id))
             {
                 fields.insert("assignment_presence");
             }
@@ -242,6 +250,14 @@ pub(crate) fn merge(
         if let Some(value) = inherited.get(key) {
             replacement[key] = value.clone();
         }
+    }
+    let pins: Vec<_> = plan
+        .members
+        .iter()
+        .flat_map(|row| row["journal_addresses"].as_array().into_iter().flatten())
+        .collect();
+    if !pins.is_empty() {
+        replacement["journal_addresses"] = json!(pins);
     }
     if id == VALORANT {
         replacement["label"] = json!("Gaming / VALORANT и Riot Games");

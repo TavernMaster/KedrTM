@@ -4,6 +4,7 @@ mod initial;
 pub(super) mod methods;
 mod routing;
 mod rule_details;
+pub(super) use rule_details::journal_inventory;
 pub(super) mod rules;
 
 use super::{
@@ -165,7 +166,9 @@ fn request(settings: &Settings, config: &Path, method: &str, raw: &[u8]) -> io::
             return icons::favicon::read(settings, field(&arguments, "url")?);
         }
         "module_features" if arguments.is_empty() => return modules::availability(settings),
-        "update_status" if arguments.is_empty() => return update::rpc(settings, config, None, false),
+        "update_status" if arguments.is_empty() => {
+            return update::rpc(settings, config, None, false);
+        }
         "update_status" if arguments.len() == 1 => {
             let refresh = arguments
                 .get("refresh")

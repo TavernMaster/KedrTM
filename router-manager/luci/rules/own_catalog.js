@@ -4,7 +4,7 @@
 'require rpc';
 'require ui';
 'require routermanager.jobs_v16 as jobs';
-'require routermanager.catalog_display_v6 as display';
+'require routermanager.catalog_display_v7 as display';
 'require routermanager.proxy_card_v24 as proxyCard';
 'require routermanager.geoip_v2 as geoip';
 
@@ -77,18 +77,22 @@ async function checkAddresses(id, revision, value, model) {
     return {args, policyRevision:result.policy_revision, apply};
 }
 
+function journalIP(value) {
+    if (!addressLabel(value) || /^198\.(18|19)\./.test(value)) return;
+    try {
+        const host = new URL('http://' + (value.includes(':') ? '[' + value + ']' : value)).hostname;
+        return host.replace(/^\[|\]$/g, '');
+    } catch {}
+}
+
 function journalAddresses(row) {
     const choices = new Map();
     for (const raw of [row.host, row.destination_ip, ...(row.dns_names || []), ...(row.answers || [])]) {
         if (typeof raw !== 'string' || !raw || /[\s/]/.test(raw)) continue;
         const value = raw.toLowerCase().replace(/\.$/, '');
         if (addressLabel(value)) {
-            if (/^198\.(18|19)\./.test(value)) continue;
-            try {
-                const host = new URL('http://' + (value.includes(':') ? '[' + value + ']' : value)).hostname;
-                const ip = host.replace(/^\[|\]$/g, '');
-                choices.set(ip, ip);
-            } catch {}
+            const ip = journalIP(value);
+            if (ip) choices.set(ip, ip);
         } else if (value.length <= 253 && value.split('.').every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part))) {
             choices.set('=' + value, value);
         }
@@ -158,123 +162,184 @@ function sourceTitle(item) {
     return addressLabel(item.label || item.id) ? _('Локальный источник') : display.source(item);
 }
 
-function addFromJournal(address, label, getEditor) {
+function journalPins(groups) {
+    const pins = new Map();
+    for (const group of groups)
+        for (const item of group.sources)
+            for (const address of item.journal_addresses || [])
+                pins.set(address, {group, item, address});
+    return pins;
+}
+
+function journalOwner(pins, address) {
+    if (pins.has(address) || !address.startsWith('=')) return pins.get(address);
+    const labels = address.slice(1).split('.');
+    for (let i = 0; i < labels.length; i++) {
+        const match = pins.get(labels.slice(i).join('.'));
+        if (match) return match;
+    }
+}
+
+let currentPins = new Map();
+
+function refreshJournal(pins) {
+    currentPins = pins;
+    document.querySelectorAll('.kedrtm-journal-rule').forEach(button => button.refreshRule?.());
+}
+
+function journalSource(group) {
+    const primary = display.primary(group);
+    const assigned = item => item.tcp?.explicit || item.udp?.explicit;
+    return assigned(primary) ? primary : group.sources.find(assigned) || primary;
+}
+
+function chooseJournalRule(address, label, row, getEditor, editing) {
     const domain = address.startsWith('=');
-    const suffix = E('input', {type:'checkbox'});
+    const suffix = E('input', {type:'checkbox', change:update});
     const search = E('input', {type:'search', placeholder:_('Поиск правил'), 'aria-label':_('Поиск правил')});
     const results = E('ul', {class:'kedrtm-rule-results', 'data-journal-rule':'true', 'aria-label':_('Правила')});
-    const sources = E('fieldset', {class:'kedrtm-journal-sources', hidden:true});
-    const status = E('div', {role:'status'}, _('Загружаем правила…'));
-    const submit = E('button', {class:'btn cbi-button-action', type:'button', 'data-journal-save':'true', disabled:true, click:save}, _('Добавить'));
-    const cancel = E('button', {class:'btn', type:'button', click:ui.hideModal}, _('Отмена'));
+    const summary = E('small', {class:'kedrtm-journal-current'}, _('Загружаем правила…'));
+    const status = E('div', {role:'status'});
+    const submit = E('button', {class:'btn cbi-button-action', type:'button', 'data-journal-save':'true',
+        disabled:true, click:()=>save(false)}, _('Применить'));
+    const reset = E('button', {class:'btn', type:'button', 'data-journal-clear':'true',
+        hidden:true, click:()=>save(true)}, _('Сбросить выбор'));
+    const cancel = E('button', {class:'btn', type:'button', 'data-journal-cancel':'true', click:ui.hideModal}, _('Отмена'));
     const expanded = new Set();
-    let model, collections, selected, saving = false;
+    let model, collections, pins, current, selected, saving = false;
+    const value = () => domain && suffix.checked ? label : address;
+    const open = () => submit.isConnected && document.body.classList.contains('modal-overlay-active');
 
-    function select(group) {
-        selected = group;
-        submit.disabled = !group;
-        sources.replaceChildren();
-        sources.hidden = !group || group.sources.length < 2;
-        if (sources.hidden) return;
-        sources.append(E('legend', {}, _('Источник правила')), ...group.sources.map(item => {
-            const input = E('input', {type:'radio', name:'journal-source', value:item.id});
-            input.checked = item === display.primary(group);
-            return E('label', {}, [input, sourceTitle(item)]);
-        }));
+    function update() {
+        if (!pins) return;
+        const pinned = pins.get(value());
+        const source = selected && journalSource(selected);
+        reset.hidden = !pinned;
+        submit.disabled = !source || pinned?.item.id === source.id;
+        status.textContent = !source ? '' : !source.tcp?.explicit && !source.udp?.explicit
+            ? _('У правила нет назначенного прокси. Выбор начнёт действовать после настройки маршрута.')
+            : _('Для новых соединений выбранное правило получит приоритет. Исходные списки сохранятся.');
     }
 
     function filter() {
         if (!collections || saving) return;
         const terms = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-        if (selected && !terms.every(term => selected.index.includes(term))) select(null);
-        const pick = group => ruleEntry(group, selected === group, event => {
-            if (saving || selected === group) return;
+        if (selected && !terms.every(term => selected.index.includes(term))) selected = null;
+        const pick = group => ruleEntry(group, (selected || current) === group, event => {
+            if (saving) return;
             results.querySelector('[aria-current=true]')?.setAttribute('aria-current', 'false');
             event.currentTarget.setAttribute('aria-current', 'true');
             expanded.add(group.categoryId);
-            select(group);
-            status.textContent = '';
+            selected = group;
+            update();
         });
         const rows = ruleCategories(collections, terms, '', expanded, pick, () => saving);
         results.replaceChildren(...rows);
         results.scrollTop = 0;
-        status.textContent = rows.length ? '' : _('Правила не найдены.');
+        update();
+        if (!rows.length) status.textContent = _('Правила не найдены.');
     }
 
-    const open = () => submit.isConnected && document.body.classList.contains('modal-overlay-active');
-    function lock(value) {
-        saving = submit.disabled = search.disabled = suffix.disabled = sources.disabled = value;
-        results.querySelectorAll('button').forEach(button => {button.disabled = value;});
-    }
-    async function save() {
-        if (!open() || submit.disabled || !selected) return;
-        const id = sources.querySelector('input:checked')?.value || selected.sources[0].id;
-        const value = domain && suffix.checked ? label : address;
-        lock(true);
-        status.textContent = _('Проверяем адрес…');
-        try {
-            if (getEditor()?.hasAddressDraft?.(id)) throw Error(_('Сначала сохраните черновик этого правила в разделе «Правила».'));
-            const detail = await read(id);
-            if (!open()) return;
-            if (detail.source_missing) throw Error(_('Сначала загрузите источник в разделе «Правила».'));
-            jobs.checked(detail);
-            const lines = addresses(detail.user_rules).split('\n').filter(Boolean);
-            if (lines.includes(value) || (value.startsWith('=') && lines.includes(label)))
-                throw Error(_('Этот адрес уже есть в правиле.'));
-            const {args, policyRevision, apply} = await checkAddresses(id, detail.revision, [...lines, value].join('\n'), model);
-            if (!open()) return;
-            if (policyRevision !== model.revision) throw Error(_('Правила изменились. Откройте список заново.'));
-            ui.hideModal();
-            jobs.observer({done(result) {
-                if (['applied','saved','unchanged'].includes(result.phase)) getEditor()?.reloadRule?.(id);
-            }}).start('rule_edit', args, policyRevision, apply);
-        } catch (error) {
-            status.textContent = error.message || String(error);
-            lock(false);
+    function save(clear) {
+        if (!open() || saving || !model || (clear ? reset.hidden : submit.disabled)) return;
+        const key = value();
+        const previous = pins.get(key)?.item;
+        const target = clear ? previous : journalSource(selected);
+        if ([previous, target].some(item => item && getEditor()?.hasAddressDraft?.(item.id))) {
+            status.textContent = _('Сначала сохраните черновик этого правила в разделе «Правила».');
+            return;
         }
+        saving = true;
+        const core = model.core;
+        const apply = !!(core?.phase === 'active' && core.api_ready && core.capture_applied);
+        ui.hideModal();
+        jobs.observer({done(result) {
+            if (!['applied','saved','unchanged'].includes(result.phase)) return;
+            if (clear) pins.delete(key);
+            else pins.set(key, {item:target, group:selected, address:key});
+            refreshJournal(pins);
+            const editor = getEditor();
+            for (const id of new Set([previous?.id, target.id])) if (id) editor?.reloadRule?.(id);
+        }}).start('rule_pin', {id:target.id, address:key, clear}, model.revision, apply);
     }
+
     search.addEventListener('input', filter);
-    ui.showModal(_('Добавить адрес в правило'), [
+    ui.showModal(_('Выбрать правило'), [
         E('div', {class:'kedrtm-journal-picker'}, [
             E('div', {class:'kedrtm-journal-target'}, [
                 E('strong', {'data-journal-address':'true', dir:'ltr'}, label),
                 domain ? E('label', {}, [suffix, _('Включая поддомены')]) : ''
             ]),
-            search, results, sources, status
+            summary, search, results, status
         ]),
-        E('div', {class:'kedrtm-form-actions'}, [cancel, submit])
+        E('div', {class:'kedrtm-form-actions'}, [reset, cancel, submit])
     ]);
     inventory().then(jobs.checked).then(data => {
         if (!open()) return;
         model = data;
-        collections = catalogGroups(model).collections;
+        const catalogs = catalogGroups(model);
+        collections = catalogs.collections;
+        pins = journalPins(catalogs.groups);
+        refreshJournal(pins);
+        const owner = editing ? pins.get(editing) : journalOwner(pins, address);
+        const tags = new Set((row.collection_tags || []).map(tag => tag.replace(/^catalog-/, '')));
+        current = owner?.group || catalogs.groups.find(group => group.sources.some(item => tags.has(item.id)));
+        if (domain && owner?.address === label) suffix.checked = true;
+        summary.textContent = owner
+            ? _('Закреплено') + ' · ' + (owner.group.address || owner.group.title) + (owner.address === address ? '' : ' · ' + owner.address)
+            : _('Текущее правило') + ' · ' + (current?.address || current?.title || _('Не задано'));
+        selected = owner?.group;
         filter();
-    }).catch(error => {status.textContent = error.message || String(error);});
+        if (window.matchMedia('(pointer: fine)').matches) search.focus({preventScroll:true});
+    }).catch(error => {summary.textContent = error.message || String(error);});
 }
 
-return baseclass.extend({
-    geoipId,
-    journalAction(cell, row, getEditor) {
+function journalActions(getEditor) {
+    const previous = currentPins;
+    inventory().then(jobs.checked).then(data => {
+        if (previous === currentPins) refreshJournal(journalPins(catalogGroups(data).groups));
+    }).catch(() => {});
+    return (cell, row) => {
         const choices = journalAddresses(row);
         if (!choices.size) return;
-        const title = _('Добавить адрес в правило');
+        const title = _('Выбрать правило');
         if (cell.tagName === 'DL') {
             const actions = E('dd', {class:'kedrtm-journal-targets'});
             for (const [address, label] of choices) {
                 actions.append(E('button', {type:'button', click() {
                     cell.closest('dialog').close();
-                    addFromJournal(address, label, getEditor);
-                }}, ['+ ', label]));
+                    chooseJournalRule(address, label, row, getEditor);
+                }}, label));
             }
             cell.append(E('dt', {}, title), actions);
             return;
         }
-        const [address, label] = choices.entries().next().value;
-        const action = title + ' · ' + label;
-        const button = E('button', {type:'button', class:'kedrtm-journal-add', title:action, 'aria-label':action,
-            click(event) { event.stopPropagation(); addFromJournal(address, label, getEditor); }}, proxyCard.symbol('add'));
-        cell.append(E('div', {class:'kedrtm-journal-destination'}, [cell.firstElementChild, button]));
-    },
+        const [first, firstLabel] = choices.entries().next().value;
+        const ip = first.startsWith('=') && row.destination_ip ? journalIP(row.destination_ip) : null;
+        let address = first, label = firstLabel;
+        const text = E('span', {class:'kedrtm-journal-rule-name'});
+        const button = E('button', {type:'button', class:'kedrtm-journal-rule', 'aria-haspopup':'dialog',
+            click(event) { event.stopPropagation(); chooseJournalRule(address, label, row, getEditor); }}, text);
+        button.refreshRule = () => {
+            address = ip && currentPins.has(ip) && !journalOwner(currentPins, first) ? ip : first;
+            const pin = journalOwner(currentPins, address);
+            label = choices.get(address);
+            const name = pin?.group.address || pin?.group.title || (row.collection_tags?.length ? row.collection : '');
+            button.dataset.pinned = String(!!pin);
+            button.dataset.empty = String(!name);
+            text.textContent = name || title;
+            const tooltip = [title, label, name, pin ? _('Закреплено в журнале') : ''].filter(Boolean).join(' · ');
+            button.title = tooltip;
+            button.setAttribute('aria-label', tooltip);
+        };
+        button.refreshRule();
+        cell.replaceChildren(button);
+    };
+}
+
+return baseclass.extend({
+    geoipId,
+    journalActions,
     load:function(){return inventory().then(jobs.checked);},
     render:function(data,{rule,onRuleChange,onSaveProgress}={}){
         const root=E('div',{class:'kedrtm-catalog-own'});
@@ -537,6 +602,15 @@ return baseclass.extend({
                 if(!isCustomRule()){
                     const remote=addressArea(8, addresses((value.source_ruleset || value.ruleset)?.rules), true);
                     fields.push(E('label',{class:'kedrtm-rule-address-field'},[_('Адреса источника'),remote]));
+                }
+                if(value.journal_addresses?.length) {
+                    const pins=E('ul', {class:'kedrtm-journal-pins'}, value.journal_addresses.map(address => {
+                        const label=address.replace(/^=/,'');
+                        return E('li',{},E('button',{class:'btn',type:'button','data-edit':'true',
+                            click:()=>chooseJournalRule(address.startsWith('=') || addressLabel(address) ? address : '='+address,
+                                label, {}, ()=>root, address)},address));
+                    }));
+                    fields.push(E('details',{},[E('summary',{},_('Закреплено в журнале')+' · '+value.journal_addresses.length), pins]));
                 }
                 const saved=addresses(value.user_rules);
                 const additions=addressArea(7, addressDrafts.get(ident)??saved);

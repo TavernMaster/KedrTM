@@ -17,6 +17,7 @@ pub(crate) use delta::{
 };
 use history::{History, Telemetry};
 use model::now;
+pub(crate) use query::Inventory;
 use query::Options;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -149,6 +150,7 @@ pub(crate) fn run(
     document_path: &Path,
     mut core: impl FnMut(Option<&JournalCursor>) -> io::Result<Option<NativeBatch>>,
     mut device_hints: impl FnMut() -> io::Result<Value>,
+    mut inventory: impl FnMut(&Value) -> Inventory,
 ) -> io::Result<()> {
     process::install_stop_handlers()?;
     let _lock = policy::acquire_lock(&config.socket.with_extension("lock"), None)?;
@@ -222,13 +224,23 @@ pub(crate) fn run(
     }
     let mut clash = config.clash_root.clone().map(clash::Backend::new);
     let mut native = NativeJournal::default();
-    let mut route = Lan::read(document_path, clash.is_some(), config.standalone);
+    let mut route = Lan::read(
+        document_path,
+        clash.is_some(),
+        config.standalone,
+        &mut inventory,
+    );
     let mut sample = Instant::now();
     let mut save = sample + SAVE;
     let mut names = sample;
     while !process::stopping() {
         if Instant::now() >= sample {
-            route = Lan::read(document_path, clash.is_some(), config.standalone);
+            route = Lan::read(
+                document_path,
+                clash.is_some(),
+                config.standalone,
+                &mut inventory,
+            );
             if Instant::now() >= names {
                 let labels = crate::catalog::storage::read(&config.labels).unwrap_or(Value::Null);
                 let hints = if config.device_hints {
@@ -287,7 +299,7 @@ pub(crate) fn run(
         }
         match socket.listener.accept() {
             Ok((mut stream, _)) => {
-                if let Err(error) = serve(&mut stream, &history) {
+                if let Err(error) = serve(&mut stream, &history, route.inventory.as_ref()) {
                     eprintln!("KedrTM journal query: {error}");
                 }
             }
@@ -301,17 +313,31 @@ pub(crate) fn run(
 }
 
 struct Lan {
+    inventory: Option<Inventory>,
     subnets: Vec<policy::network::Subnet>,
     legacy: bool,
     standalone: Option<ipnet::IpNet>,
 }
 
 impl Lan {
-    fn read(path: &Path, legacy: bool, standalone: Option<standalone::Endpoint>) -> Self {
-        let result = policy::load_file(path).ok().and_then(|(_, document)| {
+    fn read(
+        path: &Path,
+        legacy: bool,
+        standalone: Option<standalone::Endpoint>,
+        inventory: &mut impl FnMut(&Value) -> Inventory,
+    ) -> Self {
+        let loaded = policy::load_file(path).ok();
+        let current = (!legacy).then(|| {
+            loaded
+                .as_ref()
+                .map(|(_, document)| inventory(document))
+                .unwrap_or_default()
+        });
+        let result = loaded.and_then(|(_, document)| {
             policy::network::validate(document["network"].as_object()?).ok()
         });
         Self {
+            inventory: current,
             subnets: result.map_or_else(Vec::new, |(_, subnets)| subnets),
             legacy,
             standalone: standalone.map(|endpoint| endpoint.lan),
@@ -397,10 +423,14 @@ fn timeouts(stream: &UnixStream) -> io::Result<()> {
     stream.set_write_timeout(Some(IO_TIMEOUT))
 }
 
-fn serve(stream: &mut UnixStream, state: &History) -> io::Result<()> {
+fn serve(
+    stream: &mut UnixStream,
+    state: &History,
+    inventory: Option<&Inventory>,
+) -> io::Result<()> {
     timeouts(stream)?;
     let reply = Options::read(&mut *stream)
-        .map(|options| state.query(&options))
+        .map(|options| state.query(&options, inventory))
         .unwrap_or_else(|_| json!({"error":"Invalid journal query"}));
     let body = serde_json::to_vec(&reply)?;
     if body.len() as u64 > RESPONSE_BOUND {

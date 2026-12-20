@@ -1,5 +1,7 @@
 mod catalogs;
-pub(crate) use catalogs::{valid_url as valid_catalog_url, validate_icon as validate_rule_icon};
+pub(crate) use catalogs::{
+    valid_journal_address, valid_url as valid_catalog_url, validate_icon as validate_rule_icon,
+};
 mod edit;
 mod methods;
 pub(super) mod network;

@@ -18,14 +18,14 @@ async function setup(model) {
     const row = tab === 'dns' ? {host:'dns.example.', device:'QA', answers:['198.18.1.1','2001:db8::1'], qtype:'A',
       status:'OK', latency:1, time:now} : {host:'WWW.Example.', device:'QA', route:'DIRECT', network:'tcp',
       first_seen:now, last_seen:now, destination_ip:'192.0.2.1', download:0, upload:0, download_rate:0};
-    return [row, {...row, host:'long-subdomain.'.repeat(6) + 'example.org'}];
+    return [row, {...row, route:'', kind:'unknown', collection:'YouTube', collection_tags:['catalog-youtube_zapret_local_domains_ruleset'], host:'long-subdomain.'.repeat(6) + 'example.org'}];
   };
   const mock = async tab => ({ok:true, json:async () => ({
     now, devices:[], routes:[], total:2, collections:[], health:{api:true, conntrack:true, capture:true, sampled:now},
     stats:{active:2, direct:2, stored:2, dns:2, vpn:0, zapret:0, download_rate:0, upload_rate:0},
     rows:rows(tab)
   })});
-  panel.start(journal, mock, null, (cell,row) => catalog.journalAction(cell,row,() => editor));
+  panel.start(journal, mock, null, catalog.journalActions(() => editor));
   window.qaTools = {root, journal, editor, proxies, area:() => editor.querySelector('[data-user-addresses]'),
     modal:selector => document.querySelector('.modal ' + selector)};
   return true;
@@ -37,26 +37,27 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
     categories:[{id:'qa_list', label:'QA list', tcp:{explicit:true,method:'qa_proxy',failover:['qa_proxy']},
       udp:{method:'direct',failover:[]}},
       {id:'qa_ip',label:'192.0.2.2/32'}, {id:'qa_ip6',label:'2001:db8::2/128'},
-      {id:'youtube'}, {id:'youtube_zapret_user_domains_ruleset'}],
+      {id:'youtube'}, {id:'youtube_zapret_user_domains_ruleset'}, {id:'youtube_zapret_local_domains_ruleset'},
+      {id:'discord'}, {id:'discord_zapret_local_domains_ruleset'}],
     core:{phase:'active',api_ready:true,capture_applied:true}};
   const svg = '<svg width="20" height="20" xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="10"/></svg>';
-  const writes = [], previews = [], icons = [];
+  const writes = [], icons = [];
   setFixture((method, params) => {
     if (method === 'routing_read') return model;
     if (method === 'rule_read' && params.id === 'qa_list') return {id:params.id, revision:'one',
-      policy_revision:model.revision, user_rules:[{domain_suffix:['keep.example']}, ...(writes.length ?
-        [{domain:['www.example']},{ip_cidr:['192.0.2.1/32','2001:db8::1/128','2001:db8::/32']}] : [])],
-      ruleset:{rules:[{domain:['upstream.example']},
+      policy_revision:model.revision, user_rules:[{domain_suffix:['keep.example']}],
+      journal_addresses:model.categories[0].journal_addresses, ruleset:{rules:[{domain:['upstream.example']},
         {rules:[{ip_cidr:['192.0.2.1/32','192.0.2.0/24','2001:db8::1/128','2001:db8::/32']}]}]}};
-    if (method === 'rule_preview' && params.id === 'qa_list') {
-      previews.push(params);
-      return {policy_revision:model.revision};
-    }
     if (method === 'job_submit' && params.revision === model.revision) {
       writes.push(params);
+      const {id, address, clear} = JSON.parse(params.arguments);
+      for (const item of model.categories) {
+        item.journal_addresses = (item.journal_addresses || []).filter(key => key !== address);
+        if (!clear && item.id === id) item.journal_addresses.push(address);
+      }
       return {job:'qa-tools-job'};
     }
-    if (method === 'job_status' && params.job === 'qa-tools-job') return {action:'rule_edit',phase:'applied'};
+    if (method === 'job_status' && params.job === 'qa-tools-job') return {action:'rule_pin',phase:'applied'};
     if (method === 'icon_favicon') return params.url === 'qa.example' ?
       {mime:'image/svg+xml',data:Buffer.from(svg).toString('base64')} : {error:'invalid'};
     if (method === 'icon_save') {
@@ -68,21 +69,36 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
   });
   const run = script => evaluate("(() => {const {editor,proxies,area,journal,modal}=window.qaTools;" + script + "})()");
   const checkJournalButtons = async () => assert.ok(await run(`
-    const buttons = [...journal.querySelectorAll('tbody .kedrtm-journal-add')];
-    return buttons.length === 2 && buttons.every(button => {
-      const label = button.previousElementSibling.getBoundingClientRect();
-      const box = button.getBoundingClientRect(), cell = button.closest('td').getBoundingClientRect();
-      const icon = button.querySelector('svg').getBoundingClientRect();
-      return box.left - label.right >= 4 && box.left - label.right <= 12 && box.right <= cell.right &&
-        Math.abs(box.top + box.height/2 - label.top - label.height/2) < 1 &&
-        Math.abs(icon.left + icon.width/2 - box.left - box.width/2) < 1 &&
-        Math.abs(icon.top + icon.height/2 - box.top - box.height/2) < 1;
-    });
-  `), 'Journal add buttons must stay beside their addresses with centered icons');
+    const buttons = [...journal.querySelectorAll('tbody .kedrtm-journal-rule')];
+    const headings = [...journal.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    const index = headings.findIndex(title => title.startsWith('Правило'));
+    return (index === 3 || index === 4 && headings[3].startsWith('Прокси')) &&
+      !journal.querySelector('.kedrtm-journal-add') && buttons.length === 2 &&
+      buttons[0].textContent === 'Выбрать правило' && buttons[1].textContent === 'YouTube' && buttons.every(button => {
+        const td = button.closest('td'), box = button.getBoundingClientRect(), cell = td.getBoundingClientRect();
+        return td.cellIndex === index && box.left >= cell.left && box.right <= cell.right + 1 &&
+          box.width >= 150 && box.height >= 28 && box.height < 80 && button.scrollWidth <= button.clientWidth;
+      });
+  `), 'Rule controls must fit in the rule column for connections and DNS');
   try {
     await evaluate('(' + setup.toString() + ')(' + JSON.stringify(model) + ')');
-    await until("qaTools.area() && qaTools.journal.querySelector('.kedrtm-journal-add') !== null", 'Editor and connections', 15000);
+    await until("qaTools.area() && qaTools.journal.querySelector('.kedrtm-journal-rule') !== null", 'Editor and connections', 15000);
     await checkJournalButtons();
+    assert.equal(await run(`
+      const rows=journal.querySelectorAll('tbody tr');
+      const direct=rows[0].cells[3].querySelector('.badge');
+      const ok=direct.textContent==='DIRECT' && direct.offsetHeight<35 && rows[1].cells[3].textContent==='—';
+      rows[1].querySelector('.kedrtm-journal-rule').click();
+      return ok;
+    `), true);
+    await until("!!qaTools.modal('[data-journal-rule] summary')", 'Existing rule list', 10000);
+    assert.ok(await run(`
+      const ok=!modal('details[open]') && modal('.kedrtm-journal-current').textContent.includes('YouTube');
+      modal('[data-rule-category=Streaming] summary').click();
+      return ok;
+    `));
+    await until("qaTools.modal('[data-rule-pick=youtube]')?.getAttribute('aria-current') === 'true'", 'Current rule marked', 5000);
+    await run("modal('[data-journal-cancel]').click()");
     const lines = await run(`
       const input = area(), before = input.value;
       if (before !== 'keep.example\\n' || editor.querySelector('[data-source-addresses]').value !==
@@ -118,12 +134,12 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
       assert.equal(png.readUInt32BE(20), 48);
     }
     async function openJournalRule() {
-      await run("journal.querySelector('.kedrtm-journal-add').click()");
+      await run("journal.querySelector('.kedrtm-journal-rule').click()");
       await until("!!qaTools.modal('[data-journal-rule] summary')", 'Journal rule list', 10000);
       assert.equal(await run(`
         const list=modal('[data-journal-rule]'), box=modal('.kedrtm-journal-picker');
         return !modal('select') && !list.querySelector('details[open]') &&
-          list.querySelectorAll('details').length === 3 && modal('[data-journal-save]').disabled &&
+          list.querySelectorAll('details').length === 4 && modal('[data-journal-save]').disabled && !modal('[data-journal-clear]').offsetWidth &&
           !box.textContent.includes('Мои адреса') && box.scrollWidth <= box.clientWidth &&
           modal('input[type=search]').getBoundingClientRect().right <= box.getBoundingClientRect().right + 1;
       `), true);
@@ -132,7 +148,7 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
       await run("modal('[data-rule-pick=qa_list]').click()");
     }
     const save = () => run("modal('[data-journal-save]').click()");
-    const cancel = () => run("modal('.kedrtm-form-actions button').click()");
+    const cancel = () => run("modal('[data-journal-cancel]').click()");
     await run("area().value += 'draft.example';area().dispatchEvent(new Event('input'))");
     await openJournalRule();
     await save();
@@ -148,18 +164,30 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
         !address.matches('input,select,textarea') && !address.isContentEditable;
     `), true);
     await save();
-    await until("qaTools.area()?.value.includes('=www.example')", 'Refresh updated editor', 10000);
-    assert.equal(await run('return area().value'), 'keep.example\n=www.example\n192.0.2.1\n2001:db8::1\n2001:db8::/32\n');
+    await until("qaTools.journal.querySelector('.kedrtm-journal-rule').dataset.pinned === 'true'", 'Pin applied', 10000);
+    assert.equal(await run("return journal.querySelector('.kedrtm-journal-rule').textContent"), 'QA list');
     assert.equal(writes.length, 1);
-    assert.equal(writes[0].action, 'rule_edit');
+    assert.equal(writes[0].action, 'rule_pin');
     assert.ok(writes[0].apply);
-    assert.deepEqual(JSON.parse(writes[0].arguments),previews[0]);
-    assert.equal(previews[0].value, 'keep.example\n=www.example');
-    await openJournalRule();
+    assert.deepEqual(JSON.parse(writes[0].arguments), {id:'qa_list',address:'=www.example',clear:false});
+    await until("qaTools.area()?.value === 'keep.example\\n'", 'Original addresses preserved', 10000);
+    await run("journal.querySelector('.kedrtm-journal-rule').click()");
+    await until("!!qaTools.modal('[data-journal-clear]:not([hidden])')", 'Reset available', 10000);
+    assert.equal(await run("return modal('[data-journal-save]').disabled && !modal('details[open]')"), true);
+    await run(`
+      const search=modal('input[type=search]');
+      search.value='youtube';
+      search.dispatchEvent(new Event('input'));
+      modal('[data-rule-pick=youtube]').click();
+    `);
     await save();
-    await until("qaTools.modal('[role=status]')?.textContent.includes('уже есть')", 'Duplicate address', 5000);
-    assert.equal(writes.length, 1);
-    await cancel();
+    await until("qaTools.journal.querySelector('.kedrtm-journal-rule').textContent === 'YouTube'", 'Pin moved', 10000);
+    assert.deepEqual(JSON.parse(writes[1].arguments), {id:'youtube',address:'=www.example',clear:false});
+    await run("journal.querySelector('.kedrtm-journal-rule').click()");
+    await until("!!qaTools.modal('[data-journal-clear]:not([hidden])')", 'Reset after move', 10000);
+    await run("modal('[data-journal-clear]').click()");
+    await until("qaTools.journal.querySelector('.kedrtm-journal-rule').dataset.pinned === 'false'", 'Pin cleared', 10000);
+    assert.deepEqual(JSON.parse(writes[2].arguments), {id:'youtube',address:'=www.example',clear:true});
     await openJournalRule();
     assert.equal(await run(`
       const search=modal('input[type=search]');
@@ -168,9 +196,13 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
       if (!modal('[data-journal-save]').disabled || !modal('details[open]') ||
           modal('[data-rule-pick=qa_ip] small').textContent!=='192.0.2.2' ||
           modal('[data-rule-pick=qa_ip6] small').textContent!=='2001:db8::2') return false;
-      find('youtube');
-      modal('[data-rule-pick=youtube]').click();
-      if (modal('input[name=journal-source]:checked').value!=='youtube') return false;
+      for (const service of ['youtube', 'discord']) {
+        find(service);
+        const rules=modal('[data-journal-rule]').querySelectorAll('[data-rule-pick]');
+        if (rules.length !== 1 || rules[0].dataset.rulePick !== service) return false;
+        rules[0].click();
+        if (modal('input[name=journal-source]') || modal('[data-journal-save]').disabled) return false;
+      }
       find('missing-rule');
       return !modal('details') && modal('[data-journal-save]').disabled;
     `), true);
@@ -178,7 +210,7 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
     await run("journal.querySelector('[data-tab=dns]').click()");
     await until("qaTools.journal.querySelector('tbody').textContent.includes('dns.example')", 'DNS results', 10000);
     await checkJournalButtons();
-    await run("journal.querySelector('.kedrtm-journal-add').click()");
+    await run("journal.querySelector('.kedrtm-journal-rule').click()");
     assert.equal(await run("return modal('[data-journal-address]').textContent"), 'dns.example');
     await cancel();
     await run("journal.querySelector('tbody tr').click()");
@@ -186,7 +218,7 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
       const choices=[...journal.querySelectorAll('dialog[open] .kedrtm-journal-targets button')];
       choices.at(-1).click();
       return choices.map(button=>button.textContent);
-    `), ['+ dns.example','+ 2001:db8::1']);
+    `), ['dns.example','2001:db8::1']);
     assert.equal(await run("return modal('[data-journal-address]').textContent"), '2001:db8::1');
     assert.equal(await run("return !modal('input[type=checkbox]') && !journal.querySelector('dialog[open]')"), true);
     await until("!!qaTools.modal('[data-rule-category=Custom] summary')", 'DNS rule list', 10000);
@@ -194,9 +226,9 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
     await until("!!qaTools.modal('[data-rule-pick=qa_list]')", 'Expand DNS choices', 5000);
     await run("modal('[data-rule-pick=qa_list]').click()");
     await save();
-    await until("qaTools.modal('[role=status]')?.textContent.includes('уже есть')", 'Duplicate IPv6 host route', 5000);
-    assert.equal(writes.length, 1);
-    await cancel();
+    await until("!document.body.classList.contains('modal-overlay-active') && qaTools.area() !== null", 'IPv6 pin', 10000);
+    assert.equal(writes.length, 4);
+    assert.deepEqual(JSON.parse(writes[3].arguments), {id:'qa_list',address:'2001:db8::1',clear:false});
     const checkSettings = () => run(`
       const open = () => proxies.querySelector('[data-catalog-chain=qa_list] .kedrtm-rule-settings').click();
       const action = text => Array.from(modal('.kedrtm-form-actions').querySelectorAll('button'))
@@ -232,7 +264,7 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
     } finally {
       await viewport(1440,1000);
     }
-    return {lines, favicon:icons.map(icon=>icon.target), journal:true, dns:true, draft:true, duplicate:true, ruleSettings:true};
+    return {lines, favicon:icons.map(icon=>icon.target), journal:true, dns:true, draft:true, pin:true, move:true, reset:true, grouped:true, ruleSettings:true};
   } finally {
     setFixture(null);
     await evaluate('window.qaTools?.root.remove();delete window.qaTools');

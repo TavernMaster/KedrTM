@@ -95,10 +95,60 @@ pub(super) struct Plan {
     global_quic_block: bool,
     geoip: bool,
     geoip_blocks: bool,
+    journal: JournalAddresses,
     sources: Vec<Arc<RuleSet>>,
     rules: Vec<RouteRule>,
     udp_rules: Vec<usize>,
     dns_rules: Vec<DnsRule>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+struct JournalAddresses {
+    hosts: HashMap<String, String>,
+    suffixes: HashMap<String, String>,
+    ips: HashMap<IpAddr, String>,
+}
+
+impl JournalAddresses {
+    fn add(&mut self, catalog: &str, address: &str) {
+        if let Some(host) = address.strip_prefix('=') {
+            self.hosts.insert(host.into(), catalog.into());
+        } else if let Ok(ip) = address.parse() {
+            self.ips.insert(ip, catalog.into());
+        } else {
+            self.suffixes.insert(address.into(), catalog.into());
+        }
+    }
+
+    fn owner(&self, flow: &Flow, domain: &str) -> Option<&str> {
+        let host = domain.trim_end_matches('.');
+        if let Some(catalog) = self.hosts.get(host) {
+            return Some(catalog);
+        }
+        if !self.suffixes.is_empty() {
+            let mut suffix = host;
+            loop {
+                if let Some(catalog) = self.suffixes.get(suffix) {
+                    return Some(catalog);
+                }
+                let Some((_, rest)) = suffix.split_once('.') else {
+                    break;
+                };
+                suffix = rest;
+            }
+        }
+        if self.ips.is_empty() {
+            return None;
+        }
+        match flow.destination {
+            Some(ip) => self.ips.get(&ip),
+            None => flow
+                .resolved_destinations
+                .iter()
+                .find_map(|ip| self.ips.get(ip)),
+        }
+        .map(String::as_str)
+    }
 }
 
 pub(super) enum UdpMatcherChange {
@@ -499,6 +549,7 @@ impl Plan {
             global_quic_block: document["network"]["block_quic"] == true,
             geoip: false,
             geoip_blocks: false,
+            journal: JournalAddresses::default(),
             sources: Vec::new(),
             rules: Vec::new(),
             udp_rules: Vec::new(),
@@ -539,6 +590,14 @@ impl Plan {
                 };
                 plan.sources.push(resolved);
                 loaded.insert(catalog, index);
+                for address in catalog_entry
+                    .get("journal_addresses")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    plan.journal.add(catalog, address.as_str().unwrap());
+                }
                 plan.dns_rules.push(DnsRule {
                     catalog: catalog.to_owned(),
                     source: index,
@@ -614,6 +673,11 @@ impl Plan {
 
     pub fn dns_owner(&self, flow: &Flow) -> Option<(&str, bool)> {
         let domain = flow.domain.to_ascii_lowercase();
+        if let Some(owner) = self.journal.owner(flow, &domain)
+            && let Some(rule) = self.dns_rules.iter().find(|rule| rule.catalog == owner)
+        {
+            return Some((owner, rule.fake));
+        }
         self.dns_rules
             .iter()
             .find(|rule| self.sources[rule.source].matches(flow, &domain))
@@ -680,7 +744,9 @@ impl Plan {
         network: Network,
         same_probe: impl Fn(&str) -> bool,
     ) -> bool {
-        if network == Network::Udp && self.global_quic_block != other.global_quic_block {
+        if self.journal != other.journal
+            || network == Network::Udp && self.global_quic_block != other.global_quic_block
+        {
             return false;
         }
         let matching = |rule: &&RouteRule| rule.network.is_none_or(|value| value == network);
@@ -709,12 +775,31 @@ impl Plan {
             return default_decision(action);
         }
         let domain = flow.domain.to_lowercase();
+        if let Some(owner) = self.journal.owner(flow, &domain)
+            && let Some(rule) = self.rules.iter().find(|rule| {
+                rule.network.is_none_or(|required| required == network)
+                    && self.preferred(rule, owner, flow, &domain)
+            })
+        {
+            return rule_decision(Some(rule), network);
+        }
         let rule = self.rules.iter().find(|rule| {
             rule.network.is_none_or(|required| required == network)
                 && rule.filter.permits(flow)
                 && self.sources[rule.source].matches(flow, &domain)
         });
         rule_decision(rule, network)
+    }
+
+    // GeoIP blocks precede services. A pin selects the existing service chain,
+    // including its protocol, device exclusions, failover and QUIC policy.
+    fn preferred(&self, rule: &RouteRule, owner: &str, flow: &Flow, domain: &str) -> bool {
+        (rule.catalog == owner
+            || self.geoip_blocks
+                && catalog::geoip::country(&rule.catalog).is_some()
+                && matches!(rule.action, Action::Reject)
+                && self.sources[rule.source].matches(flow, domain))
+            && rule.filter.permits(flow)
     }
 
     fn special_action(&self, flow: &Flow, network: Network) -> Option<&'static Action> {
@@ -732,6 +817,9 @@ impl Plan {
     }
 
     pub fn udp_matcher_change(&self, next: &Self) -> UdpMatcherChange {
+        if self.journal != next.journal {
+            return UdpMatcherChange::Reordered;
+        }
         if self.udp_rules.len() == next.udp_rules.len()
             && (0..self.udp_rules.len()).all(|position| {
                 let (before, after) = (self.udp_rule(position), next.udp_rule(position));
@@ -782,7 +870,16 @@ impl Plan {
     }
 
     pub fn udp_match(&self, flow: &Flow) -> Option<usize> {
-        self.find_udp_match(flow, 0..self.udp_rules.len())
+        let domain = flow.domain.to_lowercase();
+        if let Some(owner) = self.journal.owner(flow, &domain)
+            && let Some(position) = self
+                .udp_rules
+                .iter()
+                .position(|&i| self.preferred(&self.rules[i], owner, flow, &domain))
+        {
+            return Some(position);
+        }
+        self.find_udp_match(flow, &domain, 0..self.udp_rules.len())
     }
 
     pub fn rematch_udp(
@@ -791,6 +888,10 @@ impl Plan {
         winner: Option<usize>,
         delta: &UdpMatcherDelta,
     ) -> Option<usize> {
+        let domain = flow.domain.to_lowercase();
+        if self.journal.owner(flow, &domain).is_some() {
+            return self.udp_match(flow);
+        }
         let retained_winner = match winner {
             Some(position) => {
                 let Some(mapped) = delta.retained[position] else {
@@ -806,16 +907,21 @@ impl Plan {
             .iter()
             .copied()
             .take_while(|&position| retained_winner.is_none_or(|winner| position < winner));
-        self.find_udp_match(flow, inserted).or(retained_winner)
+        self.find_udp_match(flow, &domain, inserted)
+            .or(retained_winner)
     }
 
-    fn find_udp_match(&self, flow: &Flow, rules: impl Iterator<Item = usize>) -> Option<usize> {
+    fn find_udp_match(
+        &self,
+        flow: &Flow,
+        domain: &str,
+        rules: impl Iterator<Item = usize>,
+    ) -> Option<usize> {
         let mut rules = rules.peekable();
         rules.peek()?;
-        let domain = flow.domain.to_lowercase();
         rules.find(|&position| {
             let rule = self.udp_rule(position);
-            rule.filter.permits(flow) && self.sources[rule.source].matches(flow, &domain)
+            rule.filter.permits(flow) && self.sources[rule.source].matches(flow, domain)
         })
     }
 
@@ -939,6 +1045,91 @@ pub fn serve(input: impl Read, mut output: impl Write) -> io::Result<()> {
     };
     serde_json::to_writer(&mut output, &response)?;
     writeln!(output)
+}
+
+#[cfg(test)]
+mod journal_tests {
+    use super::*;
+
+    #[test]
+    fn pins_override_lists_but_keep_geoip_guards_and_restore_normal_matching() {
+        let sources = HashMap::from([
+            (
+                "wide".into(),
+                json!({"version":3,"rules":[{"domain_suffix":["example.test"]},{"ip_cidr":["192.0.2.0/24"]}]}),
+            ),
+            (
+                "selected".into(),
+                json!({"version":3,"rules":[{"domain":["unchanged.test"]}]}),
+            ),
+            (
+                "geoip_us".into(),
+                json!({"version":3,"rules":[{"ip_cidr":["198.51.100.0/24"]}]}),
+            ),
+        ]);
+        let mut policy = json!({
+            "version":1,"network":{"wan":"wan0","lan_ipv4":["192.168.47.0/24"]},
+            "methods":[{"id":"a","kind":"warp","interface":"warp0"},{"id":"b","kind":"warp","interface":"warp1"}],
+            "catalogs":[{"id":"wide","path":"/tmp/wide.srs","journal_addresses":["=keep.sub.example.test"]},
+                {"id":"selected","path":"/tmp/selected.srs","fakeip":false,
+                  "journal_addresses":["=www.example.test","sub.example.test","192.0.2.2","2001:db8::1"]},
+                {"id":"geoip_us","path":"/tmp/us.srs","fakeip":false}],
+            "assignments":[{"catalog":"wide","method":"a"},{"catalog":"selected","method":"b"},
+                {"catalog":"geoip_us","method":"direct","failover":[],"kill_switch":true}]
+        });
+        let plan = Plan::compile(&policy, &sources).unwrap();
+        let mut flow: Flow =
+            serde_json::from_value(json!({"network":"udp","domain":"www.example.test"})).unwrap();
+        assert_eq!(plan.dns_owner(&flow), Some(("selected", false)));
+        for (domain, ip, expected) in [
+            ("WWW.EXAMPLE.TEST", None, "selected"),
+            ("notwww.example.test", None, "wide"),
+            ("www.sub.example.test", None, "selected"),
+            ("keep.sub.example.test", None, "wide"),
+            ("", Some("192.0.2.2"), "selected"),
+            ("", Some("192.0.2.3"), "wide"),
+            ("", Some("2001:db8::1"), "selected"),
+            ("www.example.test", Some("198.51.100.1"), "geoip_us"),
+        ] {
+            flow.domain = domain.into();
+            flow.destination = ip.map(|value| value.parse().unwrap());
+            for network in ["tcp", "udp"] {
+                flow.network = network.into();
+                assert_eq!(
+                    plan.decide(&flow).catalog,
+                    Some(expected),
+                    "{network} {domain}"
+                );
+            }
+            assert_eq!(
+                plan.decide_udp(&flow, || plan.udp_match(&flow)).catalog,
+                Some(expected)
+            );
+        }
+        flow.destination = None;
+        policy["catalogs"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("journal_addresses");
+        let restored = Plan::compile(&policy, &sources).unwrap();
+        assert_eq!(restored.decide(&flow).catalog, Some("wide"));
+        assert_eq!(restored.dns_owner(&flow), Some(("wide", true)));
+        assert!(matches!(
+            plan.udp_matcher_change(&restored),
+            UdpMatcherChange::Reordered
+        ));
+        for invalid in [
+            "=keep.sub.example.test",
+            "198.18.5.6",
+            "192.0.2.0/24",
+            "=.",
+            "=bad name",
+            "=127.0.0.1",
+        ] {
+            policy["catalogs"][1]["journal_addresses"] = json!([invalid]);
+            assert!(Plan::compile(&policy, &sources).is_err(), "{invalid}");
+        }
+    }
 }
 
 #[cfg(test)]

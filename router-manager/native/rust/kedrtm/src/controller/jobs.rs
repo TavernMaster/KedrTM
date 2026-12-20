@@ -93,7 +93,7 @@ impl Request {
                 .map(|id| json!({"operation":"unassign_rule","catalog":id}))
                 .collect(),
             "rule_fetch" | "rule_create" | "rule_edit" | "rule_edit_path" | "rule_scope"
-            | "rule_refresh" | "rule_merge" => {
+            | "rule_refresh" | "rule_merge" | "rule_pin" => {
                 super::luci::rules::verify_job(&self.action, &self.arguments)?;
                 Vec::new()
             }
@@ -489,7 +489,12 @@ impl Job<'_> {
         let early_lock = (routing_job
             || matches!(
                 request.action.as_str(),
-                "rule_create" | "rule_edit" | "rule_edit_path" | "rule_merge" | "rule_scope"
+                "rule_create"
+                    | "rule_edit"
+                    | "rule_edit_path"
+                    | "rule_merge"
+                    | "rule_scope"
+                    | "rule_pin"
             ))
         .then(|| policy::wait_for_lock(&self.settings.policy_lock))
         .transpose()?;
@@ -520,6 +525,7 @@ impl Job<'_> {
                 | "rule_edit"
                 | "rule_edit_path"
                 | "rule_scope"
+                | "rule_pin"
                 | "rule_refresh"
                 | "rule_merge"
         ) {

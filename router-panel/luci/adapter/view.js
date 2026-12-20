@@ -4,6 +4,13 @@
 'require request';
 'require routerpanel.app_v3 as panel';
 
+// L.resource() does not append the package version as L.require() does.
+function resource(path) {
+    const href = L.resource(path);
+    const version = L.env?.resource_version;
+    return version ? href + '?v=' + encodeURIComponent(version) : href;
+}
+
 const query = rpc.declare({
     object: 'luci.router-panel',
     method: 'query',
@@ -15,15 +22,12 @@ const probeStatus = rpc.declare({
 
 return view.extend({
     load: function() {
-        return request.get(L.resource('routerpanel/dashboard_v2.html'));
+        return request.get(resource('routerpanel/dashboard_v2.html'));
     },
     stylesheet: function() {
-        // L.resource() does not append the package version as L.require() does.
-        const href = L.resource('routerpanel/style_v2.css');
-        const version = L.env?.resource_version;
-        return version ? href + '?v=' + encodeURIComponent(version) : href;
+        return resource('routerpanel/style_v2.css');
     },
-    render: function(response, initialFilter, decorateDestination) {
+    render: function(response, initialFilter, decorateRule) {
         const root = E('div', { 'class': 'router-panel' });
         root.innerHTML = response.text();
         const controls = root.querySelector('.panel-header .top-actions');
@@ -95,7 +99,7 @@ return view.extend({
             };
         };
         requestAnimationFrame(function() {
-            panel.start(root, transport, controls, decorateDestination);
+            panel.start(root, transport, controls, decorateRule);
             started = true;
             if (filter) selectFailed();
         });
