@@ -22,7 +22,46 @@ function clock(t) {return new Date(t*1000).toLocaleTimeString('ru-RU',{hour12:fa
 function ago(t,now=Date.now()/1000) {const age=Math.max(0,now-t);return age<3?'сейчас':age<60?`${Math.floor(age)} с назад`:age<3600?`${Math.floor(age/60)} мин назад`:`${Math.floor(age/3600)} ч назад`;}
 function fake(ip=''){return ip.startsWith('198.18.')||ip.startsWith('198.19.');}
 function two(primary,secondary,mono=false){const node=element('div');node.append(element('span','primary'+(mono?' mono':''),primary));if(secondary)node.append(element('span','secondary',secondary));return node;}
-function connectionState(row){const label=row.failed?row.failure_reason:(row.active?'Активно':'Завершено');const node=element('span','state'+(row.failed?' failed':row.active?'':' closed'),label);node.title=row.failed?'Наблюдаемый признак: '+row.failure_reason+'. Не доказывает сбой приложения.':row.state;return node;}
+// The journal replaces rows on each poll. Keep a common clock so identical
+// labels continue scrolling through the refresh without jumping back to zero.
+const scrollEpoch = performance.now();
+const lineObserver = new ResizeObserver(entries => {
+ const changes = entries.map(({target, contentRect}) => {
+  const track = target.firstElementChild;
+  return [track, Math.ceil(track.getBoundingClientRect().width - contentRect.width)];
+ });
+ const delay = (scrollEpoch - performance.now()) + 'ms';
+ for (const [track, distance] of changes) {
+  track.classList.toggle('scrolling', distance > 0);
+  if (distance <= 0) {
+   track.style.animationDelay = '';
+   continue;
+  }
+  track.style.setProperty('--shift', -distance + 'px');
+  track.style.animationDuration = (1.8 + distance / 32) + 's';
+  track.style.animationDelay ||= delay;
+ }
+});
+function scrollingLine(text, cls='') {
+ const line = element('span', 'scroll-line ' + cls);
+ line.append(element('span', 'scroll-text', text));
+ if (text) line.title = text;
+ lineObserver.observe(line);
+ return line;
+}
+function addressCell(label, detail, mono=true) {
+ const cell = element('div');
+ cell.append(scrollingLine(label, mono ? 'primary mono' : 'primary'));
+ if (detail) cell.append(scrollingLine(detail, 'secondary'));
+ return cell;
+}
+function connectionState(row) {
+ const label = row.failed ? row.failure_reason : row.active ? 'Активно' : 'Завершено';
+ const node = element('span', 'state' + (row.failed ? ' failed' : row.active ? '' : ' closed'));
+ node.append(scrollingLine(label));
+ node.title = row.failed ? 'Наблюдаемый признак: ' + label + '. Не доказывает сбой приложения.' : row.state;
+ return node;
+}
 function proxyCell(row){
  if(!row.route || editable && row.kind==='unknown'){
   const empty=element('span','muted','—');
@@ -40,8 +79,40 @@ function collectionCell(row){
  node.title=row.collection_candidates?.length?'Возможны также: '+row.collection_candidates.join(', '):row.collection||'Без правила';
  return node;
 }
-function options(id, values, title) {const select=$(id);const old=select.dataset.initialized?select.value:(saved?.[id]||'');const fragment=document.createDocumentFragment();fragment.append(new Option(title,''));for(const value of values)fragment.append(new Option(value,value));select.replaceChildren(fragment);if(values.includes(old))select.value=old;select.dataset.initialized='1';}
-function collectionOptions(values=[]){const select=$('collection'),old=select.dataset.initialized?select.value:(saved?.collection||'');const choices=[['','Все правила'],['__defined__','С правилом'],['__undefined__','Без правила'],...values.map(value=>[value,value])];select.replaceChildren(...choices.map(([value,label])=>new Option(label,value)));if(choices.some(([value])=>value===old))select.value=old;select.dataset.initialized='1';}
+// A customizable select normally changes width with its current value.
+// The hidden lines in its button reserve room for the widest option.
+function fitSelect(select) {
+ if (!CSS.supports('appearance:base-select') || !window.HTMLSelectedContentElement) return;
+ const button = element('button', 'select-value');
+ button.type = 'button';
+ button.dataset.labels = Array.from(select.options, opt => opt.label).join('\n');
+ button.append(element('selectedcontent'));
+ select.prepend(button);
+}
+for (const select of document.querySelectorAll('select')) fitSelect(select);
+
+function updateOptions(id, choices) {
+ const select = $(id);
+ // Rebuilding an open list would reset the highlighted option on every poll.
+ if (CSS.supports('selector(select:open)') && select.matches(':open')) return;
+ const old = select.dataset.initialized ? select.value : (saved?.[id] || '');
+ if (choices.length !== select.options.length || choices.some(([value, label], i) =>
+     select.options[i].value !== value || select.options[i].label !== label)) {
+  select.replaceChildren(...choices.map(([value, label]) => new Option(label, value)));
+  fitSelect(select);
+ }
+ if (choices.some(([value]) => value === old)) select.value = old;
+ select.dataset.initialized = '1';
+}
+function options(id, values, title) {
+ updateOptions(id, [['', title], ...values.map(value => [value, value])]);
+}
+function collectionOptions(values=[]) {
+ updateOptions('collection', [
+  ['', 'Все правила'], ['__defined__', 'С правилом'], ['__undefined__', 'Без правила'],
+  ...values.map(value => [value, value])
+ ]);
+}
 function parameters(exporting=false) {return new URLSearchParams({q:$('search').value,device:$('device').value,route:state.tab==='dns'?'':$('route').value,protocol:state.tab==='dns'?'':$('protocol').value,scope:'all',collection:state.tab==='dns'?'':$('collection').value,connection_state:state.tab==='dns'?'':$('connection_state').value,since:$('since').value,limit:exporting?'6000':$('limit').value,offset:exporting?'0':String(state.offset),sort:state.sort,order:state.order,...(exporting?{export:'csv'}:{})});}
 function headers(){const tr=element('tr');for(const [key,label] of state.tab==='dns'?dnsColumns:connectionColumns){const th=element('th');th.scope='col';if(!key){th.textContent=label;tr.append(th);continue;}const button=element('button','',label);if(state.sort===key){button.append(element('span','sort-arrow',state.order==='desc'?'↓':'↑'));th.setAttribute('aria-sort',state.order==='desc'?'descending':'ascending');}button.addEventListener('click',()=>{state.order=state.sort===key&&state.order==='desc'?'asc':'desc';state.sort=key;state.offset=0;headers();load();});th.append(button);tr.append(th);}$('thead').replaceChildren(tr);}
 function openDialog(title,body){$('dialog-title').textContent=title;$('dialog-body').replaceChildren(body);$('details').showModal();}
@@ -53,11 +124,13 @@ function details(row){const dl=element('dl');let pairs;
  if(editable)decorateRule(dl,row);
  openDialog(row.host||row.device,dl);
 }
-function renderRows(rows,now){const fragment=document.createDocumentFragment();if(!rows.length){const tr=element('tr'),td=element('td','empty',state.tab==='dns'?'Запросов по этим фильтрам пока нет. DNS-кэш устройства может ещё действовать.':'Соединений по этим фильтрам нет. Попробуйте сбросить поиск или включить завершённые.');td.colSpan=state.tab==='dns'?dnsColumns.length:connectionColumns.length;tr.append(td);fragment.append(tr);}
+function renderRows(rows,now){
+ lineObserver.disconnect();
+ const fragment=document.createDocumentFragment();if(!rows.length){const tr=element('tr'),td=element('td','empty',state.tab==='dns'?'Запросов по этим фильтрам пока нет. DNS-кэш устройства может ещё действовать.':'Соединений по этим фильтрам нет. Попробуйте сбросить поиск или включить завершённые.');td.colSpan=state.tab==='dns'?dnsColumns.length:connectionColumns.length;tr.append(td);fragment.append(tr);}
  for(const row of rows){const tr=element('tr');tr.tabIndex=0;tr.setAttribute('aria-label',`${row.device}: ${row.host||row.destination_ip}`);tr.addEventListener('click',()=>details(row));tr.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target===tr)details(row);});const add=node=>{const td=element('td');td.append(node);tr.append(td);return td;};
  const addRule=()=>{const cell=add(collectionCell(row));if(editable)decorateRule(cell,row);};
- if(state.tab==='dns'){add(element('span','mono',clock(row.time)));add(two(row.device,row.source_ip));add(element('span','mono',row.host));if(editable)addRule();add(element('span','badge',row.qtype));add(element('span','mono',row.resolver));const node=two(row.status,row.answers?.slice(0,2).join(', '));if(row.status!=='OK')node.classList.add('muted');add(node);add(element('span','numbers',row.latency===null?'—':`${row.latency} мс`));}
- else{const tm=two(clock(row.first_seen),['kedrtm','previous_core'].includes(row.time_source)?'открыто':'впервые замечено',true);add(tm);const dev=element('div','device-cell');dev.append(element('span','device-icon',/phone|Huawei|Infinix|Tablet/i.test(row.device)?'▯':'▣'),two(row.device,row.source_ip));add(dev);let label=row.host||row.destination_ip||'—';let sub=row.host?(row.destination_ip?(fake(row.destination_ip)?`FakeIP ${row.destination_ip}`:row.destination_ip):`порт ${row.destination_port}`):(row.dns_names?.length?`DNS: ${row.dns_names.join(', ')}`:`порт ${row.destination_port}`);const dest=two(label,sub,true);dest.title=label;add(dest);add(proxyCell(row));addRule();add(element('span','mono',row.network.toUpperCase()));add(connectionState(row));add(element('span','numbers download',traffic(row,'download')));add(element('span','numbers',traffic(row,'upload')));add(element('span','numbers',bytes(row.download_rate)+'/с'));add(element('span','muted',ago(row.last_seen,now)));}
+ if(state.tab==='dns'){add(element('span','mono',clock(row.time)));add(addressCell(row.device,row.source_ip,false));add(addressCell(row.host));if(editable)addRule();add(element('span','badge',row.qtype));add(scrollingLine(row.resolver, 'mono'));const node=element('div');node.append(scrollingLine(row.status));if(row.answers?.length)node.append(scrollingLine(row.answers.slice(0,2).join(', '),'secondary'));if(row.status!=='OK')node.classList.add('muted');add(node);add(element('span','numbers',row.latency===null?'—':`${row.latency} мс`));}
+ else{const tm=two(clock(row.first_seen),['kedrtm','previous_core'].includes(row.time_source)?'открыто':'впервые замечено',true);add(tm);const dev=element('div','device-cell');dev.append(element('span','device-icon',/phone|Huawei|Infinix|Tablet/i.test(row.device)?'▯':'▣'),addressCell(row.device,row.source_ip,false));add(dev);let label=row.host||row.destination_ip||'—';let sub=row.host?(row.destination_ip?(fake(row.destination_ip)?`FakeIP ${row.destination_ip}`:row.destination_ip):`порт ${row.destination_port}`):(row.dns_names?.length?`DNS: ${row.dns_names.join(', ')}`:`порт ${row.destination_port}`);add(addressCell(label,sub));add(proxyCell(row));addRule();add(element('span','mono',row.network.toUpperCase()));add(connectionState(row));add(element('span','numbers download',traffic(row,'download')));add(element('span','numbers',traffic(row,'upload')));add(element('span','numbers',bytes(row.download_rate)+'/с'));add(element('span','muted',ago(row.last_seen,now)));}
  fragment.append(tr);}$('tbody').replaceChildren(fragment);
 }
 async function load(){clearTimeout(state.timer);if(state.controller)state.controller.abort();state.controller=new AbortController();const controller=state.controller;try{const response=await fetch(`/api/${state.tab}?${parameters()}`,{signal:state.controller.signal});if(!response.ok)throw Error(`HTTP ${response.status}`);const data=await response.json();if(controller.signal.aborted)return;state.rows=data.rows;state.total=data.total;const s=data.stats,h=data.health;collectionOptions(data.collections);options('device',data.devices,'Все устройства');options('route',data.routes,'Все прокси');$('stat-active').textContent=s.active.toLocaleString('ru-RU');$('stat-direct').textContent=s.direct.toLocaleString('ru-RU');$('stat-routed').textContent=`${s.vpn} / ${s.zapret}`;$('stat-routed-sub').textContent='VPN / через zapret';$('stat-stored').textContent=`${s.stored.toLocaleString('ru-RU')} в истории · до 6 часов`;$('stat-speed').textContent='↓ '+bytes(s.download_rate)+'/с';$('stat-up').textContent='↑ '+bytes(s.upload_rate)+'/с';$('count-connections').textContent=s.active;$('count-dns').textContent=s.dns;
@@ -68,10 +141,9 @@ async function load(){clearTimeout(state.timer);if(state.controller)state.contro
 function schedule(){clearTimeout(state.timer);if(!state.paused)state.timer=setTimeout(load,Number($('refresh').value));}
 for(const id of fields.filter(id=>id!=='search'))$(id).addEventListener('change',()=>{state.offset=0;load();});
 let searchTimer;$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{state.offset=0;load();},250);});
-$('refresh').addEventListener('change',schedule);$('pause').addEventListener('click',()=>{state.paused=!state.paused;$('pause').textContent=state.paused?'▶ Продолжить':'Ⅱ Пауза';$('pause').setAttribute('aria-pressed',String(state.paused));if(state.paused){clearTimeout(state.timer);$('live').textContent='На паузе';}else load();});
+$('refresh').addEventListener('change',schedule);$('pause').addEventListener('click',()=>{state.paused=!state.paused;$('pause').textContent=state.paused?'▶ Продолжить':'Пауза';$('pause').setAttribute('aria-pressed',String(state.paused));if(state.paused){clearTimeout(state.timer);$('live').textContent='На паузе';}else load();});
 document.querySelectorAll('[data-tab]').forEach(button=>button.addEventListener('click',()=>{state.tab=button.dataset.tab;state.offset=0;state.sort=state.tab==='dns'?'time':'first_seen';state.order='desc';document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('selected',x===button));for(const id of ['route','protocol','collection','connection_state'])$(id).hidden=state.tab==='dns';headers();load();}));
-$('reset').addEventListener('click',()=>{for(const id of ['search','device','route','protocol','collection','connection_state'])$(id).value='';$('since').value='21600';state.offset=0;load();});$('previous').addEventListener('click',()=>{state.offset=Math.max(0,state.offset-Number($('limit').value));load();});$('next').addEventListener('click',()=>{state.offset+=Number($('limit').value);load();});
+$('previous').addEventListener('click',()=>{state.offset=Math.max(0,state.offset-Number($('limit').value));load();});$('next').addEventListener('click',()=>{state.offset+=Number($('limit').value);load();});
 $('export').addEventListener('click',async()=>{const button=$('export');button.disabled=true;try{const response=await fetch(`/api/${state.tab}?${parameters(true)}`);if(!response.ok)throw Error('CSV недоступен');const url=URL.createObjectURL(await response.blob());const a=element('a');a.href=url;a.download=`router-${state.tab}-${new Date().toISOString().slice(0,10)}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){$('notice').hidden=false;$('notice').textContent=error.message;}finally{button.disabled=false;}});
 $('close-dialog').addEventListener('click',()=>$('details').close());$('details').addEventListener('click',e=>{if(e.target===$('details'))$('details').close();});
-$('about').addEventListener('click',()=>{const body=element('div','help');const paragraphs=[['Источники','Журнал KedrTM дополняет таблицу conntrack, в которой виден прямой трафик через провайдера. DIRECT — обычный выход; LAN — локальная сеть; Названия прокси берутся из настроенного маршрута. Прокси для перехваченного трафика может появиться после следующего обновления.'],['Адреса и запросы','Домен определяется по данным KedrTM или открытому TLS SNI. Связанные DNS-имена показаны отдельно: общий IP CDN не доказывает обращение к конкретному домену. DNS-вкладка показывает обычные DNS-запросы, видимые на LAN. Зашифрованные DNS-запросы и полные HTTPS-URL не раскрываются.'],['Время и история','Ядро KedrTM сообщает время открытия своих соединений. Для остальных отображается первое наблюдение. UDP-записи живут до истечения таймаута ядра. История хранится в памяти роутера: до 6 часов, максимум 6000 соединений и 4000 DNS-запросов. При перезапуске службы история восстанавливается из последнего локального снимка. Пауза останавливает только обновление страницы.'],['Что может быть не видно','Локальные пакеты между устройствами могут пройти через коммутатор, минуя наблюдение роутера. Трафик внутри VPN, запущенного на ПК, виден как соединение с VPN-сервером. Счётчики ядра включают заголовки, а KedrTM считает полезные данные.']];for(const [title,text]of paragraphs){const p=element('p');p.append(element('strong','',title+'. '),document.createTextNode(text));body.append(p);}openDialog('Как читать данные',body);});
 headers();load();

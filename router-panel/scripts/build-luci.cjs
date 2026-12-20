@@ -28,7 +28,8 @@ function scope(css) {
       if(css[end]==='}') depth--;
     }
     const selector=css.slice(cursor,open).trim(), body=css.slice(open+1,end-1);
-    if(selector.startsWith('@media')) output+=selector+'{'+scope(body)+'}';
+    if(selector.startsWith('@keyframes')) output+=selector+'{'+body+'}';
+    else if(/^@(media|supports|container)\b/.test(selector)) output+=selector+'{'+scope(body)+'}';
     else if(!selector.startsWith('@')) {
       output+=selector.split(',').map(s=>s.trim()==='body'?'.router-panel':'.router-panel '+s.trim()).join(',')+'{'+body+'}';
     }

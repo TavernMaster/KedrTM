@@ -1056,15 +1056,19 @@ ubus call luci.kedrtm module_action '${payload}'
       const style = document.querySelector('.router-panel link[rel=stylesheet]');
       const currentStyle = new URL(style.href).searchParams.get('v') === L.env.resource_version;
       const navigation=document.querySelector('.kedrtm-tabs'), group=navigation.querySelector('.kedrtm-journal-actions');
-      const live=group.querySelector('#live'), about=group.querySelector('#about'), pause=document.querySelector('.router-panel #pause');
+      const live=group.querySelector('#live'), panel=document.querySelector('.router-panel'), pause=panel.querySelector('#pause');
       const aligned=group.getBoundingClientRect().left>=navigation.querySelector('[role=tablist]').getBoundingClientRect().right;
-      const onlyOne=document.querySelectorAll('#live').length===1 && !document.querySelector('.router-panel #about') &&
-          !document.querySelector('.router-panel .panel-header').getClientRects().length;
+      const onlyOne=document.querySelectorAll('#live').length===1 && !panel.querySelector('.panel-header').getClientRects().length;
       const controlsBelow=pause.getBoundingClientRect().top>=navigation.getBoundingClientRect().bottom;
-      about.click();
-      const help=document.querySelector('.router-panel #details');
-      const opensHelp=help.open && help.querySelector('#dialog-title').textContent==='Как читать данные';
-      help.querySelector('#close-dialog').click();
+      const noUnusedControls=!group.querySelector('#about') && !panel.querySelector('#about,#reset');
+      const filters=[...panel.querySelectorAll('.filters .search,.filters select:not([hidden])')];
+      const compactFilters=filters.length===7 && filters.every(el=>el.offsetHeight===34 && el.offsetTop===filters[0].offsetTop);
+      const refresh=panel.querySelector('#refresh'), initial=refresh.value, width=refresh.offsetWidth;
+      const stableWidth=[...refresh.options].every(option=>{
+        refresh.value=option.value;
+        return refresh.offsetWidth===width;
+      });
+      refresh.value=initial;
       pause.click();
       const statusFollowsPause=live.textContent==='На паузе';
       document.querySelector('[role=tab]').click();
@@ -1072,7 +1076,7 @@ ubus call luci.kedrtm module_action '${payload}'
       [...document.querySelectorAll('[role=tab]')].find(node=>node.textContent==='Журнал').click();
       const restored=navigation.querySelector('.kedrtm-journal-actions')===group;
       pause.click();
-      return {currentStyle,aligned,onlyOne,controlsBelow,opensHelp,statusFollowsPause,hiddenOnMethods,restored};
+      return {currentStyle,aligned,onlyOne,controlsBelow,noUnusedControls,compactFilters,stableWidth,statusFollowsPause,hiddenOnMethods,restored};
     })()`);
     await until(reporting, 'Journal resumes after switching tabs');
     await call('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});

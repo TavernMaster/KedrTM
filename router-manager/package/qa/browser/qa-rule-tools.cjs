@@ -18,7 +18,8 @@ async function setup(model) {
     const row = tab === 'dns' ? {host:'dns.example.', device:'QA', answers:['198.18.1.1','2001:db8::1'], qtype:'A',
       status:'OK', latency:1, time:now} : {host:'WWW.Example.', device:'QA', route:'DIRECT', network:'tcp',
       first_seen:now, last_seen:now, destination_ip:'192.0.2.1', download:0, upload:0, download_rate:0};
-    return [row, {...row, route:'', kind:'unknown', collection:'YouTube', collection_tags:['catalog-youtube_zapret_local_domains_ruleset'], host:'long-subdomain.'.repeat(6) + 'example.org'}];
+    return [row, {...row, route:'', kind:'unknown', collection:'YouTube', collection_tags:['catalog-youtube_zapret_local_domains_ruleset'],
+      host:'long-subdomain.'.repeat(6) + 'example.org', failed:true, failure_reason:'TCP не получил ответа при установлении соединения'}];
   };
   const mock = async tab => ({ok:true, json:async () => ({
     now, devices:[], routes:[], total:2, collections:[], health:{api:true, conntrack:true, capture:true, sampled:now},
@@ -84,10 +85,12 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
     await evaluate('(' + setup.toString() + ')(' + JSON.stringify(model) + ')');
     await until("qaTools.area() && qaTools.journal.querySelector('.kedrtm-journal-rule') !== null", 'Editor and connections', 15000);
     await checkJournalButtons();
+    await until("!!qaTools.journal.querySelector('tbody tr:nth-child(2) .state .scrolling')", 'Long connection state', 5000);
     assert.equal(await run(`
       const rows=journal.querySelectorAll('tbody tr');
       const direct=rows[0].cells[3].querySelector('.badge');
-      const ok=direct.textContent==='DIRECT' && direct.offsetHeight<35 && rows[1].cells[3].textContent==='—';
+      const ok=direct.textContent==='DIRECT' && direct.offsetHeight<35 && rows[1].cells[3].textContent==='—' &&
+        !rows[0].querySelector('.scrolling') && !!rows[1].cells[2].querySelector('.scrolling');
       rows[1].querySelector('.kedrtm-journal-rule').click();
       return ok;
     `), true);

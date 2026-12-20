@@ -51,7 +51,11 @@ return view.extend({
             failures.hidden = !value;
             if (!value) {
                 failures.replaceChildren();
-                if (started) root.querySelector('#reset').click();
+                if (started) {
+                    const state = root.querySelector('#connection_state');
+                    state.value = '';
+                    state.dispatchEvent(new Event('change'));
+                }
                 return;
             }
             const header = E('div', {class: 'kedrtm-chain-actions'}, [
