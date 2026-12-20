@@ -46,12 +46,17 @@ In the **Journal**, click the name in the **Rule** column or **Choose rule**.
 Categories start collapsed. Expand one or search by name, then choose a rule
 and click **Apply**. To select a different address, open the row
 details and click the domain or IP. Temporary FakeIP addresses are excluded.
-Domains match exactly (`=example.com`) unless you select **Include subdomains**.
+**Include subdomains** is checked by default. Clear it to match only the
+exact domain (`=example.com`).
 
 For new connections a pinned rule with a configured route takes precedence
-over matching lists and subnets. The original lists stay intact. Click
-**Reset selection** to restore normal matching. You can also manage pins
-under **Pinned in the journal** in the rule editor. **Proxy** shows the
+over matching lists and subnets. The original lists stay intact. Addresses
+from the journal appear at the end of **My addresses** without priority labels.
+Click **Reset selection** in the journal or remove the line and save the rule
+to clear its priority. Resetting in the journal preserves a matching address
+you had already entered manually.
+
+**Proxy** shows the
 actual route under the current proxy name. A dash means the proxy is unknown
 or has been removed. YouTube and Discord each include
 their Zapret lists under one rule name.

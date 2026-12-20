@@ -54,6 +54,17 @@ impl<'a> Current<'a> {
         self.revision == revision
     }
 
+    fn editable_pins(&self, edit: &Value) -> Vec<Value> {
+        // Older LuCI clients submit only the manual part of the list.
+        if edit["operation"] == "user_addresses" && edit["field"] == "mixed_with_journal" {
+            return self.entry["journal_addresses"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+        }
+        Vec::new()
+    }
+
     fn view(&self, rules: &Value) -> io::Result<Value> {
         let id = self.entry["id"].as_str().unwrap();
         let upstream = !self.source.upstream.is_null();
@@ -132,7 +143,8 @@ pub(super) fn rpc(
             if method == "rule_path_preview" {
                 edit["rule_path"] = json!(json_argument::<Vec<usize>>(arguments, "rule_path")?);
             }
-            let candidate = catalog::edited_source(&current.source, edit)?;
+            let mut pins = current.editable_pins(&edit);
+            let candidate = catalog::edited_source(&current.source, edit, &mut pins)?;
             if field(arguments, "operation")? == "user_addresses" {
                 return Ok(json!({"policy_revision":revision,"saved":false,"activated":false}));
             }
@@ -310,8 +322,18 @@ pub(in crate::controller) fn change_policy(
                     input["rule_path"].clone()
                 )?);
             }
-            let artifact = catalog::edit_and_store(&root, id, &current.source, edit)?;
-            set_artifact(policy_entry(policy, id)?, &artifact);
+            let mut pins = current.editable_pins(&edit);
+            let count = pins.len();
+            let artifact = catalog::edit_and_store(&root, id, &current.source, edit, &mut pins)?;
+            let entry = policy_entry(policy, id)?;
+            set_artifact(entry, &artifact);
+            if pins.len() != count {
+                if pins.is_empty() {
+                    entry.as_object_mut().unwrap().remove("journal_addresses");
+                } else {
+                    entry["journal_addresses"] = Value::Array(pins);
+                }
+            }
         }
         "rule_refresh" => {
             let current = Current::load(settings, policy, revision, id)?;

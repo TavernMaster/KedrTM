@@ -224,9 +224,13 @@ async fn refresh_one(
     }
 }
 
-pub(crate) fn edited_source(source: &PolicySource, mut edit: Value) -> io::Result<Value> {
+pub(crate) fn edited_source(
+    source: &PolicySource,
+    mut edit: Value,
+    pins: &mut Vec<Value>,
+) -> io::Result<Value> {
     if edit["operation"] == "user_addresses" {
-        let (_, _, _, candidate) = replace_addresses(source, &edit["value"])?;
+        let (_, _, _, candidate) = replace_addresses(source, &edit["value"], pins)?;
         return Ok(candidate);
     }
     if source.upstream["kind"] == "origin_union" {
@@ -393,14 +397,70 @@ pub(crate) fn rebase_catalog(
     )
 }
 
+// Journal-only rows live in the policy. Keep them out of the source overlay so that
+// moving or resetting a pin cannot leave a second, ordinary match behind.
+fn split_journal_rows(manual: &[Value], incoming: &mut Vec<Value>, pins: &mut Vec<Value>) {
+    if pins.is_empty() {
+        return;
+    }
+    let mut keys = std::collections::HashMap::new();
+    for (index, pin) in pins.iter().enumerate() {
+        let address = pin.as_str().unwrap();
+        let (field, key) = if let Some(host) = address.strip_prefix('=') {
+            ("domain", host.to_owned())
+        } else if let Ok(ip) = address.parse::<std::net::IpAddr>() {
+            let width = if ip.is_ipv4() { 32 } else { 128 };
+            ("ip_cidr", format!("{}/{width}", editor::ip_display(ip)))
+        } else {
+            ("domain_suffix", address.to_owned())
+        };
+        keys.entry(field)
+            .or_insert_with(std::collections::HashMap::new)
+            .insert(key, index);
+    }
+    let mut saved = vec![false; pins.len()];
+    let mut retained = vec![false; pins.len()];
+    for rule in manual {
+        for (field, values) in rule.as_object().unwrap() {
+            let Some(entries) = keys.get(field.as_str()) else {
+                continue;
+            };
+            for value in editor::selector_values(values).unwrap() {
+                if let Some(&index) = entries.get(value) {
+                    saved[index] = true;
+                }
+            }
+        }
+    }
+    incoming.retain_mut(|rule| {
+        let (field, values) = rule.as_object_mut().unwrap().iter_mut().next().unwrap();
+        let Some(entries) = keys.get(field.as_str()) else {
+            return true;
+        };
+        let values = values.as_array_mut().unwrap();
+        values.retain(|value| {
+            if let Some(&index) = entries.get(value.as_str().unwrap()) {
+                retained[index] = true;
+                return saved[index];
+            }
+            true
+        });
+        !values.is_empty()
+    });
+    let mut keep = retained.into_iter();
+    pins.retain(|_| keep.next().unwrap());
+}
+
 fn replace_addresses(
     source: &PolicySource,
     input: &Value,
+    pins: &mut Vec<Value>,
 ) -> io::Result<(Value, Value, Value, Value)> {
     let mut lists = AddressLists::new(source)?;
-    lists.replace(editor::addresses(
-        input.as_str().ok_or_else(|| invalid("Invalid addresses"))?,
-    )?)?;
+    let mut incoming =
+        editor::addresses(input.as_str().ok_or_else(|| invalid("Invalid addresses"))?)?;
+    split_journal_rows(&lists.additions, &mut incoming, pins);
+    lists.replace(incoming)?;
     let effective = overlay::apply(lists.base.clone(), &lists.overlay)?;
     crate::routing::validate_source(&effective).map_err(invalid)?;
     Ok((lists.base, lists.overlay, lists.upstream, effective))
@@ -411,6 +471,32 @@ mod address_list_tests {
     use super::*;
 
     #[test]
+    fn journal_rows_keep_manual_matches_and_track_exact_and_suffix_separately() {
+        let manual = editor::addresses("keep.test\n192.0.2.1\n192.0.2.0/24").unwrap();
+        let mut pins = vec![
+            json!("keep.test"),
+            json!("=keep.test"),
+            json!("remove.test"),
+            json!("192.0.2.1"),
+            json!("192.0.2.2"),
+            json!("2001:db8::1"),
+        ];
+        let mut lines = editor::addresses(
+            "KEEP.TEST.\nnew.test\n192.0.2.1/32\n192.0.2.2\n192.0.2.0/24\n2001:db8:0::1/128",
+        )
+        .unwrap();
+        split_journal_rows(&manual, &mut lines, &mut pins);
+        assert_eq!(
+            json!(pins),
+            json!(["keep.test", "192.0.2.1", "192.0.2.2", "2001:db8::1"])
+        );
+        assert_eq!(
+            lines,
+            editor::addresses("keep.test\nnew.test\n192.0.2.1\n192.0.2.0/24").unwrap()
+        );
+    }
+
+    #[test]
     fn refresh_replays_one_mixed_address_list_over_the_new_source() {
         let mut source = PolicySource::empty(json!({"url":"https://catalog.example.test/list"}));
         source.base = json!({"version":3,"rules":[{"domain_suffix":["before.example.test"]}]});
@@ -418,6 +504,7 @@ mod address_list_tests {
         let (_, overlay, _, _) = replace_addresses(
             &source,
             &json!("example.test\n=exact.example.test\n192.0.2.3/24\n2001:db8::1\nexample.test"),
+            &mut Vec::new(),
         )
         .unwrap();
         let base = json!({"version":3,"rules":[{"domain":["after.example.test"]}]});
@@ -436,7 +523,7 @@ mod address_list_tests {
         source.overlay = overlay;
         source.effective = updated;
         assert_eq!(address_lists(&source).unwrap().1.len(), 3);
-        let (_, _, _, cleared) = replace_addresses(&source, &json!("")).unwrap();
+        let (_, _, _, cleared) = replace_addresses(&source, &json!(""), &mut Vec::new()).unwrap();
         assert_eq!(cleared, base);
     }
 }
@@ -446,9 +533,10 @@ pub(crate) fn edit_and_store(
     id: &str,
     source: &PolicySource,
     mut edit: Value,
+    pins: &mut Vec<Value>,
 ) -> io::Result<Value> {
     if edit["operation"] == "user_addresses" {
-        let (base, patch, upstream, candidate) = replace_addresses(source, &edit["value"])?;
+        let (base, patch, upstream, candidate) = replace_addresses(source, &edit["value"], pins)?;
         let binary = srs::encode(&candidate)?;
         return artifacts::store(
             &json!({"id":id,"root":root,"base_ruleset":base,
@@ -467,7 +555,7 @@ pub(crate) fn edit_and_store(
             &binary,
         );
     }
-    let next = edited_source(source, edit.clone())?;
+    let next = edited_source(source, edit.clone(), pins)?;
     let binary = srs::encode(&next)?;
     let (base, patch) = if source.upstream.is_null() {
         (next, json!({"version":2,"operations":[]}))

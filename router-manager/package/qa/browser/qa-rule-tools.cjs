@@ -143,7 +143,7 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
       await until("!!qaTools.modal('[data-journal-rule] summary')", 'Journal rule list', 10000);
       assert.equal(await run(`
         const list=modal('[data-journal-rule]'), box=modal('.kedrtm-journal-picker');
-        return !modal('select') && !list.querySelector('details[open]') &&
+        return modal('input[type=checkbox]').checked && !modal('select') && !list.querySelector('details[open]') &&
           list.querySelectorAll('details').length === 4 && modal('[data-journal-save]').disabled && !modal('[data-journal-clear]').offsetWidth &&
           !box.textContent.includes('Мои адреса') && box.scrollWidth <= box.clientWidth &&
           modal('input[type=search]').getBoundingClientRect().right <= box.getBoundingClientRect().right + 1;
@@ -177,8 +177,9 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
     assert.equal(writes.length, 1);
     assert.equal(writes[0].action, 'rule_pin');
     assert.ok(writes[0].apply);
-    assert.deepEqual(JSON.parse(writes[0].arguments), {id:'qa_list',address:'=www.example',clear:false});
-    await until("qaTools.area()?.value === 'keep.example\\n'", 'Original addresses preserved', 10000);
+    assert.deepEqual(JSON.parse(writes[0].arguments), {id:'qa_list',address:'www.example',clear:false});
+    await until("qaTools.area()?.value === 'keep.example\\nwww.example\\n'", 'Journal address appended', 10000);
+    assert.ok(await run("return !editor.querySelector('.kedrtm-journal-pins') && !editor.textContent.includes('Закреплено в журнале')"));
     await run("journal.querySelector('.kedrtm-journal-rule').click()");
     await until("!!qaTools.modal('[data-journal-clear]:not([hidden])')", 'Reset available', 10000);
     assert.equal(await run("return modal('[data-journal-save]').disabled && !modal('details[open]')"), true);
@@ -190,12 +191,13 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
     `);
     await save();
     await until("qaTools.journal.querySelector('.kedrtm-journal-rule').textContent === 'YouTube'", 'Pin moved', 10000);
-    assert.deepEqual(JSON.parse(writes[1].arguments), {id:'youtube',address:'=www.example',clear:false});
+    await until("qaTools.area()?.value === 'keep.example\\n'", 'Moved address removed from previous rule', 10000);
+    assert.deepEqual(JSON.parse(writes[1].arguments), {id:'youtube',address:'www.example',clear:false});
     await run("journal.querySelector('.kedrtm-journal-rule').click()");
     await until("!!qaTools.modal('[data-journal-clear]:not([hidden])')", 'Reset after move', 10000);
     await run("modal('[data-journal-clear]').click()");
     await until("qaTools.journal.querySelector('.kedrtm-journal-rule').dataset.pinned === 'false'", 'Pin cleared', 10000);
-    assert.deepEqual(JSON.parse(writes[2].arguments), {id:'youtube',address:'=www.example',clear:true});
+    assert.deepEqual(JSON.parse(writes[2].arguments), {id:'youtube',address:'www.example',clear:true});
     await openJournalRule();
     assert.equal(await run(`
       const search=modal('input[type=search]');
@@ -237,6 +239,16 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
     await until("!document.body.classList.contains('modal-overlay-active') && qaTools.area() !== null", 'IPv6 pin', 10000);
     assert.equal(writes.length, 4);
     assert.deepEqual(JSON.parse(writes[3].arguments), {id:'qa_list',address:'2001:db8::1',clear:false});
+    await until("qaTools.area()?.value === 'keep.example\\n2001:db8::1\\n'", 'IPv6 appended without prefix', 10000);
+    await run("journal.querySelector('.kedrtm-journal-rule').click()");
+    await until("!!qaTools.modal('[data-rule-category=Custom] summary')", 'Choose exact DNS address', 10000);
+    assert.ok(await run("return modal('input[type=checkbox]').checked"));
+    await run("modal('input[type=checkbox]').click();modal('[data-rule-category=Custom] summary').click()");
+    await until("!!qaTools.modal('[data-rule-pick=qa_list]')", 'Expand exact DNS choices', 5000);
+    await run("modal('[data-rule-pick=qa_list]').click()");
+    await save();
+    await until("qaTools.area()?.value === 'keep.example\\n2001:db8::1\\n=dns.example\\n'", 'Exact domain appended last', 10000);
+    assert.deepEqual(JSON.parse(writes[4].arguments), {id:'qa_list',address:'=dns.example',clear:false});
     const checkSettings = () => run(`
       const open = () => proxies.querySelector('[data-catalog-chain=qa_list] .kedrtm-rule-settings').click();
       const action = text => Array.from(modal('.kedrtm-form-actions').querySelectorAll('button'))

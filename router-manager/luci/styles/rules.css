@@ -39,9 +39,6 @@
 .kedrtm-journal-picker .kedrtm-rule-results button>span{min-width:0}
 .kedrtm-journal-picker .kedrtm-rule-results button:focus-visible{outline:2px solid var(--k-link);outline-offset:-2px}
 .kedrtm-journal-current{overflow-wrap:anywhere;color:var(--k-muted);font-size:12px}
-.kedrtm-journal-pins{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:6px}
-.kedrtm .kedrtm-journal-pins li{min-width:0;max-width:100%}
-.kedrtm .kedrtm-journal-pins button{white-space:normal;overflow-wrap:anywhere;max-width:100%;margin:0;text-align:start}
 .kedrtm-journal-picker [role=status]{font-size:13px;color:var(--k-muted);overflow-wrap:anywhere}
 .kedrtm .router-panel .kedrtm-journal-targets{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
 .kedrtm .router-panel .kedrtm-journal-targets button{min-width:0;max-width:100%;margin:0;white-space:normal;overflow-wrap:anywhere;text-align:start}

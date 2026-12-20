@@ -18,7 +18,7 @@ const preview=rpc.declare({ nobatch: true,object:'luci.kedrtm',method:'rule_prev
 const addressExample = _('domain.com, =domain.com или 192.168.1.0/24');
 const geoipId = '@geoip';
 const geoipFilter = '\x1fgeoip';
-function addresses(rules) {
+function addresses(rules, journal = []) {
     const lines = new Set();
     const prefixes = {domain:'=', domain_suffix:'', ip_cidr:'', domain_keyword:'keyword:', domain_regex:'regex:'};
     function visit(list) {
@@ -32,6 +32,7 @@ function addresses(rules) {
         }
     }
     visit(rules);
+    for (const address of journal) lines.add(address);
     return [...lines].join('\n');
 }
 function addressLabel(label){
@@ -69,7 +70,7 @@ function addressArea(rows, initial = '', readonly = false) {
 }
 
 async function checkAddresses(id, revision, value, model) {
-    const args = {id, revision, operation:'user_addresses', field:'mixed', value:addressText(value), rule_index:-1};
+    const args = {id, revision, operation:'user_addresses', field:'mixed_with_journal', value:addressText(value), rule_index:-1};
     const result = jobs.checked(await preview(id, revision, args.operation, args.field, args.value, args.rule_index));
     const row = model.categories?.find(item => item.id === id);
     const core = model.core;
@@ -193,9 +194,10 @@ function journalSource(group) {
     return assigned(primary) ? primary : group.sources.find(assigned) || primary;
 }
 
-function chooseJournalRule(address, label, row, getEditor, editing) {
+function chooseJournalRule(address, label, row, getEditor) {
     const domain = address.startsWith('=');
     const suffix = E('input', {type:'checkbox', change:update});
+    suffix.checked = domain;
     const search = E('input', {type:'search', placeholder:_('Поиск правил'), 'aria-label':_('Поиск правил')});
     const results = E('ul', {class:'kedrtm-rule-results', 'data-journal-rule':'true', 'aria-label':_('Правила')});
     const summary = E('small', {class:'kedrtm-journal-current'}, _('Загружаем правила…'));
@@ -281,10 +283,9 @@ function chooseJournalRule(address, label, row, getEditor, editing) {
         collections = catalogs.collections;
         pins = journalPins(catalogs.groups);
         refreshJournal(pins);
-        const owner = editing ? pins.get(editing) : journalOwner(pins, address);
+        const owner = pins.get(value()) || journalOwner(pins, address);
         const tags = new Set((row.collection_tags || []).map(tag => tag.replace(/^catalog-/, '')));
         current = owner?.group || catalogs.groups.find(group => group.sources.some(item => tags.has(item.id)));
-        if (domain && owner?.address === label) suffix.checked = true;
         summary.textContent = owner
             ? _('Закреплено') + ' · ' + (owner.group.address || owner.group.title) + (owner.address === address ? '' : ' · ' + owner.address)
             : _('Текущее правило') + ' · ' + (current?.address || current?.title || _('Не задано'));
@@ -434,6 +435,7 @@ return baseclass.extend({
                     await inventory().then(jobs.checked).then(fresh=>{
                         const previous=selected(),target=wanted||previous,created=!!wanted;
                         model=fresh;choices(target);wanted=null;
+                        if(result.action==='rule_edit')refreshJournal(journalPins(groups));
                         if(selected()!==previous){
                             editor.scrollTop=0;
                             onRuleChange?.(root,!(created&&selected()===target));
@@ -603,16 +605,7 @@ return baseclass.extend({
                     const remote=addressArea(8, addresses((value.source_ruleset || value.ruleset)?.rules), true);
                     fields.push(E('label',{class:'kedrtm-rule-address-field'},[_('Адреса источника'),remote]));
                 }
-                if(value.journal_addresses?.length) {
-                    const pins=E('ul', {class:'kedrtm-journal-pins'}, value.journal_addresses.map(address => {
-                        const label=address.replace(/^=/,'');
-                        return E('li',{},E('button',{class:'btn',type:'button','data-edit':'true',
-                            click:()=>chooseJournalRule(address.startsWith('=') || addressLabel(address) ? address : '='+address,
-                                label, {}, ()=>root, address)},address));
-                    }));
-                    fields.push(E('details',{},[E('summary',{},_('Закреплено в журнале')+' · '+value.journal_addresses.length), pins]));
-                }
-                const saved=addresses(value.user_rules);
+                const saved=addresses(value.user_rules, value.journal_addresses);
                 const additions=addressArea(7, addressDrafts.get(ident)??saved);
                 const save=E('button',{class:'btn cbi-button-action',type:'button','data-edit':'true',
                     'data-save-addresses':'true',click:()=>saveAddresses(additions.value)},_('Сохранить адреса'));

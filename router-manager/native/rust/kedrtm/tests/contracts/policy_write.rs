@@ -233,6 +233,32 @@ fn journal_edits_and_pins_preserve_sources_and_reject_stale_previews() {
     assert!(other_rule().get("journal_addresses").is_none());
     pin(id, true, "f");
     assert_eq!(fs::read(&file).unwrap(), before);
+
+    let stale = read()["revision"].clone();
+    pin(id, false, "1");
+    let edit_list = |revision: Value, value: &str| {
+        json!({"id":id, "revision":revision,
+        "operation":"user_addresses", "field":"mixed_with_journal", "value":value, "rule_index":-1})
+    };
+    let manual = "keep.example\n192.0.2.0/24\n=www.example\nnew.example";
+    assert!(rpc("rule_preview", edit_list(stale, manual))["error"].is_string());
+    let edit = edit_list(read()["revision"].clone(), &format!("{manual}\n{address}"));
+    let preview = rpc("rule_preview", edit.clone());
+    save("rule_edit", &edit, &preview["policy_revision"], "2");
+    let pinned = read();
+    assert_eq!(pinned["journal_addresses"], json!([address]));
+    assert_eq!(
+        pinned["user_rules"],
+        json!([{"domain":["www.example"]},
+        {"domain_suffix":["keep.example","new.example"]},{"ip_cidr":["192.0.2.0/24"]}])
+    );
+    let remove = edit_list(pinned["revision"].clone(), manual);
+    let preview = rpc("rule_preview", remove.clone());
+    assert_eq!(read(), pinned);
+    save("rule_edit", &remove, &preview["policy_revision"], "3");
+    let updated = read();
+    assert!(updated.get("journal_addresses").is_none());
+    assert_eq!(updated["user_rules"], pinned["user_rules"]);
 }
 
 #[test]
