@@ -74,17 +74,19 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
     const headings = [...journal.querySelectorAll('thead th')].map(th => th.textContent.trim());
     const index = headings.findIndex(title => title.startsWith('Правило'));
     return (index === 3 || index === 4 && headings[3].startsWith('Прокси')) &&
-      !journal.querySelector('.kedrtm-journal-add') && buttons.length === 2 &&
+      !journal.querySelector('.kedrtm-journal-add,.device-icon') && buttons.length === 2 &&
       buttons[0].textContent === 'Выбрать правило' && buttons[1].textContent === 'YouTube' && buttons.every(button => {
         const td = button.closest('td'), box = button.getBoundingClientRect(), cell = td.getBoundingClientRect();
         return td.cellIndex === index && box.left >= cell.left && box.right <= cell.right + 1 &&
-          box.width >= 150 && box.height >= 28 && box.height < 80 && button.scrollWidth <= button.clientWidth;
+          button.offsetWidth === buttons[0].offsetWidth && box.height >= 28 && box.height < 80 &&
+          button.scrollWidth <= button.clientWidth;
       });
   `), 'Rule controls must fit in the rule column for connections and DNS');
   try {
     await evaluate('(' + setup.toString() + ')(' + JSON.stringify(model) + ')');
     await until("qaTools.area() && qaTools.journal.querySelector('.kedrtm-journal-rule') !== null", 'Editor and connections', 15000);
     await checkJournalButtons();
+    const initialRuleWidth = await run("return journal.querySelector('.kedrtm-journal-rule').offsetWidth");
     await until("!!qaTools.journal.querySelector('tbody tr:nth-child(2) .state .scrolling')", 'Long connection state', 5000);
     assert.equal(await run(`
       const rows=journal.querySelectorAll('tbody tr');
@@ -169,6 +171,9 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
     await save();
     await until("qaTools.journal.querySelector('.kedrtm-journal-rule').dataset.pinned === 'true'", 'Pin applied', 10000);
     assert.equal(await run("return journal.querySelector('.kedrtm-journal-rule').textContent"), 'QA list');
+    const pinnedWidths = await run("return [...journal.querySelectorAll('tbody .kedrtm-journal-rule')].map(b=>b.offsetWidth)");
+    assert.ok(pinnedWidths.length === 2 && pinnedWidths[0] === pinnedWidths[1] && pinnedWidths[0] < initialRuleWidth,
+      'Both rule buttons should shrink when the longest visible label gets shorter');
     assert.equal(writes.length, 1);
     assert.equal(writes[0].action, 'rule_pin');
     assert.ok(writes[0].apply);

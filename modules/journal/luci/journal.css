@@ -33,22 +33,23 @@
 .kedrtm .router-panel .search input::placeholder{color:var(--k-muted)}
 .kedrtm .router-panel thead{background:var(--k-soft)}
 .kedrtm .router-panel table{border:0;border-radius:0}
-.kedrtm .router-panel th{font-size:10px;height:42px;padding:0 14px;color:var(--k-muted)}
-.kedrtm .router-panel th button{all:unset;display:block;min-width:100%;padding:13px 0;cursor:pointer}
+.kedrtm .router-panel th{font-size:10px;color:var(--k-muted)}
+.kedrtm .router-panel th button{all:unset;display:block;min-width:100%;padding:10px 0;cursor:pointer}
 .kedrtm .router-panel th button:hover{color:var(--k-link);background:transparent}
-.kedrtm .router-panel td{font-size:12px;padding:12px 14px}
+.kedrtm .router-panel td{font-size:12px}
 .kedrtm .router-panel th,.kedrtm .router-panel td{border-color:var(--k-line)}
 .kedrtm .router-panel tbody tr:hover{background:var(--k-hover)}
 .kedrtm .router-panel .journal-proxy .badge{width:max-content;max-width:min(160px,54vw);white-space:normal;word-break:normal;overflow-wrap:anywhere;line-height:1.45}
-.kedrtm .router-panel .kedrtm-journal-rule{display:inline-flex;align-items:center;justify-content:space-between;gap:12px;width:clamp(174px,16vw,216px);max-width:76vw;min-height:32px;margin:0;padding:5px 9px;border:1px solid var(--k-control-line);border-radius:7px;background:var(--k-surface);color:var(--k-text);font:inherit;text-align:start;cursor:pointer}
-.kedrtm .router-panel .kedrtm-journal-rule-name{min-width:0;white-space:normal;word-break:normal;overflow-wrap:anywhere;line-height:1.45}
+/* Let the widest visible label size the column, including after a pin changes. */
+.kedrtm .router-panel td:has(>.kedrtm-journal-rule){width:1%}
+.kedrtm .router-panel .kedrtm-journal-rule{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-width:max-content;min-height:30px;margin:0;padding:4px 8px;border:1px solid var(--k-control-line);border-radius:7px;background:var(--k-surface);color:var(--k-text);font:inherit;text-align:start;cursor:pointer}
+.kedrtm .router-panel .kedrtm-journal-rule-name{max-width:min(184px,60vw);white-space:normal;word-break:normal;overflow-wrap:anywhere;line-height:1.4}
 .kedrtm .router-panel .kedrtm-journal-rule::after{content:'';flex:none;width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);opacity:.75}
 .kedrtm .router-panel .kedrtm-journal-rule[data-empty=true]{color:var(--k-muted)}
 .kedrtm .router-panel .kedrtm-journal-rule[data-pinned=true]{background:var(--k-tint);color:var(--k-link);border-color:var(--k-tint-line)}
 .kedrtm .router-panel .kedrtm-journal-rule:is(:hover,:focus-visible){color:var(--k-link);background:var(--k-hover);border-color:var(--k-link)}
 .kedrtm .router-panel .primary{color:var(--k-text)}
 .kedrtm .router-panel .secondary,.kedrtm .router-panel .muted{color:var(--k-muted)}
-.kedrtm .router-panel .device-icon{background:var(--k-soft);color:var(--k-muted);border-color:var(--k-control-line);border-radius:8px}
 .kedrtm .router-panel .badge{background:var(--k-tint);border-color:var(--k-control-line);color:var(--k-muted)}
 .kedrtm .router-panel .badge.vpn{background:var(--k-purple-bg);border-color:var(--k-purple-line);color:var(--k-purple)}
 .kedrtm .router-panel .badge.direct{background:var(--k-success-bg);border-color:var(--k-success-line);color:var(--k-success)}
