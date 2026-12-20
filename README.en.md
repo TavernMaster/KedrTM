@@ -38,6 +38,10 @@ on the requested page, then checks the site's home page. It tries
 `/favicon.ico` last. Only public HTTP and HTTPS addresses are supported.
 Check the preview and click **Save**. The settings store only a 48 × 48 PNG copy.
 
+If the router's DNS returns only FakeIP addresses for a site, KedrTM
+automatically looks up its public IPv4 address using the DNS resolver
+for catalogs. Use the site's hostname in the URL.
+
 In the **Journal**, click **+** next to a connection or DNS query. To add
 another address from the same entry, open its details and click **+** next to
 the domain or IP. Temporary FakeIP addresses are excluded. Expand a category

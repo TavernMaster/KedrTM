@@ -162,7 +162,7 @@ fn request(settings: &Settings, config: &Path, method: &str, raw: &[u8]) -> io::
     match method {
         "rule_details_save" => return rule_details::save(settings, &arguments),
         "icon_favicon" if arguments.len() == 1 => {
-            return icons::favicon::read(field(&arguments, "url")?);
+            return icons::favicon::read(settings, field(&arguments, "url")?);
         }
         "module_features" if arguments.is_empty() => return modules::availability(settings),
         "update_status" if arguments.is_empty() => return update::rpc(settings, config, None, false),

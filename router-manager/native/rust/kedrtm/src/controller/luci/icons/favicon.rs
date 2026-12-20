@@ -1,16 +1,21 @@
-use crate::transport::profiles::invalid;
+use crate::{catalog, controller::Settings, policy, transport::profiles::invalid};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use regex::Regex;
 use reqwest::{Client, Url, header::LOCATION, redirect::Policy};
 use serde_json::{Value, json};
-use std::{io, net::IpAddr, sync::LazyLock, time::Duration};
+use std::{
+    io,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    sync::LazyLock,
+    time::Duration,
+};
 
 const LIMIT: usize = 128 * 1024;
 const MAX_ICONS_PER_PAGE: usize = 3;
 const BAD_SITE: &str = "Укажите адрес общедоступного сайта HTTP или HTTPS.";
 const UNAVAILABLE: &str = "Не удалось получить иконку сайта. Проверьте адрес или выберите файл.";
 
-pub(in crate::controller::luci) fn read(input: &str) -> io::Result<Value> {
+pub(in crate::controller::luci) fn read(settings: &Settings, input: &str) -> io::Result<Value> {
     let input = input.trim();
     if input.is_empty() || input.len() > 2048 {
         return Err(invalid(BAD_SITE));
@@ -27,12 +32,19 @@ pub(in crate::controller::luci) fn read(input: &str) -> io::Result<Value> {
         .enable_all()
         .build()?;
     let result = runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(8), discover(site, fetch))
-            .await
-            .map_err(|_| invalid(UNAVAILABLE))?
+        tokio::time::timeout(
+            Duration::from_secs(8),
+            discover(site, |url| fetch(settings, url)),
+        )
+        .await
+        .map_err(|_| invalid(UNAVAILABLE))?
     });
     runtime.shutdown_background();
     result
+}
+
+fn fake_ip(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(v4) if matches!(v4.octets(), [198, 18 | 19, ..]))
 }
 
 fn public(ip: IpAddr) -> bool {
@@ -45,10 +57,8 @@ fn public(ip: IpAddr) -> bool {
                 && !ip.is_loopback()
                 && !ip.is_link_local()
                 && !ip.is_documentation()
-                && !matches!(
-                    (a, b, c),
-                    (100, 64..=127, _) | (192, 0, 0) | (192, 88, 99) | (198, 18..=19, _)
-                )
+                && !fake_ip(IpAddr::V4(ip))
+                && !matches!((a, b, c), (100, 64..=127, _) | (192, 0, 0) | (192, 88, 99))
         }
         IpAddr::V6(ip) => {
             let [a, b, ..] = ip.segments();
@@ -61,7 +71,38 @@ fn public(ip: IpAddr) -> bool {
     }
 }
 
-async fn client(url: &Url) -> io::Result<Client> {
+async fn bootstrap(settings: &Settings, domain: &str) -> io::Result<Vec<Ipv4Addr>> {
+    let (_, document) = policy::load_file(&settings.policy)?;
+    let wan = document["network"]["wan"]
+        .as_str()
+        .ok_or_else(|| invalid(UNAVAILABLE))?;
+    let server = catalog::bootstrap_for(settings.catalog_worker.as_deref())?;
+    catalog::bootstrap::resolve_ipv4_addresses(wan, &server, domain).await
+}
+
+async fn destinations(
+    addresses: impl Iterator<Item = SocketAddr>,
+    port: u16,
+    resolve: impl Future<Output = io::Result<Vec<Ipv4Addr>>>,
+) -> io::Result<Vec<SocketAddr>> {
+    let mut candidates: Vec<_> = addresses.collect();
+    // KedrTM DNS can return a routing token instead of a server address.
+    // Never connect to the token or retry a private DNS answer via public DNS.
+    if !candidates.is_empty() && candidates.iter().all(|addr| fake_ip(addr.ip())) {
+        let ips = resolve.await.map_err(|_| invalid(UNAVAILABLE))?;
+        candidates = ips
+            .into_iter()
+            .map(|ip| SocketAddr::from((ip, port)))
+            .collect();
+    }
+    candidates.retain(|addr| public(addr.ip()));
+    if candidates.is_empty() {
+        return Err(invalid(BAD_SITE));
+    }
+    Ok(candidates)
+}
+
+async fn client(settings: &Settings, url: &Url) -> io::Result<Client> {
     let host = url.host_str().ok_or_else(|| invalid(BAD_SITE))?;
     if !matches!(url.scheme(), "http" | "https")
         || url.port().is_some()
@@ -86,15 +127,11 @@ async fn client(url: &Url) -> io::Result<Client> {
             return Err(invalid(BAD_SITE));
         }
         // Pin only checked addresses for this hop, including CDN links and redirects.
-        let addresses: Vec<_> =
-            tokio::net::lookup_host((domain, url.port_or_known_default().unwrap()))
-                .await
-                .map_err(|_| invalid(UNAVAILABLE))?
-                .filter(|a| public(a.ip()))
-                .collect();
-        if addresses.is_empty() {
-            return Err(invalid(BAD_SITE));
-        }
+        let port = url.port_or_known_default().unwrap();
+        let answers = tokio::net::lookup_host((domain, port))
+            .await
+            .map_err(|_| invalid(UNAVAILABLE))?;
+        let addresses = destinations(answers, port, bootstrap(settings, domain)).await?;
         builder = builder.resolve_to_addrs(domain, &addresses);
     } else if !host.trim_matches(['[', ']']).parse().is_ok_and(public) {
         return Err(invalid(BAD_SITE));
@@ -102,9 +139,9 @@ async fn client(url: &Url) -> io::Result<Client> {
     builder.build().map_err(|_| invalid(UNAVAILABLE))
 }
 
-async fn fetch(mut url: Url) -> io::Result<(Url, Vec<u8>)> {
+async fn fetch(settings: &Settings, mut url: Url) -> io::Result<(Url, Vec<u8>)> {
     for _ in 0..4 {
-        let mut reply = client(&url)
+        let mut reply = client(settings, &url)
             .await?
             .get(url.clone())
             .send()
@@ -288,6 +325,8 @@ mod tests {
 
     #[test]
     fn validates_each_destination_before_connecting() {
+        let settings =
+            Settings::read(std::path::Path::new("../openwrt/defaults/controller.json")).unwrap();
         for site in [
             "file:///tmp/icon",
             "http://admin:pw@example.org",
@@ -301,8 +340,56 @@ mod tests {
             "http://198.18.1.2",
             "https://example.org:8443",
         ] {
-            assert_eq!(read(site).unwrap_err().to_string(), BAD_SITE, "{site}");
+            assert_eq!(
+                read(&settings, site).unwrap_err().to_string(),
+                BAD_SITE,
+                "{site}"
+            );
         }
+    }
+
+    #[tokio::test]
+    async fn fakeip_requires_a_checked_bootstrap_answer() {
+        let fake = SocketAddr::from(([198, 18, 24, 14], 443));
+        let other = SocketAddr::from(([198, 19, 0, 7], 443));
+        let private = SocketAddr::from(([192, 168, 1, 1], 443));
+        let server = Ipv4Addr::new(93, 184, 216, 34);
+        let blocked = [
+            Ipv4Addr::LOCALHOST,
+            Ipv4Addr::new(10, 0, 0, 1),
+            Ipv4Addr::new(198, 18, 0, 1),
+        ];
+        let result = destinations([fake, other].into_iter(), 443, async {
+            Ok(Vec::from([blocked[0], server, blocked[2]]))
+        })
+        .await
+        .unwrap();
+        assert_eq!(result, [SocketAddr::from((server, 443))]);
+        let denied = destinations([fake].into_iter(), 443, async { Ok(blocked.to_vec()) }).await;
+        assert_eq!(denied.unwrap_err().to_string(), BAD_SITE);
+        let failed = destinations([fake].into_iter(), 443, async {
+            Err(io::Error::other("DNS"))
+        })
+        .await;
+        assert_eq!(failed.unwrap_err().to_string(), UNAVAILABLE);
+        for answers in [vec![], vec![private], vec![fake, private]] {
+            assert!(
+                destinations(answers.into_iter(), 443, async {
+                    panic!("unexpected lookup")
+                })
+                .await
+                .is_err()
+            );
+        }
+        let real = SocketAddr::from((server, 443));
+        assert_eq!(
+            destinations([fake, real].into_iter(), 443, async {
+                panic!("unexpected lookup")
+            })
+            .await
+            .unwrap(),
+            [real]
+        );
     }
 
     #[test]

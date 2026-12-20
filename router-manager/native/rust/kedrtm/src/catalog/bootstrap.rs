@@ -353,14 +353,23 @@ pub(crate) async fn resolve_ipv4(
     bootstrap: &str,
     hostname: &str,
 ) -> io::Result<Ipv4Addr> {
-    if let Ok(address) = hostname.parse() {
-        return Ok(address);
-    }
-    Resolver::new(bootstrap, interface.to_owned())
-        .await?
-        .resolve(hostname)
+    resolve_ipv4_addresses(interface, bootstrap, hostname)
         .await?
         .into_iter()
         .next()
         .ok_or_else(|| invalid("Tunnel endpoint has no IPv4 address"))
+}
+
+pub(crate) async fn resolve_ipv4_addresses(
+    interface: &str,
+    bootstrap: &str,
+    hostname: &str,
+) -> io::Result<Vec<Ipv4Addr>> {
+    if let Ok(address) = hostname.parse() {
+        return Ok(vec![address]);
+    }
+    Resolver::new(bootstrap, interface.to_owned())
+        .await?
+        .resolve(hostname)
+        .await
 }
