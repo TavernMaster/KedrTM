@@ -88,6 +88,19 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
     await checkJournalButtons();
     const initialRuleWidth = await run("return journal.querySelector('.kedrtm-journal-rule').offsetWidth");
     await until("!!qaTools.journal.querySelector('tbody tr:nth-child(2) .state .scrolling')", 'Long connection state', 5000);
+    assert.ok(await run(`
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return true;
+      const text = journal.querySelector('tbody tr:nth-child(2) td:nth-child(3) .scrolling');
+      const animation = text.getAnimations()[0];
+      const {delay, duration} = animation.effect.getTiming();
+      const position = fraction => {
+        animation.currentTime = delay + duration * fraction;
+        return text.getBoundingClientRect().left;
+      };
+      const start = position(2), end = position(1);
+      return end < start && position(.95) === end && position(1.05) === end &&
+        position(1.95) < start && position(2.05) < start;
+    `), 'Long domains must pause at the suffix and reverse immediately at the start');
     assert.equal(await run(`
       const rows=journal.querySelectorAll('tbody tr');
       const direct=rows[0].cells[3].querySelector('.badge');

@@ -49,10 +49,10 @@ function scrollingLine(text, cls='') {
  lineObserver.observe(line);
  return line;
 }
-function addressCell(label, detail, mono=true) {
+function addressCell(label, detail, isAddress=true) {
  const cell = element('div');
- cell.append(scrollingLine(label, mono ? 'primary mono' : 'primary'));
- if (detail) cell.append(scrollingLine(detail, 'secondary'));
+ cell.append(scrollingLine(label, isAddress ? 'primary mono scroll-address' : 'primary'));
+ if (detail) cell.append(scrollingLine(detail, 'secondary scroll-address'));
  return cell;
 }
 function connectionState(row) {
@@ -129,7 +129,7 @@ function renderRows(rows,now){
  const fragment=document.createDocumentFragment();if(!rows.length){const tr=element('tr'),td=element('td','empty',state.tab==='dns'?'Запросов по этим фильтрам пока нет. DNS-кэш устройства может ещё действовать.':'Соединений по этим фильтрам нет. Попробуйте сбросить поиск или включить завершённые.');td.colSpan=state.tab==='dns'?dnsColumns.length:connectionColumns.length;tr.append(td);fragment.append(tr);}
  for(const row of rows){const tr=element('tr');tr.tabIndex=0;tr.setAttribute('aria-label',`${row.device}: ${row.host||row.destination_ip}`);tr.addEventListener('click',()=>details(row));tr.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target===tr)details(row);});const add=node=>{const td=element('td');td.append(node);tr.append(td);return td;};
  const addRule=()=>{const cell=add(collectionCell(row));if(editable)decorateRule(cell,row);};
- if(state.tab==='dns'){add(element('span','mono',clock(row.time)));add(addressCell(row.device,row.source_ip,false));add(addressCell(row.host));if(editable)addRule();add(element('span','badge',row.qtype));add(scrollingLine(row.resolver, 'mono'));const node=element('div');node.append(scrollingLine(row.status));if(row.answers?.length)node.append(scrollingLine(row.answers.slice(0,2).join(', '),'secondary'));if(row.status!=='OK')node.classList.add('muted');add(node);add(element('span','numbers',row.latency===null?'—':`${row.latency} мс`));}
+ if(state.tab==='dns'){add(element('span','mono',clock(row.time)));add(addressCell(row.device,row.source_ip,false));add(addressCell(row.host));if(editable)addRule();add(element('span','badge',row.qtype));add(scrollingLine(row.resolver, 'mono scroll-address'));const node=element('div');node.append(scrollingLine(row.status));if(row.answers?.length)node.append(scrollingLine(row.answers.slice(0,2).join(', '),'secondary scroll-address'));if(row.status!=='OK')node.classList.add('muted');add(node);add(element('span','numbers',row.latency===null?'—':`${row.latency} мс`));}
  else{const tm=two(clock(row.first_seen),['kedrtm','previous_core'].includes(row.time_source)?'открыто':'впервые замечено',true);add(tm);add(addressCell(row.device,row.source_ip,false));let label=row.host||row.destination_ip||'—';let sub=row.host?(row.destination_ip?(fake(row.destination_ip)?`FakeIP ${row.destination_ip}`:row.destination_ip):`порт ${row.destination_port}`):(row.dns_names?.length?`DNS: ${row.dns_names.join(', ')}`:`порт ${row.destination_port}`);add(addressCell(label,sub));add(proxyCell(row));addRule();add(element('span','mono',row.network.toUpperCase()));add(connectionState(row));add(element('span','numbers download',traffic(row,'download')));add(element('span','numbers',traffic(row,'upload')));add(element('span','numbers',bytes(row.download_rate)+'/с'));add(element('span','muted',ago(row.last_seen,now)));}
  fragment.append(tr);}$('tbody').replaceChildren(fragment);
 }

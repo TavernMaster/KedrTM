@@ -8,9 +8,11 @@
 .scroll-text{display:block;width:max-content;white-space:nowrap}
 .state .scroll-line{max-width:132px;max-width:clamp(106px,9.5cqi,132px)}
 .state:before{flex:none}
+@keyframes journal-address-scroll{0%{transform:translateX(0)}88%,100%{transform:translateX(var(--shift))}}
 @keyframes journal-scroll{0%,12%{transform:translateX(0)}88%,100%{transform:translateX(var(--shift))}}
 @media(prefers-reduced-motion:no-preference){
  .scroll-text.scrolling{animation-name:journal-scroll;animation-iteration-count:infinite;animation-direction:alternate;animation-timing-function:linear}
+ .scroll-address>.scrolling{animation-name:journal-address-scroll}
 }
 @media(prefers-reduced-motion:reduce){
  .scroll-line{ text-overflow:ellipsis }
