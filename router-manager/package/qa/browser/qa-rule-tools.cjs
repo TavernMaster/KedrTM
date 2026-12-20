@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 async function setup(model) {
   const installed = performance.getEntriesByType('resource').map(e => e.name.match(/\/routermanager\/(\w+_v\d+)\.js/)?.[1]);
   const page = prefix => L.require('routermanager.' + installed.find(name => name?.startsWith(prefix)));
-  const [catalog, methods, panel] = await Promise.all([page('own_catalog_v'), page('methods_v'), L.require('routermanager.journal.app_v3')]);
+  const [catalog, methods, panel, connections] = await Promise.all([page('own_catalog_v'), page('methods_v'),
+    L.require('routermanager.journal.app_v3'), L.require('routermanager.journal.connections_v3')]);
   const editor = catalog.render(model);
   const proxies = methods.render({policy:{methods:model.methods, revision:model.revision}, routing:model});
   const journal = E('div', {class:'router-panel'});
@@ -11,7 +12,7 @@ async function setup(model) {
   const root = E('div', {class:'kedrtm'}, [editor, proxies, journal]);
   document.body.append(root);
   await new Promise((resolve, reject) => journal.prepend(E('link', {rel:'stylesheet',
-    href:L.resource('routermanager/journal/style_v2.css'), load:resolve, error:reject})));
+    href:connections.stylesheet(), load:resolve, error:reject})));
   const now = Math.floor(Date.now()/1000);
   const rows = tab => {
     const row = tab === 'dns' ? {host:'dns.example.', device:'QA', answers:['198.18.1.1','2001:db8::1'], qtype:'A',

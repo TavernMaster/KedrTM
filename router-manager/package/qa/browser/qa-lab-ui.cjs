@@ -1051,7 +1051,10 @@ ubus call luci.kedrtm module_action '${payload}'
     await evaluate(`(${journalTab}).click()`);
     const reporting = "['Наблюдение активно','Есть предупреждения','Нет связи'].includes(document.querySelector('.kedrtm-tabs #live')?.textContent)";
     await until(reporting, 'Journal status in tab bar');
+    await until("!!document.querySelector('.router-panel link[rel=stylesheet]')?.sheet", 'Journal stylesheet');
     const result=await evaluate(`(() => {
+      const style = document.querySelector('.router-panel link[rel=stylesheet]');
+      const currentStyle = new URL(style.href).searchParams.get('v') === L.env.resource_version;
       const navigation=document.querySelector('.kedrtm-tabs'), group=navigation.querySelector('.kedrtm-journal-actions');
       const live=group.querySelector('#live'), about=group.querySelector('#about'), pause=document.querySelector('.router-panel #pause');
       const aligned=group.getBoundingClientRect().left>=navigation.querySelector('[role=tablist]').getBoundingClientRect().right;
@@ -1069,7 +1072,7 @@ ubus call luci.kedrtm module_action '${payload}'
       [...document.querySelectorAll('[role=tab]')].find(node=>node.textContent==='Журнал').click();
       const restored=navigation.querySelector('.kedrtm-journal-actions')===group;
       pause.click();
-      return {aligned,onlyOne,controlsBelow,opensHelp,statusFollowsPause,hiddenOnMethods,restored};
+      return {currentStyle,aligned,onlyOne,controlsBelow,opensHelp,statusFollowsPause,hiddenOnMethods,restored};
     })()`);
     await until(reporting, 'Journal resumes after switching tabs');
     await call('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});

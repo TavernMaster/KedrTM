@@ -17,6 +17,12 @@ return view.extend({
     load: function() {
         return request.get(L.resource('routerpanel/dashboard_v2.html'));
     },
+    stylesheet: function() {
+        // L.resource() does not append the package version as L.require() does.
+        const href = L.resource('routerpanel/style_v2.css');
+        const version = L.env?.resource_version;
+        return version ? href + '?v=' + encodeURIComponent(version) : href;
+    },
     render: function(response, initialFilter, decorateDestination) {
         const root = E('div', { 'class': 'router-panel' });
         root.innerHTML = response.text();
@@ -25,7 +31,7 @@ return view.extend({
             controls.classList.add('kedrtm-journal-actions');
             root.tabActions = controls;
         }
-        const style = E('link', { rel: 'stylesheet', href: L.resource('routerpanel/style_v2.css') });
+        const style = E('link', { rel: 'stylesheet', href: this.stylesheet() });
         const failures = E('section', {class: 'kedrtm-journal-probe-failures'});
         root.prepend(style, failures);
         let filter, started = false;
