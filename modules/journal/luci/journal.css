@@ -37,8 +37,9 @@
 .kedrtm .router-panel th button{all:unset;display:block;min-width:100%;padding:13px 0;cursor:pointer}
 .kedrtm .router-panel th button:hover{color:var(--k-link);background:transparent}
 .kedrtm .router-panel td{font-size:12px;padding:12px 14px}
-.kedrtm .router-panel td.kedrtm-journal-destination{position:relative;padding-inline-end:44px}
-.kedrtm .router-panel .kedrtm-journal-add{position:absolute;inset-inline-end:8px;top:50%;transform:translateY(-50%);display:grid;place-items:center;min-width:28px;width:28px;height:28px;min-height:28px;margin:0;padding:0;border:1px solid var(--k-control-line);border-radius:8px;background:var(--k-surface);color:var(--k-link);font-size:19px;line-height:1;cursor:pointer}
+.kedrtm .router-panel .kedrtm-journal-destination{display:flex;align-items:center;gap:8px;width:max-content;max-width:min(392px,80vw);white-space:normal;overflow-wrap:anywhere}
+.kedrtm .router-panel .kedrtm-journal-add{display:grid;place-items:center;flex:none;width:28px;height:28px;min-height:28px;margin:0;padding:0;border:1px solid var(--k-control-line);border-radius:8px;background:var(--k-surface);color:var(--k-link);cursor:pointer}
+.kedrtm .router-panel .kedrtm-journal-add svg{width:16px;height:16px}
 .kedrtm .router-panel .kedrtm-journal-add:hover{background:var(--k-hover);border-color:var(--k-link)}
 .kedrtm .router-panel .primary{color:var(--k-text)}
 .kedrtm .router-panel .secondary,.kedrtm .router-panel .muted{color:var(--k-muted)}

@@ -4,7 +4,7 @@
 'require ui';
 'require routermanager.operation_v4 as operation';
 'require routermanager.methods_v146 as methods';
-'require routermanager.own_catalog_v53 as ownCatalog';
+'require routermanager.own_catalog_v54 as ownCatalog';
 'require routermanager.dns_settings_v16 as dnsSettings';
 /* @kedrtm-module-import */
 'require routermanager.vpn_v19 as vpn';

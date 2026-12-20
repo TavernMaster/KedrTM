@@ -271,9 +271,9 @@ return baseclass.extend({
         }
         const [address, label] = choices.entries().next().value;
         const action = title + ' · ' + label;
-        cell.classList.add('kedrtm-journal-destination');
-        cell.append(E('button', {type:'button', class:'kedrtm-journal-add', title:action, 'aria-label':action,
-            click(event) { event.stopPropagation(); addFromJournal(address, label, getEditor); }}, '+'));
+        const button = E('button', {type:'button', class:'kedrtm-journal-add', title:action, 'aria-label':action,
+            click(event) { event.stopPropagation(); addFromJournal(address, label, getEditor); }}, proxyCard.symbol('add'));
+        cell.append(E('div', {class:'kedrtm-journal-destination'}, [cell.firstElementChild, button]));
     },
     load:function(){return inventory().then(jobs.checked);},
     render:function(data,{rule,onRuleChange,onSaveProgress}={}){

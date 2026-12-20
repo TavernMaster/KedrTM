@@ -10,13 +10,19 @@ async function setup(model) {
   journal.innerHTML = await (await fetch(L.resource('routermanager/journal/dashboard_v1.html'))).text();
   const root = E('div', {class:'kedrtm'}, [editor, proxies, journal]);
   document.body.append(root);
+  await new Promise((resolve, reject) => journal.prepend(E('link', {rel:'stylesheet',
+    href:L.resource('routermanager/journal/style_v2.css'), load:resolve, error:reject})));
   const now = Math.floor(Date.now()/1000);
-  const mock = async tab => ({ok:true, json:async () => ({
-    now, devices:[], routes:[], total:1, collections:[], health:{api:true, conntrack:true, capture:true, sampled:now},
-    stats:{active:1, direct:1, stored:1, dns:1, vpn:0, zapret:0, download_rate:0, upload_rate:0},
-    rows:[tab === 'dns' ? {host:'dns.example.', device:'QA', answers:['198.18.1.1','2001:db8::1'], qtype:'A',
+  const rows = tab => {
+    const row = tab === 'dns' ? {host:'dns.example.', device:'QA', answers:['198.18.1.1','2001:db8::1'], qtype:'A',
       status:'OK', latency:1, time:now} : {host:'WWW.Example.', device:'QA', route:'DIRECT', network:'tcp',
-      first_seen:now, last_seen:now, destination_ip:'192.0.2.1', download:0, upload:0, download_rate:0}]
+      first_seen:now, last_seen:now, destination_ip:'192.0.2.1', download:0, upload:0, download_rate:0};
+    return [row, {...row, host:'long-subdomain.'.repeat(6) + 'example.org'}];
+  };
+  const mock = async tab => ({ok:true, json:async () => ({
+    now, devices:[], routes:[], total:2, collections:[], health:{api:true, conntrack:true, capture:true, sampled:now},
+    stats:{active:2, direct:2, stored:2, dns:2, vpn:0, zapret:0, download_rate:0, upload_rate:0},
+    rows:rows(tab)
   })});
   panel.start(journal, mock, null, (cell,row) => catalog.journalAction(cell,row,() => editor));
   window.qaTools = {root, journal, editor, proxies, area:() => editor.querySelector('[data-user-addresses]'),
@@ -60,9 +66,22 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
     if (method === 'proxy_ping') return {};
   });
   const run = script => evaluate("(() => {const {editor,proxies,area,journal,modal}=window.qaTools;" + script + "})()");
+  const checkJournalButtons = async () => assert.ok(await run(`
+    const buttons = [...journal.querySelectorAll('tbody .kedrtm-journal-add')];
+    return buttons.length === 2 && buttons.every(button => {
+      const label = button.previousElementSibling.getBoundingClientRect();
+      const box = button.getBoundingClientRect(), cell = button.closest('td').getBoundingClientRect();
+      const icon = button.querySelector('svg').getBoundingClientRect();
+      return box.left - label.right >= 4 && box.left - label.right <= 12 && box.right <= cell.right &&
+        Math.abs(box.top + box.height/2 - label.top - label.height/2) < 1 &&
+        Math.abs(icon.left + icon.width/2 - box.left - box.width/2) < 1 &&
+        Math.abs(icon.top + icon.height/2 - box.top - box.height/2) < 1;
+    });
+  `), 'Journal add buttons must stay beside their addresses with centered icons');
   try {
     await evaluate('(' + setup.toString() + ')(' + JSON.stringify(model) + ')');
     await until("qaTools.area() && qaTools.journal.querySelector('.kedrtm-journal-add') !== null", 'Editor and connections', 15000);
+    await checkJournalButtons();
     const lines = await run(`
       const input = area(), before = input.value;
       if (before !== 'keep.example\\n' || editor.querySelector('[data-source-addresses]').value !==
@@ -157,6 +176,7 @@ module.exports = async function checkRuleTools({evaluate, until, setFixture, vie
     await cancel();
     await run("journal.querySelector('[data-tab=dns]').click()");
     await until("qaTools.journal.querySelector('tbody').textContent.includes('dns.example')", 'DNS results', 10000);
+    await checkJournalButtons();
     await run("journal.querySelector('.kedrtm-journal-add').click()");
     assert.equal(await run("return modal('[data-journal-address]').textContent"), 'dns.example');
     await cancel();
