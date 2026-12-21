@@ -797,9 +797,18 @@ index b6650bf..4d09ff8 100644
  
  [[package]]
 diff --git a/Cargo.toml b/Cargo.toml
-index 717f47b..59d4a2c 100644
+index 717f47b..f5ed210 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
+@@ -10,7 +10,7 @@ repository = "https://github.com/undead-undead/xray-lite"
+ [dependencies]
+ # 异步运行时
+ tokio = { version = "1.35", features = ["full"] }
+-tokio-util = { version = "0.7", features = ["codec"] }
++tokio-util = { version = "0.7", features = ["codec", "io"] }
+
+
+ # TLS
 @@ -21,8 +21,10 @@ rustls-pki-types = "1"
  
  # HTTP/2
@@ -1361,10 +1370,10 @@ index 0000000..3228a4c
 +    }
 +}
 diff --git a/src/handler.rs b/src/handler.rs
-index eeaacac..e91c8c1 100644
+index eeaacac..6ddde8d 100644
 --- a/src/handler.rs
 +++ b/src/handler.rs
-@@ -1,270 +1,155 @@
+@@ -1,270 +1,145 @@
 -use anyhow::Result;
 -use tracing::{info, error, debug};
 -use crate::server::AsyncStream;
@@ -1516,27 +1525,18 @@ index eeaacac..e91c8c1 100644
 +                    return answer_probe(&mut *stream).await;
 +                }
 +                let mut address = request.address;
-+                let mut initial = [0; 16 << 10];
-+                let mut count = 0;
-+                let mut hint = None;
-+                if sniffing_enabled && !public_only
-+                    || use_kedrtm
-+                        && address.port() == 443
-+                        && !matches!(address, Address::Domain(..))
-+                {
++                let mut initial = Vec::new();
++                if sniffing_enabled && !public_only {
++                    initial.resize(16 << 10, 0);
 +                    if let Ok(Ok(read)) =
 +                        timeout(Duration::from_millis(500), stream.read(&mut initial)).await
 +                    {
-+                        count = read;
-+                        if let Some(name) =
-+                            crate::protocol::sniffer::sniff_tls_sni(&initial[..read])
-+                        {
-+                            if use_kedrtm {
-+                                hint = Some(name);
-+                            } else {
-+                                address = Address::Domain(name, 443);
-+                            }
++                        initial.truncate(read);
++                        if let Some(name) = crate::protocol::sniffer::sniff_tls_sni(&initial) {
++                            address = Address::Domain(name, 443);
 +                        }
++                    } else {
++                        initial.clear();
                      }
                  }
 -
@@ -1551,8 +1551,7 @@ index eeaacac..e91c8c1 100644
 +                let (destinations, route) = datagram::resolve(&address, public_only, user).await?;
 +                if route == Egress::Kedrtm {
 +                    let mut remote =
-+                        kedrtm_egress::connect_tcp(&address, destinations, hint.as_deref()).await?;
-+                    remote.write_all(&initial[..count]).await?;
++                        kedrtm_egress::connect_tcp(&address, destinations, &mut stream).await?;
 +                    return tokio::io::copy_bidirectional(&mut stream, &mut remote)
 +                        .await
 +                        .map(|_| ())
@@ -1561,7 +1560,7 @@ index eeaacac..e91c8c1 100644
 +                let priority = datagram::direct_priority(use_kedrtm, route == Egress::Lan);
 +                let mut remote =
 +                    datagram::connect_tcp(&destinations, priority, tcp_no_delay).await?;
-+                remote.write_all(&initial[..count]).await?;
++                remote.write_all(&initial).await?;
 +                connection_manager.handle_connection(stream, remote).await
              }
 -            // --- SNIFFING END ---
@@ -1771,11 +1770,15 @@ index eeaacac..e91c8c1 100644
 +}
 diff --git a/src/kedrtm_egress.rs b/src/kedrtm_egress.rs
 new file mode 100644
-index 0000000..c7c2197
+index 0000000..85ee3ea
 --- /dev/null
 +++ b/src/kedrtm_egress.rs
-@@ -0,0 +1,173 @@
-+use crate::{datagram, protocol::vless::Address};
+@@ -0,0 +1,290 @@
++use crate::{
++    datagram,
++    protocol::vless::Address,
++    transport::reality::{hello_parser::parse_client_hello, server_rustls::read_client_hello},
++};
 +use anyhow::{bail, Result};
 +use bytes::{BufMut, Bytes, BytesMut};
 +use futures::{SinkExt, StreamExt};
@@ -1795,6 +1798,33 @@ index 0000000..c7c2197
 +const PATH: &str = "/var/run/kedrtm-vpn-egress.sock";
 +const CONNECT: Duration = Duration::from_secs(10);
 +const LIMIT: usize = 65535 + 272;
++const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
++
++fn domain(address: &Address) -> Option<&str> {
++    match address {
++        Address::Domain(name, _) if name.trim_end_matches('.').parse::<IpAddr>().is_err() => {
++            Some(name)
++        }
++        _ => None,
++    }
++}
++
++// The core makes its routing decision before it receives any payload. A
++// partial TLS record must never look like an unnamed IP-only connection.
++async fn routing_hint(
++    address: &Address,
++    input: &mut (impl AsyncRead + Unpin),
++    prefix: &mut Vec<u8>,
++) -> Result<Option<String>> {
++    if address.port() != 443 || domain(address).is_some() {
++        return Ok(None);
++    }
++    match timeout(HELLO_TIMEOUT, read_client_hello(input, prefix)).await?? {
++        Some(hello) => Ok(parse_client_hello(&hello)?.and_then(|info| info.server_name)),
++        None if prefix.first() == Some(&0x16) => bail!("Invalid or oversized TLS ClientHello"),
++        None => Ok(None),
++    }
++}
 +
 +pub(crate) struct Target {
 +    header: Bytes,
@@ -1814,11 +1844,10 @@ index 0000000..c7c2197
 +            }
 +        }
 +        header.put_u16(peer.port());
-+        let name = match address {
-+            Address::Domain(name, _) => name.as_str(),
-+            _ => hint.unwrap_or_default(),
-+        }
-+        .trim_end_matches('.');
++        let name = domain(address)
++            .or(hint)
++            .unwrap_or_default()
++            .trim_end_matches('.');
 +        let name = if name.len() <= 253
 +            && name
 +                .bytes()
@@ -1839,14 +1868,19 @@ index 0000000..c7c2197
 +pub(crate) async fn connect_tcp(
 +    address: &Address,
 +    peers: Vec<SocketAddr>,
-+    hint: Option<&str>,
++    input: &mut (impl AsyncRead + Unpin),
 +) -> Result<UnixStream> {
++    let mut prefix = Vec::new();
++    let hint = routing_hint(address, input, &mut prefix).await?;
 +    timeout(CONNECT, async {
 +        let mut last = anyhow::anyhow!("No KedrTM egress destination");
 +        for peer in peers {
-+            let target = Target::new(peer, address, hint);
++            let target = Target::new(peer, address, hint.as_deref());
 +            match open(1, Some(&target)).await {
-+                Ok(stream) => return Ok(stream),
++                Ok(mut stream) => {
++                    stream.write_all(&prefix).await?;
++                    return Ok(stream);
++                }
 +                Err(error) => last = error,
 +            }
 +        }
@@ -1947,6 +1981,88 @@ index 0000000..c7c2197
 +        }
 +    };
 +    tokio::select! { result = upload => result, result = download => result }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    const HOST: &str = "auth.openai.com";
++
++    fn fragmented_hello() -> Vec<u8> {
++        let config = rustls::ClientConfig::builder()
++            .with_root_certificates(rustls::RootCertStore::empty())
++            .with_no_client_auth();
++        let mut client =
++            rustls::ClientConnection::new(config.into(), HOST.try_into().unwrap()).unwrap();
++        let mut hello = Vec::new();
++        client.write_tls(&mut hello).unwrap();
++        assert_eq!(
++            hello.len(),
++            5 + u16::from_be_bytes([hello[3], hello[4]]) as usize
++        );
++        let mut wire = Vec::new();
++        for fragment in hello[5..].chunks(13) {
++            wire.extend_from_slice(&hello[..3]);
++            wire.extend_from_slice(&(fragment.len() as u16).to_be_bytes());
++            wire.extend_from_slice(fragment);
++        }
++        wire
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn routing_waits_for_the_whole_hello_and_preserves_wire_bytes() {
++        let wire = fragmented_hello();
++        let (mut writer, mut reader) = tokio::io::duplex(7);
++        let send = async {
++            writer.write_all(&wire[..1]).await.unwrap();
++            tokio::time::sleep(Duration::from_millis(750)).await;
++            writer.write_all(&wire[1..]).await.unwrap();
++            writer.write_all(b"tail").await.unwrap();
++        };
++        let peer: SocketAddr = "1.1.1.1:443".parse().unwrap();
++        let address = Address::Ipv4(Ipv4Addr::from([1, 1, 1, 1]), 443);
++        let mut prefix = Vec::new();
++        let (_, hint) = tokio::join!(send, routing_hint(&address, &mut reader, &mut prefix));
++        let hint = hint.unwrap();
++        assert_eq!(hint.as_deref(), Some(HOST));
++        assert_eq!(wire, prefix);
++        let mut tail = [0; 4];
++        reader.read_exact(&mut tail).await.unwrap();
++        assert_eq!(&tail, b"tail");
++        for address in [address, Address::Domain(peer.ip().to_string(), 443)] {
++            let target = Target::new(peer, &address, hint.as_deref());
++            assert_eq!(&target.header[1..5], &[1, 1, 1, 1]);
++            assert_eq!(&target.header[8..], HOST.as_bytes());
++        }
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn unfinished_tls_never_falls_back_to_an_ip_only_route() {
++        let ip = Address::Ipv6(Ipv6Addr::LOCALHOST, 443);
++        for mut bytes in [&b"\x16\x03"[..], &b"\x16\x03\x03\xff\xff"[..]] {
++            assert!(routing_hint(&ip, &mut bytes, &mut Vec::new())
++                .await
++                .is_err());
++        }
++        let (mut writer, mut reader) = tokio::io::duplex(32);
++        writer.write_all(b"\x16").await.unwrap();
++        assert!(routing_hint(&ip, &mut reader, &mut Vec::new())
++            .await
++            .is_err());
++        let mut data = &b"plain"[..];
++        let mut prefix = Vec::new();
++        let named = Address::Domain(HOST.to_owned(), 443);
++        assert!(routing_hint(&named, &mut data, &mut prefix)
++            .await
++            .unwrap()
++            .is_none());
++        assert!(prefix.is_empty());
++        assert!(routing_hint(&ip, &mut data, &mut prefix)
++            .await
++            .unwrap()
++            .is_none());
++        assert_eq!([prefix.as_slice(), data].concat(), b"plain");
++    }
 +}
 diff --git a/src/lib.rs b/src/lib.rs
 index 52e47f4..225a8ad 100644
@@ -2064,10 +2180,10 @@ index 53bbecd..c11a3fc 100644
  }
 diff --git a/src/mux.rs b/src/mux.rs
 new file mode 100644
-index 0000000..eec2a05
+index 0000000..4d98b0e
 --- /dev/null
 +++ b/src/mux.rs
-@@ -0,0 +1,533 @@
+@@ -0,0 +1,548 @@
 +use crate::{
 +    datagram::{self, Egress},
 +    kedrtm_egress,
@@ -2075,18 +2191,20 @@ index 0000000..eec2a05
 +    server::AsyncStream,
 +};
 +use anyhow::{bail, Result};
-+use bytes::{Buf, BufMut, BytesMut};
++use bytes::{Buf, BufMut, Bytes, BytesMut};
++use futures::{stream::poll_fn, StreamExt};
 +use std::{
 +    collections::{HashMap, VecDeque},
 +    io,
 +    net::SocketAddr,
 +    time::Duration,
 +};
-+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
++use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 +use tokio::net::UdpSocket;
 +use tokio::sync::{mpsc, Notify, Semaphore};
 +use tokio::task::JoinHandle;
 +use tokio::time::timeout;
++use tokio_util::io::StreamReader;
 +
 +const MAX_HEADER: usize = 512;
 +const MAX_FLOWS: usize = 32;
@@ -2339,42 +2457,32 @@ index 0000000..eec2a05
 +    Ok(())
 +}
 +
++fn tcp_input(mut incoming: mpsc::Receiver<Frame>) -> impl tokio::io::AsyncBufRead + Unpin {
++    let chunks = poll_fn(move |cx| incoming.poll_recv(cx)).map(|frame| {
++        if frame.kind == KEEP && frame.peer.is_some() {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidData,
++                "Unexpected destination on a TCP Mux flow",
++            ));
++        }
++        Ok(Bytes::from(frame.payload.unwrap_or_default()))
++    });
++    StreamReader::new(chunks)
++}
++
 +async fn tcp_flow(
 +    peer: Address,
-+    mut incoming: mpsc::Receiver<Frame>,
++    incoming: mpsc::Receiver<Frame>,
 +    outgoing: &mpsc::Sender<Frame>,
 +    id: u16,
 +    public_only: bool,
 +    tcp_no_delay: bool,
 +    access: UserAccess,
 +) -> Result<()> {
-+    let mut initial = VecDeque::new();
++    let mut input = tcp_input(incoming);
 +    let (destinations, route) = datagram::resolve(&peer, public_only, access).await?;
 +    let socket: Box<dyn AsyncStream> = if route == Egress::Kedrtm {
-+        let hint = if peer.port() == 443 && !matches!(peer, Address::Domain(..)) {
-+            timeout(Duration::from_millis(500), async {
-+                for _ in 0..2 {
-+                    let Some(frame) = incoming.recv().await else {
-+                        break;
-+                    };
-+                    let hint = frame
-+                        .payload
-+                        .as_deref()
-+                        .and_then(crate::protocol::sniffer::sniff_tls_sni);
-+                    initial.push_back(frame);
-+                    if hint.is_some() {
-+                        return hint;
-+                    }
-+                }
-+                None
-+            })
-+            .await
-+            .ok()
-+            .flatten()
-+        } else {
-+            None
-+        };
-+        Box::new(kedrtm_egress::connect_tcp(&peer, destinations, hint.as_deref()).await?)
++        Box::new(kedrtm_egress::connect_tcp(&peer, destinations, &mut input).await?)
 +    } else {
 +        let priority = datagram::direct_priority(access.use_kedrtm, route == Egress::Lan);
 +        Box::new(datagram::connect_tcp(&destinations, priority, tcp_no_delay).await?)
@@ -2382,17 +2490,15 @@ index 0000000..eec2a05
 +    let (mut reader, mut writer) = tokio::io::split(socket);
 +    let activity = Notify::new();
 +    let upload = async {
-+        while let Some(frame) = match initial.pop_front() {
-+            Some(frame) => Some(frame),
-+            None => incoming.recv().await,
-+        } {
-+            if frame.kind == KEEP && frame.peer.is_some() {
-+                bail!("Unexpected destination on a TCP Mux flow");
++        loop {
++            let data = input.fill_buf().await?;
++            let count = data.len();
++            if count == 0 {
++                break;
 +            }
-+            if let Some(data) = frame.payload {
-+                timeout(STALL, writer.write_all(&data)).await??;
-+                activity.notify_one();
-+            }
++            timeout(STALL, writer.write_all(data)).await??;
++            input.consume(count);
++            activity.notify_one();
 +        }
 +        Ok(())
 +    };
@@ -2537,6 +2643,31 @@ index 0000000..eec2a05
 +    use super::*;
 +    use std::net::Ipv4Addr;
 +    use tokio::net::{TcpListener, TcpStream};
++
++    #[tokio::test]
++    async fn tcp_input_joins_frames_and_preserves_the_unread_tail() {
++        let (sender, receiver) = mpsc::channel(5);
++        for (index, bytes) in [b"".as_slice(), b"ab", b"cd", b"ef", b"ghijkl"]
++            .into_iter()
++            .enumerate()
++        {
++            sender
++                .try_send(Frame {
++                    id: 1,
++                    kind: if index == 0 { NEW } else { KEEP },
++                    error: false,
++                    peer: None,
++                    payload: (!bytes.is_empty()).then(|| bytes.to_vec()),
++                })
++                .unwrap();
++        }
++        drop(sender);
++        let mut input = tcp_input(receiver);
++        let mut prefix = [0; 8];
++        input.read_exact(&mut prefix).await.unwrap();
++        assert_eq!(&prefix, b"abcdefgh");
++        assert_eq!(input.fill_buf().await.unwrap(), b"ijkl");
++    }
 +
 +    #[tokio::test]
 +    async fn tcp_flows_use_separate_ids_and_close_cleanly() {
@@ -3654,7 +3785,7 @@ index f67876a..4c2cb4e 100644
  
  #[cfg(test)]
 diff --git a/src/transport/reality/server_rustls.rs b/src/transport/reality/server_rustls.rs
-index aefc69f..d6ddf44 100644
+index aefc69f..afcfcd4 100644
 --- a/src/transport/reality/server_rustls.rs
 +++ b/src/transport/reality/server_rustls.rs
 @@ -32,20 +32,64 @@ struct CertKey {
@@ -3686,7 +3817,7 @@ index aefc69f..d6ddf44 100644
 -        Self {
 -            reality_config: Arc::clone(&self.reality_config),
 -            server_names: self.server_names.clone(),
-+async fn read_client_hello<S: AsyncRead + Unpin>(stream: &mut S, wire: &mut Vec<u8>) -> Result<Option<Vec<u8>>> {
++pub(crate) async fn read_client_hello<S: AsyncRead + Unpin>(stream: &mut S, wire: &mut Vec<u8>) -> Result<Option<Vec<u8>>> {
 +    let mut hello = Vec::with_capacity(2048);
 +    loop {
 +        let start = wire.len();
