@@ -862,11 +862,11 @@ index 42dc246..77fc94f 100644
                      reality_settings: None,
 diff --git a/src/datagram.rs b/src/datagram.rs
 new file mode 100644
-index 0000000..4c9a991
+index 0000000..7b63a79
 --- /dev/null
 +++ b/src/datagram.rs
-@@ -0,0 +1,276 @@
-+use crate::protocol::vless::Address;
+@@ -0,0 +1,357 @@
++use crate::protocol::vless::{Address, UserAccess};
 +use anyhow::{anyhow, bail, Result};
 +use std::{
 +    io,
@@ -882,11 +882,35 @@ index 0000000..4c9a991
 +pub(crate) const MAX_UDP: usize = 65535;
 +pub(crate) static ASSOCIATIONS: Semaphore = Semaphore::const_new(32);
 +
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(crate) enum Egress {
++    Direct,
++    Lan,
++    Kedrtm,
++}
++
++fn select_egress(addresses: &mut Vec<SocketAddr>, access: UserAccess, wan: &[IpAddr]) -> Egress {
++    let route = |addr: &SocketAddr| {
++        let ip = addr.ip().to_canonical();
++        if access.allow_lan && lan(ip) {
++            Egress::Lan
++        } else if access.use_kedrtm && !wan.contains(&ip) {
++            Egress::Kedrtm
++        } else {
++            Egress::Direct
++        }
++    };
++    // A DNS fallback must never inherit a different address's routing exemption.
++    let selected = route(&addresses[0]);
++    addresses.retain(|addr| route(addr) == selected);
++    selected
++}
++
 +pub(crate) async fn resolve(
 +    address: &Address,
 +    public_only: bool,
-+    allow_lan: bool,
-+) -> Result<Vec<SocketAddr>> {
++    access: UserAccess,
++) -> Result<(Vec<SocketAddr>, Egress)> {
 +    let addresses: Vec<_> = match address {
 +        Address::Ipv4(ip, port) => vec![SocketAddr::from((*ip, *port))],
 +        Address::Ipv6(ip, port) => vec![SocketAddr::from((*ip, *port))],
@@ -902,7 +926,8 @@ index 0000000..4c9a991
 +    let mut addresses: Vec<_> = addresses
 +        .into_iter()
 +        .filter(|addr| {
-+            addr.port() != 0 && (!public_only || public(addr.ip()) || (allow_lan && lan(addr.ip())))
++            addr.port() != 0
++                && (!public_only || public(addr.ip()) || (access.allow_lan && lan(addr.ip())))
 +        })
 +        .collect();
 +    if addresses.is_empty() && has_fake_ip {
@@ -917,12 +942,20 @@ index 0000000..4c9a991
 +    if addresses.is_empty() {
 +        bail!("Destination is not permitted");
 +    }
-+    if allow_lan {
-+        // All addresses in a TCP fallback must use the same egress.
-+        let is_lan = lan(addresses[0].ip());
-+        addresses.retain(|addr| lan(addr.ip()) == is_lan);
-+    }
-+    Ok(addresses)
++    // Only the VPN UID passes through the router's fw4 WAN rules. The core
++    // deliberately refuses local targets. Missing state grants no exception.
++    let wan: Vec<IpAddr> = if access.use_kedrtm {
++        tokio::fs::read_to_string("/var/run/kedrtm-vpn/wan-addresses")
++            .await
++            .unwrap_or_default()
++            .split_whitespace()
++            .filter_map(|s| s.parse().ok())
++            .collect()
++    } else {
++        Vec::new()
++    };
++    let route = select_egress(&mut addresses, access, &wan);
++    Ok((addresses, route))
 +}
 +
 +pub(crate) fn lan(ip: IpAddr) -> bool {
@@ -970,10 +1003,19 @@ index 0000000..4c9a991
 +    }
 +}
 +
++// A direct socket for a policy user must never leave via the Internet if
++// the WAN address changes. XUDP may share a socket with permitted LAN peers.
++pub(crate) fn direct_priority(use_kedrtm: bool, via_lan: bool) -> Option<libc::c_int> {
++    match (use_kedrtm, via_lan) {
++        (true, false) => Some(4),
++        (true, true) => Some(5),
++        (false, true) => Some(6),
++        (false, false) => None,
++    }
++}
++
 +#[cfg(target_os = "linux")]
-+fn set_lan_priority(socket: &impl std::os::fd::AsRawFd) -> io::Result<()> {
-+    // The OpenWrt VPN guard matches this priority only for the VPN UID.
-+    let priority: libc::c_int = 6;
++fn set_priority(socket: &impl std::os::fd::AsRawFd, priority: libc::c_int) -> io::Result<()> {
 +    let result = unsafe {
 +        libc::setsockopt(
 +            socket.as_raw_fd(),
@@ -991,19 +1033,19 @@ index 0000000..4c9a991
 +}
 +
 +#[cfg(not(target_os = "linux"))]
-+fn set_lan_priority<T>(_: &T) -> io::Result<()> {
++fn set_priority<T>(_: &T, _: libc::c_int) -> io::Result<()> {
 +    Err(io::ErrorKind::Unsupported.into())
 +}
 +
 +pub(crate) async fn connect_tcp(
 +    destinations: &[SocketAddr],
-+    via_lan: bool,
++    priority: Option<libc::c_int>,
 +    tcp_no_delay: bool,
 +) -> Result<TcpStream> {
 +    let stream = timeout(Duration::from_secs(10), async {
-+        if !via_lan {
++        let Some(priority) = priority else {
 +            return TcpStream::connect(destinations).await;
-+        }
++        };
 +        let mut last = io::ErrorKind::AddrNotAvailable.into();
 +        for &peer in destinations {
 +            let socket = if peer.is_ipv4() {
@@ -1011,7 +1053,7 @@ index 0000000..4c9a991
 +            } else {
 +                TcpSocket::new_v6()?
 +            };
-+            set_lan_priority(&socket)?;
++            set_priority(&socket, priority)?;
 +            match socket.connect(peer).await {
 +                Ok(stream) => return Ok(stream),
 +                Err(error) => last = error,
@@ -1026,15 +1068,18 @@ index 0000000..4c9a991
 +    Ok(stream)
 +}
 +
-+pub(crate) async fn socket(address: SocketAddr, allow_lan: bool) -> io::Result<UdpSocket> {
++pub(crate) async fn socket(
++    address: SocketAddr,
++    priority: Option<libc::c_int>,
++) -> io::Result<UdpSocket> {
 +    let socket = UdpSocket::bind(if address.is_ipv4() {
 +        "0.0.0.0:0"
 +    } else {
 +        "[::]:0"
 +    })
 +    .await?;
-+    if allow_lan {
-+        set_lan_priority(&socket)?;
++    if let Some(priority) = priority {
++        set_priority(&socket, priority)?;
 +    }
 +    Ok(socket)
 +}
@@ -1066,9 +1111,9 @@ index 0000000..4c9a991
 +pub(crate) async fn serve(
 +    stream: impl AsyncRead + AsyncWrite + Unpin,
 +    peer: SocketAddr,
-+    via_lan: bool,
++    priority: Option<libc::c_int>,
 +) -> Result<()> {
-+    let socket = socket(peer, via_lan).await?;
++    let socket = socket(peer, priority).await?;
 +    socket.connect(peer).await?;
 +    let (mut reader, mut writer) = tokio::io::split(stream);
 +    let upload = async {
@@ -1120,13 +1165,49 @@ index 0000000..4c9a991
 +        assert!(public("1.1.1.1".parse().unwrap()));
 +    }
 +
++    #[test]
++    fn wan_exception_is_exact_and_isolated_from_lan_and_public_fallbacks() {
++        let wan = [
++            "11.22.33.15".parse().unwrap(),
++            "2606:4700::1".parse().unwrap(),
++        ];
++        let router = "11.22.33.15:80".parse().unwrap();
++        let mapped = "[::ffff:11.22.33.15]:80".parse().unwrap();
++        let router6 = "[2606:4700::1]:80".parse().unwrap();
++        let internet = "11.22.33.16:80".parse().unwrap();
++        let private = "192.168.1.1:80".parse().unwrap();
++        for allow_lan in [false, true] {
++            let access = UserAccess {
++                use_kedrtm: true,
++                allow_lan,
++            };
++            let mut peers = vec![router, mapped, router6, internet];
++            assert_eq!(select_egress(&mut peers, access, &wan), Egress::Direct);
++            assert_eq!(peers, [router, mapped, router6]);
++            assert_eq!(select_egress(&mut peers, access, &[]), Egress::Kedrtm);
++            let mut peers = vec![internet, router];
++            assert_eq!(select_egress(&mut peers, access, &wan), Egress::Kedrtm);
++            assert_eq!(peers, [internet]);
++            if allow_lan {
++                let mut peers = vec![private, router];
++                assert_eq!(select_egress(&mut peers, access, &wan), Egress::Lan);
++                assert_eq!(peers, [private]);
++            }
++        }
++    }
++
 +    #[tokio::test]
 +    async fn lan_permission_allows_only_private_unicast_candidates() {
++        let denied = UserAccess::default();
++        let granted = UserAccess {
++            allow_lan: true,
++            ..denied
++        };
 +        for ip in ["192.168.1.1", "::ffff:192.168.1.1", "fd00::1"] {
 +            let address = Address::Domain(ip.to_owned(), 80);
-+            assert!(resolve(&address, true, false).await.is_err());
++            assert!(resolve(&address, true, denied).await.is_err());
 +            assert_eq!(
-+                resolve(&address, true, true).await.unwrap()[0].ip(),
++                resolve(&address, true, granted).await.unwrap().0[0].ip(),
 +                ip.parse::<IpAddr>().unwrap()
 +            );
 +        }
@@ -1138,7 +1219,7 @@ index 0000000..4c9a991
 +            "fe80::1",
 +        ] {
 +            let address = Address::Domain(ip.to_owned(), 80);
-+            assert!(resolve(&address, true, true).await.is_err());
++            assert!(resolve(&address, true, granted).await.is_err());
 +        }
 +    }
 +}
@@ -1280,10 +1361,10 @@ index 0000000..3228a4c
 +    }
 +}
 diff --git a/src/handler.rs b/src/handler.rs
-index eeaacac..e37893f 100644
+index eeaacac..e91c8c1 100644
 --- a/src/handler.rs
 +++ b/src/handler.rs
-@@ -1,270 +1,153 @@
+@@ -1,270 +1,155 @@
 -use anyhow::Result;
 -use tracing::{info, error, debug};
 -use crate::server::AsyncStream;
@@ -1291,7 +1372,10 @@ index eeaacac..e37893f 100644
  use crate::network::ConnectionManager;
 +use crate::protocol::vless::{Address, Command, UserAccess, VlessCodec, VlessResponse};
 +use crate::server::AsyncStream;
-+use crate::{datagram, kedrtm_egress};
++use crate::{
++    datagram::{self, Egress},
++    kedrtm_egress,
++};
 +use anyhow::{bail, Result};
 +use std::time::Duration;
 +use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1419,10 +1503,8 @@ index eeaacac..e37893f 100644
 -                             initial_data.extend_from_slice(&temp_buf[..n]);
 -                             debug!("Sniffing: 读取了额外的 {} 字节", n);
 -                         }
-+    let UserAccess {
-+        use_kedrtm,
-+        allow_lan,
-+    } = routing();
++    let user = routing();
++    let use_kedrtm = user.use_kedrtm;
 +    let relay = async {
 +        stream
 +            .write_all(&codec.encode_response(&VlessResponse::new())?)
@@ -1466,9 +1548,8 @@ index eeaacac..e37893f 100644
 -                        // 实际应根据配置判断
 -                         target_address = format!("{}:443", sni);
 -                    }
-+                let destinations = datagram::resolve(&address, public_only, allow_lan).await?;
-+                let via_lan = allow_lan && datagram::lan(destinations[0].ip());
-+                if use_kedrtm && !via_lan {
++                let (destinations, route) = datagram::resolve(&address, public_only, user).await?;
++                if route == Egress::Kedrtm {
 +                    let mut remote =
 +                        kedrtm_egress::connect_tcp(&address, destinations, hint.as_deref()).await?;
 +                    remote.write_all(&initial[..count]).await?;
@@ -1477,8 +1558,9 @@ index eeaacac..e37893f 100644
 +                        .map(|_| ())
 +                        .map_err(Into::into);
                  }
++                let priority = datagram::direct_priority(use_kedrtm, route == Egress::Lan);
 +                let mut remote =
-+                    datagram::connect_tcp(&destinations, via_lan, tcp_no_delay).await?;
++                    datagram::connect_tcp(&destinations, priority, tcp_no_delay).await?;
 +                remote.write_all(&initial[..count]).await?;
 +                connection_manager.handle_connection(stream, remote).await
              }
@@ -1508,16 +1590,17 @@ index eeaacac..e37893f 100644
 -                    error!("Remote: 设置 TCP_NODELAY 失败: {}", e);
 +            Command::Udp => {
 +                let _permit = datagram::ASSOCIATIONS.try_acquire()?;
-+                let peer = datagram::resolve(&request.address, public_only, allow_lan).await?[0];
-+                let via_lan = allow_lan && datagram::lan(peer.ip());
-+                if use_kedrtm && !via_lan {
++                let (peers, route) = datagram::resolve(&request.address, public_only, user).await?;
++                let peer = peers[0];
++                if route == Egress::Kedrtm {
 +                    kedrtm_egress::serve_udp(
 +                        stream,
 +                        kedrtm_egress::Target::new(peer, &request.address, None),
 +                    )
 +                    .await
 +                } else {
-+                    datagram::serve(stream, peer, via_lan).await
++                    let priority = datagram::direct_priority(use_kedrtm, route == Egress::Lan);
++                    datagram::serve(stream, peer, priority).await
                  }
              }
 -
@@ -1981,12 +2064,13 @@ index 53bbecd..c11a3fc 100644
  }
 diff --git a/src/mux.rs b/src/mux.rs
 new file mode 100644
-index 0000000..e3c9198
+index 0000000..eec2a05
 --- /dev/null
 +++ b/src/mux.rs
-@@ -0,0 +1,530 @@
+@@ -0,0 +1,533 @@
 +use crate::{
-+    datagram, kedrtm_egress,
++    datagram::{self, Egress},
++    kedrtm_egress,
 +    protocol::vless::{Address, UserAccess},
 +    server::AsyncStream,
 +};
@@ -2265,9 +2349,8 @@ index 0000000..e3c9198
 +    access: UserAccess,
 +) -> Result<()> {
 +    let mut initial = VecDeque::new();
-+    let destinations = datagram::resolve(&peer, public_only, access.allow_lan).await?;
-+    let via_lan = access.allow_lan && datagram::lan(destinations[0].ip());
-+    let socket: Box<dyn AsyncStream> = if access.use_kedrtm && !via_lan {
++    let (destinations, route) = datagram::resolve(&peer, public_only, access).await?;
++    let socket: Box<dyn AsyncStream> = if route == Egress::Kedrtm {
 +        let hint = if peer.port() == 443 && !matches!(peer, Address::Domain(..)) {
 +            timeout(Duration::from_millis(500), async {
 +                for _ in 0..2 {
@@ -2293,7 +2376,8 @@ index 0000000..e3c9198
 +        };
 +        Box::new(kedrtm_egress::connect_tcp(&peer, destinations, hint.as_deref()).await?)
 +    } else {
-+        Box::new(datagram::connect_tcp(&destinations, via_lan, tcp_no_delay).await?)
++        let priority = datagram::direct_priority(access.use_kedrtm, route == Egress::Lan);
++        Box::new(datagram::connect_tcp(&destinations, priority, tcp_no_delay).await?)
 +    };
 +    let (mut reader, mut writer) = tokio::io::split(socket);
 +    let activity = Notify::new();
@@ -2375,7 +2459,7 @@ index 0000000..e3c9198
 +    public_only: bool,
 +    access: UserAccess,
 +) -> Result<()> {
-+    let mut target = datagram::resolve(&peer, public_only, access.allow_lan).await?[0];
++    let (mut peers, mut route) = datagram::resolve(&peer, public_only, access).await?;
 +    let mut routed = None;
 +    let mut v4 = None;
 +    let mut v6 = None;
@@ -2410,12 +2494,13 @@ index 0000000..e3c9198
 +        let Some(frame) = frame else { return Ok(()) };
 +        if let Some(Destination::Udp(next)) = frame.peer {
 +            if next != peer || !access.use_kedrtm {
-+                target = datagram::resolve(&next, public_only, access.allow_lan).await?[0];
++                (peers, route) = datagram::resolve(&next, public_only, access).await?;
 +                peer = next;
 +            }
 +        }
 +        if let Some(data) = frame.payload {
-+            if access.use_kedrtm && !(access.allow_lan && datagram::lan(target.ip())) {
++            let target = peers[0];
++            if route == Egress::Kedrtm {
 +                if routed.is_none() {
 +                    routed = Some(kedrtm_egress::datagrams().await?);
 +                }
@@ -2430,7 +2515,8 @@ index 0000000..e3c9198
 +                (&mut v6, &mut read6)
 +            };
 +            if slot.is_none() {
-+                *slot = Some(datagram::socket(target, access.allow_lan).await?);
++                let priority = datagram::direct_priority(access.use_kedrtm, access.allow_lan);
++                *slot = Some(datagram::socket(target, priority).await?);
 +                buffer.resize(datagram::MAX_UDP, 0);
 +            }
 +            let socket = slot.as_ref().unwrap();

@@ -553,6 +553,11 @@ fn add_components(payload: &mut Payload, manager: &Path, options: &Options) -> R
                 "usr/share/nftables.d/chain-pre/input_wan/30-kedrtm-vpn.nft",
                 0o644,
             ),
+            (
+                "firewall/output-wan.nft",
+                "usr/share/nftables.d/table-post/30-kedrtm-vpn.nft",
+                0o644,
+            ),
         ] {
             payload.source(&directory.join(from), to, mode)?;
         }
@@ -688,6 +693,7 @@ fn owner(name: &str) -> Option<&'static str> {
         | "etc/init.d/kedrtm-vpn"
         | "etc/hotplug.d/iface/85-kedrtm-vpn"
         | "usr/share/nftables.d/chain-pre/input_wan/30-kedrtm-vpn.nft"
+        | "usr/share/nftables.d/table-post/30-kedrtm-vpn.nft"
         | "usr/share/kedrtm/sources/vpn-upstream.lock.json"
         | "usr/share/kedrtm/sources/xray-lite-kedrtm.patch" => Some("vpn"),
         name if name.starts_with("usr/share/kedrtm/licenses/xray-lite-") => Some("vpn"),
