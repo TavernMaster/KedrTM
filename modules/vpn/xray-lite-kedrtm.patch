@@ -871,7 +871,7 @@ index 42dc246..77fc94f 100644
                      reality_settings: None,
 diff --git a/src/datagram.rs b/src/datagram.rs
 new file mode 100644
-index 0000000..7b63a79
+index 0000000..da269a7
 --- /dev/null
 +++ b/src/datagram.rs
 @@ -0,0 +1,357 @@
@@ -981,7 +981,7 @@ index 0000000..7b63a79
 +    }
 +}
 +
-+fn public(ip: IpAddr) -> bool {
++pub(crate) fn public(ip: IpAddr) -> bool {
 +    match ip {
 +        IpAddr::V4(ip) => {
 +            let [a, b, c, _] = ip.octets();
@@ -3325,10 +3325,10 @@ index 5b90d5e..4f89b28 100644
  
 diff --git a/src/subscription.rs b/src/subscription.rs
 new file mode 100644
-index 0000000..b540b01
+index 0000000..75121bf
 --- /dev/null
 +++ b/src/subscription.rs
-@@ -0,0 +1,636 @@
+@@ -0,0 +1,958 @@
 +use anyhow::{anyhow, Result};
 +use base64::{
 +    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -3347,6 +3347,7 @@ index 0000000..b540b01
 +    convert::Infallible,
 +    fs::{File, Metadata},
 +    io::{self, BufRead, BufReader, Read},
++    net::{IpAddr, Ipv4Addr},
 +    path::{Path, PathBuf},
 +    pin::Pin,
 +    sync::Arc,
@@ -3507,10 +3508,116 @@ index 0000000..b540b01
 +
 +#[derive(Deserialize)]
 +struct Account {
++    #[serde(default)]
++    handle: String,
 +    token: Option<String>,
 +    link: String,
 +    id: String,
 +    name: String,
++}
++
++// Administrators can provision a second server per local account. Do not
++// accept arbitrary Xray settings or share the router's credentials with it.
++#[derive(Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Endpoint {
++    host: String,
++    port: u16,
++    cover: String,
++    public_key: String,
++    short_id: String,
++    path: String,
++    id: String,
++}
++
++fn domain(name: &str) -> bool {
++    !name.is_empty()
++        && name.len() <= 253
++        && name.split('.').all(|label| {
++            !label.is_empty()
++                && label.len() <= 63
++                && !label.starts_with('-')
++                && !label.ends_with('-')
++                && label
++                    .bytes()
++                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
++        })
++}
++
++impl Endpoint {
++    fn valid(&self) -> bool {
++        let host_ok = match self.host.parse::<IpAddr>() {
++            Ok(ip) => crate::datagram::public(ip),
++            Err(_) => domain(&self.host),
++        };
++        host_ok
++            && self.port > 0
++            && domain(&self.cover)
++            && URL_SAFE_NO_PAD
++                .decode(&self.public_key)
++                .is_ok_and(|key| key.len() == 32)
++            && self.short_id.len() <= 16
++            && self.short_id.len() % 2 == 0
++            && self.short_id.bytes().all(|b| b.is_ascii_hexdigit())
++            && self.path.starts_with('/')
++            && self.path.len() <= 1024
++            && !self.path.chars().any(char::is_control)
++            && uuid::Uuid::parse_str(&self.id).is_ok_and(|id| !id.is_nil())
++    }
++
++    async fn load(state: &Path, handle: &str) -> Option<Self> {
++        if handle.len() != 24 || !handle.bytes().all(|b| b.is_ascii_hexdigit()) {
++            return None;
++        }
++        let path = state
++            .parent()?
++            .join("reserves")
++            .join(format!("{handle}.json"));
++        let file = tokio::fs::File::open(path).await.ok()?;
++        let mut bytes = Vec::new();
++        file.take(4097).read_to_end(&mut bytes).await.ok()?;
++        if bytes.len() <= 4096 {
++            if let Ok(server) = serde_json::from_slice::<Self>(&bytes) {
++                if server.valid() {
++                    return Some(server);
++                }
++            }
++        }
++        tracing::warn!("Ignoring invalid VPN reserve configuration");
++        None
++    }
++}
++
++// Never publish a private WAN, a stale address or an unrelated DNS answer.
++fn verified_ipv4(wan: &str, answers: impl Iterator<Item = IpAddr>) -> Option<Ipv4Addr> {
++    answers
++        .filter_map(|ip| match ip {
++            IpAddr::V4(v4) if crate::datagram::public(ip) => Some(v4),
++            _ => None,
++        })
++        .find(|ip| {
++            wan.split_whitespace()
++                .any(|entry| entry.parse::<Ipv4Addr>() == Ok(*ip))
++        })
++}
++
++impl Network {
++    async fn wan_ipv4(&self) -> Option<Ipv4Addr> {
++        if !domain(&self.host) || self.host.parse::<IpAddr>().is_ok() {
++            return None;
++        }
++        let wan = tokio::fs::read_to_string("/var/run/kedrtm-vpn/wan-addresses")
++            .await
++            .ok()?;
++        let answers = timeout(
++            Duration::from_secs(2),
++            tokio::net::lookup_host((self.host.as_str(), self.port)),
++        )
++        .await
++        .ok()?
++        .ok()?;
++        verified_ipv4(&wan, answers.map(|addr| addr.ip()))
++    }
 +}
 +
 +// Match the controller without storing a second credential. Replacing the
@@ -3520,7 +3627,7 @@ index 0000000..b540b01
 +}
 +
 +impl Account {
-+    fn links(&self) -> Option<[String; 2]> {
++    fn links(&self) -> Option<[String; 3]> {
 +        // Keep the URI encoding generated by the controller, including IPv6
 +        // brackets and the fragment. noGRPCHeader belongs to stream-one only.
 +        let (uri, name) = self.link.split_once('#')?;
@@ -3533,6 +3640,7 @@ index 0000000..b540b01
 +        Some([
 +            format!("{uri}#{name}%20stream-one"),
 +            format!("{server}?{common}&mode=packet-up#{name}%20packet-up"),
++            format!("{server}?{common}&mode=stream-up#{name}%20stream-up"),
 +        ])
 +    }
 +}
@@ -3571,62 +3679,103 @@ index 0000000..b540b01
 +    }
 +}
 +
-+impl Accounts {
-+    fn xhttp_outbound(&self, user: &Account, mode: &str) -> Value {
-+        // URI authorities bracket IPv6 literals. Xray expects the bare address.
-+        let host = self
-+            .network
-+            .host
-+            .trim_start_matches('[')
-+            .trim_end_matches(']');
++impl Endpoint {
++    fn outbound(&self, tag: &str, mode: &str) -> Value {
 +        let mut http = json!({"path":self.path, "mode":mode});
-+        if mode == "stream-one" {
-+            http["extra"] = json!({"noGRPCHeader":true});
++        match mode {
++            "stream-one" => http["extra"] = json!({"noGRPCHeader":true}),
++            "stream-up" => http["extra"] = json!({"xPaddingBytes":"100-1000"}),
++            _ => {}
 +        }
 +        json!({
-+            "tag":mode, "protocol":"vless", "settings":{"vnext":[{
-+                "address":host, "port":self.network.port,
-+                "users":[{"id":user.id, "encryption":"none"}]
++            "tag":tag, "protocol":"vless", "settings":{"vnext":[{
++                "address":self.host, "port":self.port,
++                "users":[{"id":self.id, "encryption":"none"}]
 +            }]}, "streamSettings":{
 +                "network":"xhttp", "security":"reality",
-+                "realitySettings":{"serverName":self.network.cover, "fingerprint":"chrome",
-+                    "password":self.keys.public, "shortId":self.short_id},
++                "realitySettings":{"serverName":self.cover, "fingerprint":"chrome",
++                    "password":self.public_key, "shortId":self.short_id},
 +                "xhttpSettings":http, "sockopt":{"dialerProxy":"transport"}
 +            }
 +        })
 +    }
++}
 +
-+    fn json_profile(&self, user: &Account) -> Value {
-+        // With a single candidate, Xray uses the primary until the observatory
-+        // marks it down. The fragment dialer must never be a routing candidate.
-+        const PRIMARY: &str = "stream-one";
-+        const BACKUP: &str = "packet-up";
++impl Accounts {
++    fn json_profile(
++        &self,
++        user: &Account,
++        wan: Option<Ipv4Addr>,
++        reserve: Option<&Endpoint>,
++    ) -> Value {
++        let home = Endpoint {
++            host: self
++                .network
++                .host
++                .trim_start_matches('[')
++                .trim_end_matches(']')
++                .to_owned(),
++            port: self.network.port,
++            cover: self.network.cover.clone(),
++            public_key: self.keys.public.clone(),
++            short_id: self.short_id.clone(),
++            path: self.path.clone(),
++            id: user.id.clone(),
++        };
++        let modes = ["stream-one", "stream-up", "packet-up"];
++        let mut outbounds: Vec<Value> =
++            modes.iter().map(|mode| home.outbound(mode, mode)).collect();
++        let mut backups = Vec::new();
++        if let Some(ip) = wan {
++            let endpoint = Endpoint {
++                host: ip.to_string(),
++                ..home
++            };
++            outbounds.push(endpoint.outbound("wan-ip", "stream-up"));
++            backups.push("wan-ip");
++        }
++        if let Some(server) = reserve {
++            outbounds.push(server.outbound("second-server", "stream-up"));
++            backups.push("second-server");
++        }
++        // Never select the freedom dialer, even during startup or a total outage.
++        // Reach the reserve pool only after all regular routes fail their probes.
++        let mut rules = Vec::new();
++        let mut balancers = Vec::new();
++        let mut subjects = modes.to_vec();
++        let fallback = if backups.is_empty() {
++            "stream-one"
++        } else {
++            subjects.extend_from_slice(&backups);
++            outbounds.push(json!({"tag":"retry", "protocol":"loopback",
++                "settings":{"inboundTag":"retry-in"}}));
++            rules.push(json!({"type":"field","inboundTag":["retry-in"],"balancerTag":"reserves"}));
++            balancers.push(json!({"tag":"reserves","selector":backups,
++                "strategy":{"type":"leastPing"},"fallbackTag":"stream-one"}));
++            "retry"
++        };
++        rules.push(json!({"type":"field","network":"tcp,udp","balancerTag":"xhttp"}));
++        balancers.push(json!({"tag":"xhttp","selector":modes,
++            "strategy":{"type":"leastPing"},"fallbackTag":fallback}));
++        outbounds.push(json!({"tag":"transport", "protocol":"freedom", "settings":{
++            "fragment":{"packets":"tlshello", "length":"100-200", "interval":"1-2"}
++        }}));
 +        json!({
 +            "remarks":user.name,
 +            "log":{"loglevel":"warning"},
 +            "inbounds":[{"tag":"socks", "listen":"127.0.0.1", "port":10808, "protocol":"socks",
 +                "settings":{"auth":"noauth", "udp":true, "ip":"127.0.0.1"}}],
-+            "outbounds":[
-+                self.xhttp_outbound(user, PRIMARY),
-+                self.xhttp_outbound(user, BACKUP),
-+                {"tag":"transport", "protocol":"freedom", "settings":{
-+                    "fragment":{"packets":"tlshello", "length":"100-200", "interval":"1-2"}
-+                }}
-+            ],
++            "outbounds":outbounds,
 +            "observatory":{
-+                "subjectSelector":[PRIMARY],
-+                "probeUrl":format!("http://{}/", crate::handler::PROBE_HOST),
-+                "probeInterval":"15s"
++                "subjectSelector":subjects,
++                "probeUrl":"https://connectivitycheck.gstatic.com/generate_204",
++                "probeInterval":"20s", "enableConcurrency":true
 +            },
-+            "routing":{
-+                "rules":[{"type":"field","network":"tcp,udp","balancerTag":"xhttp"}],
-+                "balancers":[{"tag":"xhttp","selector":[PRIMARY],
-+                    "strategy":{"type":"random"},"fallbackTag":BACKUP}]
-+            }
++            "routing":{"rules":rules, "balancers":balancers}
 +        })
 +    }
 +
-+    fn content(&self, token: &str, format: Format) -> Option<String> {
++    async fn content(&self, token: &str, format: Format, state: &Path) -> Option<String> {
 +        let mut matched = self.users.iter().filter(|account| {
 +            account.token.as_deref().is_some_and(|value| {
 +                if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -3650,7 +3799,9 @@ index 0000000..b540b01
 +        match format {
 +            Format::Legacy => Some(STANDARD.encode(format!("{}\n", user.link))),
 +            Format::Xray | Format::ShortXray => {
-+                serde_json::to_string(&[self.json_profile(user)]).ok()
++                let (wan, reserve) =
++                    tokio::join!(self.network.wan_ipv4(), Endpoint::load(state, &user.handle));
++                serde_json::to_string(&[self.json_profile(user, wan, reserve.as_ref())]).ok()
 +            }
 +            Format::Links => Some(STANDARD.encode(user.links()?.join("\n"))),
 +            Format::Browser => {
@@ -3706,7 +3857,7 @@ index 0000000..b540b01
 +        return None;
 +    }
 +    let document: Accounts = serde_json::from_slice(&bytes).ok()?;
-+    document.content(token, format)
++    document.content(token, format, path).await
 +}
 +
 +async fn answer(path: &Path, request: Request<Incoming>) -> Response<Once> {
@@ -3812,8 +3963,8 @@ index 0000000..b540b01
 +        );
 +    }
 +
-+    #[test]
-+    fn short_subscription_serves_only_the_selected_users_links() {
++    #[tokio::test]
++    async fn short_subscription_serves_only_the_selected_users_links() {
 +        let token = "a".repeat(64);
 +        let short = "_-BU_nrgy23GXDr5";
 +        assert_eq!(short_token(&token), short);
@@ -3832,18 +3983,40 @@ index 0000000..b540b01
 +                 "link":"vless://one@[2001:db8::1]:8433?type=xhttp&mode=stream-one&path=%2Fpath&extra=foo#A%20B"}
 +            ]
 +        })).unwrap();
-+        let data = accounts.content(short, Format::Links).unwrap();
-+        let full = accounts.content(short, Format::ShortXray).unwrap();
-+        assert_eq!(full, accounts.content(&token, Format::Xray).unwrap());
-+        assert!(accounts.content(&token, Format::ShortXray).is_none());
-+        assert!(accounts.content(short, Format::Xray).is_none());
++        let data = accounts
++            .content(short, Format::Links, Path::new("state.json"))
++            .await
++            .unwrap();
++        let full = accounts
++            .content(short, Format::ShortXray, Path::new("state.json"))
++            .await
++            .unwrap();
++        assert_eq!(
++            full,
++            accounts
++                .content(&token, Format::Xray, Path::new("state.json"))
++                .await
++                .unwrap()
++        );
++        assert!(accounts
++            .content(&token, Format::ShortXray, Path::new("state.json"))
++            .await
++            .is_none());
++        assert!(accounts
++            .content(short, Format::Xray, Path::new("state.json"))
++            .await
++            .is_none());
 +        let text = String::from_utf8(STANDARD.decode(data).unwrap()).unwrap();
 +        let links = text.lines().collect::<Vec<_>>();
 +        assert_eq!(links, [
 +            "vless://one@[2001:db8::1]:8433?type=xhttp&mode=stream-one&path=%2Fpath&extra=foo#A%20B%20stream-one",
-+            "vless://one@[2001:db8::1]:8433?type=xhttp&path=%2Fpath&mode=packet-up#A%20B%20packet-up"
++            "vless://one@[2001:db8::1]:8433?type=xhttp&path=%2Fpath&mode=packet-up#A%20B%20packet-up",
++            "vless://one@[2001:db8::1]:8433?type=xhttp&path=%2Fpath&mode=stream-up#A%20B%20stream-up"
 +        ]);
-+        let info = accounts.content(short, Format::Browser).unwrap();
++        let info = accounts
++            .content(short, Format::Browser, Path::new("state.json"))
++            .await
++            .unwrap();
 +        for secret in ["secret", "other", &token] {
 +            assert!(!info.contains(secret));
 +        }
@@ -3854,21 +4027,38 @@ index 0000000..b540b01
 +            format!("https://sub.example:8444/api/sub/{short}")
 +        );
 +        assert!(accounts
-+            .content(&short.to_lowercase(), Format::Links)
++            .content(
++                &short.to_lowercase(),
++                Format::Links,
++                Path::new("state.json")
++            )
++            .await
 +            .is_none());
 +        accounts.users[1].token = Some("c".repeat(64));
-+        assert!(accounts.content(short, Format::Links).is_none());
-+        assert!(accounts.content(short, Format::ShortXray).is_none());
++        assert!(accounts
++            .content(short, Format::Links, Path::new("state.json"))
++            .await
++            .is_none());
++        assert!(accounts
++            .content(short, Format::ShortXray, Path::new("state.json"))
++            .await
++            .is_none());
 +        let new = short_token(&"c".repeat(64));
-+        assert!(accounts.content(&new, Format::Links).is_some());
++        assert!(accounts
++            .content(&new, Format::Links, Path::new("state.json"))
++            .await
++            .is_some());
 +        accounts.users[1].token = None;
 +        for format in [Format::Links, Format::Browser, Format::ShortXray] {
-+            assert!(accounts.content(&new, format).is_none());
++            assert!(accounts
++                .content(&new, format, Path::new("state.json"))
++                .await
++                .is_none());
 +        }
 +    }
 +
-+    #[test]
-+    fn json_subscription_respects_user_scope_and_revocation() {
++    #[tokio::test]
++    async fn json_subscription_respects_user_scope_and_revocation() {
 +        let token = "a".repeat(64);
 +        let mut accounts: Accounts = serde_json::from_value(json!({
 +            "network":{"host":"[2001:db8::1]", "port":8433, "cover":"cover.example"},
@@ -3881,10 +4071,16 @@ index 0000000..b540b01
 +        }))
 +        .unwrap();
 +        assert_eq!(
-+            accounts.content(&token, Format::Legacy).unwrap(),
++            accounts
++                .content(&token, Format::Legacy, Path::new("state.json"))
++                .await
++                .unwrap(),
 +            STANDARD.encode("vless://one\n")
 +        );
-+        let data = accounts.content(&token, Format::Xray).unwrap();
++        let data = accounts
++            .content(&token, Format::Xray, Path::new("state.json"))
++            .await
++            .unwrap();
 +        for secret in ["secret-key", "other-id", "other-link", &token] {
 +            assert!(!data.contains(secret));
 +        }
@@ -3897,20 +4093,32 @@ index 0000000..b540b01
 +        let balancer = &routes["balancers"][0];
 +        assert_eq!(routes["rules"][0]["network"], "tcp,udp");
 +        assert_eq!(routes["rules"][0]["balancerTag"], balancer["tag"]);
-+        assert_eq!(balancer["selector"], json!(["stream-one"]));
-+        assert_eq!(balancer["fallbackTag"], "packet-up");
++        assert_eq!(
++            balancer["selector"],
++            json!(["stream-one", "stream-up", "packet-up"])
++        );
++        assert_eq!(balancer["fallbackTag"], "stream-one");
++        assert_eq!(balancer["strategy"]["type"], "leastPing");
++        assert_eq!(profile["observatory"]["enableConcurrency"], true);
 +        assert_eq!(
 +            profile["observatory"]["subjectSelector"],
 +            balancer["selector"]
 +        );
 +        assert_eq!(
 +            profile["observatory"]["probeUrl"],
-+            "http://xhttp.kedrtm.invalid/"
++            "https://connectivitycheck.gstatic.com/generate_204"
 +        );
 +        let outbounds = profile["outbounds"].as_array().unwrap();
-+        assert_eq!(outbounds.len(), 3);
-+        assert_eq!(outbounds[2]["settings"]["fragment"]["packets"], "tlshello");
-+        for (proxy, mode) in outbounds.iter().zip(["stream-one", "packet-up"]) {
++        assert_eq!(outbounds.len(), 4);
++        assert_eq!(
++            outbounds[1]["streamSettings"]["xhttpSettings"]["extra"],
++            json!({"xPaddingBytes":"100-1000"})
++        );
++        assert_eq!(outbounds[3]["settings"]["fragment"]["packets"], "tlshello");
++        for (proxy, mode) in outbounds
++            .iter()
++            .zip(["stream-one", "stream-up", "packet-up"])
++        {
 +            let server = &proxy["settings"]["vnext"][0];
 +            assert_eq!(proxy["protocol"], "vless");
 +            assert_eq!(proxy["tag"], mode);
@@ -3919,13 +4127,127 @@ index 0000000..b540b01
 +            assert_eq!(proxy["streamSettings"]["xhttpSettings"]["mode"], mode);
 +            assert_eq!(
 +                proxy["streamSettings"]["sockopt"]["dialerProxy"],
-+                outbounds[2]["tag"]
++                outbounds[3]["tag"]
 +            );
 +        }
 +        accounts.users[1].token = None;
 +        for format in [Format::Legacy, Format::Xray] {
-+            assert!(accounts.content(&token, format).is_none());
++            assert!(accounts
++                .content(&token, format, Path::new("state.json"))
++                .await
++                .is_none());
 +        }
++    }
++
++    #[test]
++    fn wan_reserve_requires_a_matching_public_address() {
++        let answers = || {
++            ["192.168.1.1", "100.64.0.1", "2001:db8::1", "1.1.1.1"]
++                .map(|s| s.parse().unwrap())
++                .into_iter()
++        };
++        assert_eq!(
++            verified_ipv4(" 192.168.1.1  100.64.0.1 2001:db8::1 8.8.8.8 ", answers()),
++            None
++        );
++        assert_eq!(
++            verified_ipv4("  1.1.1.1 ", answers()),
++            Some(Ipv4Addr::new(1, 1, 1, 1))
++        );
++        assert_eq!(verified_ipv4("", answers()), None);
++    }
++
++    #[tokio::test]
++    async fn reserve_routes_are_scoped_to_the_current_account_and_never_direct() {
++        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
++        std::fs::create_dir_all(dir.join("reserves")).unwrap();
++        let state = dir.join("state.json");
++        let handle = "c".repeat(24);
++        let token = "a".repeat(64);
++        let other = "b".repeat(64);
++        let accounts: Accounts = serde_json::from_value(json!({
++            "network":{"host":"127.0.0.1","port":8443,"cover":"home.test"},
++            "path":"/home","short_id":"abcd","keys":{"public":"home-key"},
++            "users":[
++                {"name":"one","id":"home-id","link":"first","token":token,"handle":handle},
++                {"name":"two","id":"other-id","link":"second","token":other,"handle":"d".repeat(24)}
++            ]
++        }))
++        .unwrap();
++        let file = dir.join("reserves").join(format!("{handle}.json"));
++        let backup = json!({"host":"second.test","port":443,"cover":"cover.test",
++            "public_key":URL_SAFE_NO_PAD.encode([2u8;32]),"short_id":"ffaa",
++            "path":"/reserve","id":"26fa8c82-c8c1-434c-9100-77b022286d0e"});
++        std::fs::write(&file, backup.to_string()).unwrap();
++        let other_data = accounts
++            .content(&other, Format::Xray, &state)
++            .await
++            .unwrap();
++        assert!(!other_data.contains("second.test"));
++        let own = accounts
++            .content(&short_token(&token), Format::ShortXray, &state)
++            .await
++            .unwrap();
++        assert!(own.contains("second.test"));
++        let endpoint = Endpoint::load(&state, &handle).await.unwrap();
++        let profile = accounts.json_profile(
++            &accounts.users[0],
++            Some(Ipv4Addr::new(1, 1, 1, 1)),
++            Some(&endpoint),
++        );
++        let outbounds = &profile["outbounds"];
++        assert_eq!(outbounds[3]["settings"]["vnext"][0]["address"], "1.1.1.1");
++        assert_eq!(
++            outbounds[3]["streamSettings"]["realitySettings"],
++            outbounds[0]["streamSettings"]["realitySettings"]
++        );
++        assert_eq!(
++            outbounds[4]["settings"]["vnext"][0]["users"][0]["id"],
++            backup["id"]
++        );
++        assert_eq!(
++            outbounds[4]["streamSettings"]["realitySettings"]["password"],
++            backup["public_key"]
++        );
++        assert!(!outbounds[4].to_string().contains("home-"));
++        assert_eq!(
++            profile["observatory"]["subjectSelector"],
++            json!([
++                "stream-one",
++                "stream-up",
++                "packet-up",
++                "wan-ip",
++                "second-server"
++            ])
++        );
++        assert_eq!(
++            profile["routing"]["rules"][0]["inboundTag"],
++            json!(["retry-in"])
++        );
++        assert_eq!(
++            profile["routing"]["balancers"][0]["selector"],
++            json!(["wan-ip", "second-server"])
++        );
++        assert_eq!(profile["routing"]["balancers"][1]["fallbackTag"], "retry");
++        assert!(!profile["routing"].to_string().contains("transport"));
++        for bad in [
++            json!({"protocol":"freedom"}),
++            json!({"port":0}),
++            json!({"id":"bad"}),
++            json!({"host":"192.168.1.1"}),
++            json!({"public_key":"bad"}),
++        ] {
++            let mut invalid = backup.clone();
++            invalid
++                .as_object_mut()
++                .unwrap()
++                .extend(bad.as_object().unwrap().clone());
++            std::fs::write(&file, invalid.to_string()).unwrap();
++            assert!(Endpoint::load(&state, &handle).await.is_none());
++        }
++        std::fs::remove_file(file).unwrap();
++        std::fs::remove_dir(dir.join("reserves")).unwrap();
++        std::fs::remove_dir(dir).unwrap();
 +    }
 +
 +    #[test]

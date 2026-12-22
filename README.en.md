@@ -90,25 +90,41 @@ remain, the previous subscription stays in use.
 
 Update KedrTM and **XRay-Server**. Once HTTPS subscriptions are configured,
 open **XRay-Server → Пользователи → Ссылки** and copy the **Подписка**
-(Subscription) URL into a desktop or mobile client. The `/sub/<token>.json`
-URL returns a single Xray profile named after the user. Refresh an existing
-JSON subscription in the client to get the new profile. The separate
-**VLESS-ссылка** (VLESS link) uses **stream-one** only.
+(Subscription) URL into the subscription section of a desktop or mobile client.
+The new URL ends in `/api/sub/<16 characters>`. Add it as a subscription
+by URL. The client must support VLESS, REALITY and XHTTP.
+
+In Happ, refresh the subscription and reconnect. The same URL delivers
+one full Xray JSON profile with automatic route selection.
+If you use a custom User-Agent and see separate entries, append
+`?format=json` to the short URL and refresh the subscription.
+
+For v2rc, the server returns three VLESS links. Try **stream-one** first
+and switch to **stream-up** or **packet-up** if needed.
+The separate **VLESS-ссылка** (VLESS link) uses **stream-one** only.
 
 Previously imported subscriptions will continue to update. If you rotate
 the token, add the new URL to your client. Revoking the subscription stops
 downloads through all its URLs. To disable previously downloaded profiles,
 remove the user.
 
-The profile contains two XHTTP modes using VLESS, REALITY and a fragmented
-TLS ClientHello. The client probes **stream-one** through the router at
-15-second intervals. After a failed check it routes new connections through
-**packet-up**. A successful check restores **stream-one** for new connections.
+The old `/sub/<token>.json` URL still serves a full Xray profile.
+It uses VLESS, REALITY and a fragmented TLS ClientHello. The client probes
+`https://connectivitycheck.gstatic.com/generate_204` through each route,
+waiting 20 seconds between rounds. For new connections Xray selects the
+fastest available mode among **stream-one**, **stream-up** and **packet-up**.
 Applications must reconnect interrupted sessions.
 
-Automatic switching requires a client that preserves the full Xray
-configuration, including `observatory` and `routing`. Both modes use the same
-address and port, so switching cannot help if the server is unreachable.
+If all three routes fail, Xray tries the backup routes. These include the
+router's public WAN IPv4 address when the VPN domain resolves to that address
+at subscription refresh. This helps if DNS fails on the phone. Refresh the
+subscription after a WAN IP change. A router outage requires a separate
+[backup server](modules/vpn/README.md#второй-сервер).
+
+Automatic switching requires a client that preserves `observatory` and
+`routing`. Before the first successful probe and when all probes fail, Xray
+uses **stream-one** through the VPN. The profile never falls back to a
+direct internet connection.
 
 ### QUIC and per-destination routing
 
