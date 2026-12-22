@@ -50,8 +50,10 @@ module.exports = async function checkVpnFeedback({evaluate, until, setFixture}) 
     const link = 'vless://test@vpn.example.org:18443';
     const subscription = 'https://vpn.example.org:18444/sub/' + 'a'.repeat(64);
     const jsonSubscription = subscription + '.json';
+    const short = 'https://vpn.example.org:18444/api/sub/_-BU_nrgy23GXDr5';
     for (const [result, expectedUrl] of [
-      [{link, subscription, json_subscription:jsonSubscription}, jsonSubscription],
+      [{link, subscription:short, json_subscription:jsonSubscription}, short],
+      [{link, subscription, json_subscription:jsonSubscription}, subscription],
       [{link, subscription}, subscription],
       [{link, subscription:null, json_subscription:null}, null]
     ]) {
@@ -59,7 +61,7 @@ module.exports = async function checkVpnFeedback({evaluate, until, setFixture}) 
         ? result : undefined);
       await evaluate(`${row}.querySelector('.kedrtm-vpn-user-actions button').click()`);
       await until("!!document.querySelector('#kedrtm-vpn-share-vless')", 'VPN links');
-      const valid = await evaluate(`(() => {
+      const valid = await evaluate(`(async () => {
         const panel = document.querySelector('.modal .kedrtm-vpn-share');
         const fields = [...panel.querySelectorAll('input')];
         const url = ${JSON.stringify(expectedUrl)};
@@ -67,8 +69,21 @@ module.exports = async function checkVpnFeedback({evaluate, until, setFixture}) 
         const ok = fields.length === (url ? 2 : 1) && fields.every(field => field.readOnly) &&
           fields[0].value === ${JSON.stringify(link)} && actions.length === (url ? 3 : 2) &&
           (!url || (fields[1].labels[0]?.textContent === _('Подписка') && fields[1].value === url));
+        let copied = null;
+        if (ok && url) {
+          const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+          try {
+            Object.defineProperty(navigator, 'clipboard', {configurable:true,
+              value:{writeText:async value => { copied = value; }}});
+            fields[1].closest('.kedrtm-vpn-share-row').querySelector('button').click();
+            await Promise.resolve();
+          } finally {
+            if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+            else delete navigator.clipboard;
+          }
+        }
         panel.querySelector('.kedrtm-vpn-share-actions button:last-child').click();
-        return ok;
+        return ok && copied === url;
       })()`);
       if (!valid) throw Error('Invalid VPN subscription field or actions');
       await until("!document.body.classList.contains('modal-overlay-active')", 'VPN links closed');

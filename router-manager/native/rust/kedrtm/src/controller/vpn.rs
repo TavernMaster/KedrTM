@@ -9,8 +9,10 @@ use crate::{
     process::{self, ProcessId},
     transport::{profiles::invalid, supervisor::owns_tcp_listeners},
 };
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{self, Write},
@@ -247,6 +249,24 @@ fn random<const N: usize>() -> io::Result<String> {
     Ok(hex::encode(bytes))
 }
 
+fn subscription_urls(network: &Network, token: &str, module: &Value) -> (String, Option<String>) {
+    let origin = format!(
+        "https://{}:{}",
+        network.subscription_host, network.subscription_port
+    );
+    let legacy = format!("{origin}/sub/{token}");
+    let json = (module["json_subscription"] == true).then(|| format!("{legacy}.json"));
+    // The independently installed VPN module derives the same 96-bit alias
+    // from the existing credential, including after rotation or rollback.
+    let url = if module["short_subscription"] == true {
+        let short = URL_SAFE_NO_PAD.encode(&Sha256::digest(token.as_bytes())[..12]);
+        format!("{origin}/api/sub/{short}")
+    } else {
+        legacy
+    };
+    (url, json)
+}
+
 fn uuid() -> io::Result<String> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;
@@ -471,23 +491,17 @@ pub(super) fn rpc(
             .iter()
             .find(|user| user.handle == handle)
             .ok_or_else(|| invalid("Unknown VPN user"))?;
-        let subscription = user
+        let (subscription, json_subscription) = user
             .token
-            .as_ref()
+            .as_deref()
             .filter(|_| !state.network.subscription_host.is_empty())
             .map(|token| {
-                format!(
-                    "https://{}:{}/sub/{token}",
-                    state.network.subscription_host, state.network.subscription_port
-                )
-            });
-        // The VPN module can be updated separately from the controller.
-        let json_subscription = subscription.as_ref().and_then(|url| {
-            let pin = Path::new("/usr/share/kedrtm/sources/vpn-upstream.lock.json");
-            storage::read::<Value>(pin)
-                .is_ok_and(|info| info["json_subscription"] == true)
-                .then(|| format!("{url}.json"))
-        });
+                let pin = Path::new("/usr/share/kedrtm/sources/vpn-upstream.lock.json");
+                let module = storage::read::<Value>(pin).unwrap_or_default();
+                let (url, json) = subscription_urls(&state.network, token, &module);
+                (Some(url), json)
+            })
+            .unwrap_or_default();
         return Ok(json!({"link":user.link,"subscription":subscription,"json_subscription":json_subscription}));
     }
     let action = argument(arguments, "action")?;
@@ -678,4 +692,33 @@ pub(super) fn rpc(
         _ => return Err(invalid("Unknown VPN action")),
     }
     Ok(view(&root, Some(state), running()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subscription_url_follows_installed_module_without_changing_user_state() {
+        let network = Network {
+            subscription_host: "sub.example".into(),
+            ..Network::default()
+        };
+        let token = "a".repeat(64);
+        let legacy = format!("https://sub.example:8444/sub/{token}");
+        let json = Some(format!("{legacy}.json"));
+        let module = json!({"short_subscription":true, "json_subscription":true});
+        let (url, previous) = subscription_urls(&network, &token, &module);
+        assert_eq!(url, "https://sub.example:8444/api/sub/_-BU_nrgy23GXDr5");
+        assert_eq!(previous, json);
+        assert_ne!(url, subscription_urls(&network, &"b".repeat(64), &module).0);
+        assert_eq!(
+            subscription_urls(&network, &token, &json!({"json_subscription":true})),
+            (legacy.clone(), json)
+        );
+        assert_eq!(
+            subscription_urls(&network, &token, &Value::Null),
+            (legacy, None)
+        );
+    }
 }
