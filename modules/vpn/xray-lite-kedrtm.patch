@@ -3325,10 +3325,10 @@ index 5b90d5e..4f89b28 100644
  
 diff --git a/src/subscription.rs b/src/subscription.rs
 new file mode 100644
-index 0000000..b64ff38
+index 0000000..b540b01
 --- /dev/null
 +++ b/src/subscription.rs
-@@ -0,0 +1,565 @@
+@@ -0,0 +1,636 @@
 +use anyhow::{anyhow, Result};
 +use base64::{
 +    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -3542,7 +3542,33 @@ index 0000000..b64ff38
 +    Legacy,
 +    Xray,
 +    Links,
++    ShortXray,
 +    Browser,
++}
++
++fn requested_format<B>(request: &Request<B>, format: Format) -> Format {
++    if format != Format::Links {
++        return format;
++    }
++    // Happ can import the complete Xray profile. Its URI importer loses
++    // the fragment dialer and the observatory that selects the fallback.
++    let happ = request
++        .headers()
++        .get(hyper::header::USER_AGENT)
++        .and_then(|value| value.to_str().ok())
++        .and_then(|agent| agent.split(['/', ' ']).next())
++        .is_some_and(|product| product.eq_ignore_ascii_case("happ"));
++    if happ || request.uri().query() == Some("format=json") {
++        Format::ShortXray
++    } else if request
++        .headers()
++        .get("sec-fetch-mode")
++        .is_some_and(|mode| mode == "navigate")
++    {
++        Format::Browser
++    } else {
++        Format::Links
++    }
 +}
 +
 +impl Accounts {
@@ -3606,8 +3632,8 @@ index 0000000..b64ff38
 +                if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
 +                    return false;
 +                }
-+                let alias =
-+                    matches!(format, Format::Links | Format::Browser).then(|| short_token(value));
++                let alias = matches!(format, Format::Links | Format::ShortXray | Format::Browser)
++                    .then(|| short_token(value));
 +                bool::from(
 +                    alias
 +                        .as_deref()
@@ -3623,7 +3649,9 @@ index 0000000..b64ff38
 +        }
 +        match format {
 +            Format::Legacy => Some(STANDARD.encode(format!("{}\n", user.link))),
-+            Format::Xray => serde_json::to_string(&[self.json_profile(user)]).ok(),
++            Format::Xray | Format::ShortXray => {
++                serde_json::to_string(&[self.json_profile(user)]).ok()
++            }
 +            Format::Links => Some(STANDARD.encode(user.links()?.join("\n"))),
 +            Format::Browser => {
 +                let network = &self.network;
@@ -3683,17 +3711,8 @@ index 0000000..b64ff38
 +
 +async fn answer(path: &Path, request: Request<Incoming>) -> Response<Once> {
 +    let (data, format) = match (request.method(), subscription_path(request.uri().path())) {
-+        (&Method::GET | &Method::HEAD, Some((token, mut format))) => {
-+            // Browsers explicitly signal top-level navigation. App downloads,
-+            // including those with a browser user agent, get the URI list.
-+            if format == Format::Links
-+                && request
-+                    .headers()
-+                    .get("sec-fetch-mode")
-+                    .is_some_and(|mode| mode == "navigate")
-+            {
-+                format = Format::Browser;
-+            }
++        (&Method::GET | &Method::HEAD, Some((token, format))) => {
++            let format = requested_format(&request, format);
 +            (subscription(path, token, format).await, format)
 +        }
 +        _ => (None, Format::Legacy),
@@ -3703,7 +3722,9 @@ index 0000000..b64ff38
 +        None => (StatusCode::NOT_FOUND, Bytes::new()),
 +    };
 +    let mut response = Response::builder().status(status);
-+    if matches!(format, Format::Browser | Format::Xray) && status == StatusCode::OK {
++    if matches!(format, Format::Browser | Format::Xray | Format::ShortXray)
++        && status == StatusCode::OK
++    {
 +        response = response.header("content-type", "application/json; charset=utf-8");
 +    } else {
 +        response = response.header("content-type", "text/plain; charset=utf-8");
@@ -3711,9 +3732,16 @@ index 0000000..b64ff38
 +    if status == StatusCode::OK {
 +        response = match format {
 +            Format::Xray => response.header("profile-title", "KedrTM JSON"),
-+            Format::Browser | Format::Links => response
-+                .header("profile-title", "KedrTM")
-+                .header("vary", "Sec-Fetch-Mode"),
++            Format::Browser | Format::Links | Format::ShortXray => response
++                .header(
++                    "profile-title",
++                    if format == Format::ShortXray {
++                        "KedrTM JSON"
++                    } else {
++                        "KedrTM"
++                    },
++                )
++                .header("vary", "User-Agent, Sec-Fetch-Mode"),
 +            Format::Legacy => response,
 +        };
 +    }
@@ -3747,6 +3775,44 @@ index 0000000..b64ff38
 +    use super::*;
 +
 +    #[test]
++    fn short_url_selects_xray_for_happ_and_keeps_other_clients_compatible() {
++        for (agent, expected) in [
++            ("Happ/3.2.0 Android", Format::ShortXray),
++            ("hApP/1.0", Format::ShortXray),
++            ("Happ", Format::ShortXray),
++            ("Happ (iOS)", Format::ShortXray),
++            ("Happy/1.0", Format::Links),
++            ("V2RC/1", Format::Links),
++            ("Mozilla/5.0", Format::Links),
++        ] {
++            let request = Request::builder()
++                .header("user-agent", agent)
++                .body(())
++                .unwrap();
++            assert_eq!(requested_format(&request, Format::Links), expected);
++            assert_eq!(requested_format(&request, Format::Legacy), Format::Legacy);
++            assert_eq!(requested_format(&request, Format::Xray), Format::Xray);
++        }
++        let browser = Request::builder()
++            .header("sec-fetch-mode", "navigate")
++            .body(())
++            .unwrap();
++        assert_eq!(requested_format(&browser, Format::Links), Format::Browser);
++        let explicit = Request::builder()
++            .uri("/api/sub/abcdefghijklmnop?format=json")
++            .body(())
++            .unwrap();
++        assert_eq!(
++            requested_format(&explicit, Format::Links),
++            Format::ShortXray
++        );
++        assert_eq!(
++            requested_format(&Request::new(()), Format::Links),
++            Format::Links
++        );
++    }
++
++    #[test]
 +    fn short_subscription_serves_only_the_selected_users_links() {
 +        let token = "a".repeat(64);
 +        let short = "_-BU_nrgy23GXDr5";
@@ -3767,6 +3833,10 @@ index 0000000..b64ff38
 +            ]
 +        })).unwrap();
 +        let data = accounts.content(short, Format::Links).unwrap();
++        let full = accounts.content(short, Format::ShortXray).unwrap();
++        assert_eq!(full, accounts.content(&token, Format::Xray).unwrap());
++        assert!(accounts.content(&token, Format::ShortXray).is_none());
++        assert!(accounts.content(short, Format::Xray).is_none());
 +        let text = String::from_utf8(STANDARD.decode(data).unwrap()).unwrap();
 +        let links = text.lines().collect::<Vec<_>>();
 +        assert_eq!(links, [
@@ -3788,10 +3858,11 @@ index 0000000..b64ff38
 +            .is_none());
 +        accounts.users[1].token = Some("c".repeat(64));
 +        assert!(accounts.content(short, Format::Links).is_none());
++        assert!(accounts.content(short, Format::ShortXray).is_none());
 +        let new = short_token(&"c".repeat(64));
 +        assert!(accounts.content(&new, Format::Links).is_some());
 +        accounts.users[1].token = None;
-+        for format in [Format::Links, Format::Browser] {
++        for format in [Format::Links, Format::Browser, Format::ShortXray] {
 +            assert!(accounts.content(&new, format).is_none());
 +        }
 +    }
