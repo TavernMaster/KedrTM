@@ -352,6 +352,9 @@ start_service() {
     account && check || return 1
     mkdir -p "$runtime" || return 1
     chgrp "$name" "$runtime" && chmod 710 "$runtime" || return 1
+    for dir in "$data/usage" "$runtime/usage"; do
+        mkdir -p "$dir" && chgrp "$name" "$dir" && chmod 770 "$dir" || return 1
+    done
     (umask 077
         if [ -n "$shared" ]; then
             printf 'tcp dport %s ct status dnat ct original proto-dst %s counter accept comment "KedrTM shared VPN"\n' "$listen_port" "$port"

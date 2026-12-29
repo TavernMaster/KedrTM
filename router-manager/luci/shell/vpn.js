@@ -61,6 +61,22 @@ function input(label, name, value, hint, placeholder, type = 'text') {
     ])};
 }
 
+const gigabyte = 1e9;
+
+function limitSummary(limits) {
+    const {expires_at, limit_bytes, used_bytes, expired, exhausted} = limits;
+    const date = expires_at && new Date(expires_at * 1000).toLocaleString('ru-RU', {
+        day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'
+    });
+    const amount = bytes => (bytes / gigabyte).toLocaleString('ru-RU', {maximumFractionDigits:3});
+    const parts = [];
+    if (date) parts.push((expired ? _('Срок истёк') : _('До')) + ' ' + date);
+    if (exhausted) parts.push(_('Лимит исчерпан'));
+    if (limit_bytes) parts.push(amount(used_bytes) + ' ' + _('из') + ' ' + amount(limit_bytes) + ' ' + _('ГБ'));
+    return E('small', {class:'kedrtm-vpn-hint kedrtm-vpn-summary', 'data-blocked':String(!!(expired || exhausted))},
+        parts.join(' · ') || _('Без ограничений'));
+}
+
 function shareField(name, label, value) {
     if (!value) return null;
     const id = 'kedrtm-vpn-share-' + name;
@@ -219,6 +235,58 @@ return baseclass.extend({
             }
             ui.showModal(user.name, [panel]);
             await load();
+        }
+        async function showLimits(user) {
+            const panel = E('form', {class:'kedrtm-vpn-limits'});
+            const feedback = E('p', {class:'kedrtm-vpn-feedback', role:'status'}, _('Загружаем расход…'));
+            const close = button(_('Отмена'), () => ui.hideModal());
+            const actions = E('div', {class:'kedrtm-vpn-share-actions'}, [close]);
+            panel.append(feedback, actions);
+            ui.showModal(_('Лимиты VPN'), [panel]);
+            let limits;
+            try {
+                limits = checked(await read()).users.find(row => row.id === user.id)?.limits;
+                if (!limits) throw Error(_('Данные пользователя недоступны.'));
+            } catch (error) {
+                showError(error, feedback);
+                return;
+            }
+            if (!modalVisible(panel)) return;
+            const days = input(limits.expires_at && !limits.expired ? _('Продление в днях') : _('Срок в днях'),
+                'extend_days', '', limits.expires_at && !limits.expired ?
+                    _('Дни добавятся к текущему сроку. Пустое поле оставит срок без изменений.') :
+                    _('Отсчёт начнётся после сохранения.'), limits.expires_at ? _('Не менять') : _('Без срока'), 'number');
+            Object.assign(days.field, {min:1, max:3650, required:false});
+            const clear = E('input', {type:'checkbox', name:'clear_expiry'});
+            clear.addEventListener('change', () => { days.field.disabled = clear.checked; });
+            const traffic = input(_('Лимит трафика в месяц, ГБ'), 'limit_gb',
+                limits.limit_bytes ? limits.limit_bytes / gigabyte : '',
+                _('Сумма приёма и передачи. Счётчик обнуляется 1-го числа в 00:00 UTC. Пустое поле снимает лимит.'),
+                _('Без лимита'), 'number');
+            Object.assign(traffic.field, {min:0.001, max:1000000, step:0.001, required:false});
+            const reset = E('input', {type:'checkbox', name:'reset_usage'});
+            const submit = E('button', {type:'submit', class:'btn cbi-button-action'}, _('Сохранить'));
+            actions.append(submit);
+            feedback.textContent = '';
+            panel.replaceChildren(E('div', {class:'kedrtm-vpn-balance'}, [
+                E('strong', {}, user.name), limitSummary(limits),
+                limits.limit_bytes ? E('progress', {max:limits.limit_bytes, value:limits.used_bytes,
+                    'aria-label':_('Использовано за месяц')}) : ''
+            ]), days.element,
+                limits.expires_at ? E('label', {}, [clear, _('Снять ограничение по сроку')]) : '',
+                traffic.element, limits.limit_bytes ? E('label', {}, [reset, _('Сбросить расход за месяц')]) : '',
+                feedback, actions);
+            panel.addEventListener('submit', async event => {
+                event.preventDefault();
+                if (busy) return;
+                const value = JSON.stringify({id:user.id, extend_days:clear.checked ? 0 : Number(days.field.value),
+                    clear_expiry:clear.checked, limit_bytes:Math.round(Number(traffic.field.value) * gigabyte),
+                    reset_usage:reset.checked});
+                submit.disabled = true;
+                const saved = await apply('user_limits', value, {feedback});
+                submit.disabled = false;
+                if (saved && modalVisible(panel)) ui.hideModal();
+            });
         }
         function confirmRemoval(user) {
             const feedback = E('p', {role: 'status'});
@@ -406,6 +474,7 @@ return baseclass.extend({
                 }
                 list.append(E('div', {class: 'kedrtm-vpn-user'}, [
                     E('div', {class: 'kedrtm-vpn-user-info'}, [E('strong', {}, user.name),
+                        user.limits && (user.limits.expires_at || user.limits.limit_bytes) ? limitSummary(user.limits) : '',
                         user.system_proxy ? '' : option('user_egress', 'use_kedrtm', _('По правилам KedrTM'),
                             _('Применяет правила маршрутизации к новым соединениям пользователя. Требует включённого ядра KedrTM.')),
                         option('user_lan', 'allow_lan', _('Доступ к LAN'),
@@ -414,6 +483,7 @@ return baseclass.extend({
                             value => apply('user_proxy', value, {feedback, progress})) : '',
                         progress, feedback]), E('div', {class: 'kedrtm-vpn-user-actions'}, [
                     button(_('Ссылки'), () => showLinks(user, Boolean(data.network.subscription_host))),
+                    data.limits_supported ? button(_('Лимиты'), () => showLimits(user)) : '',
                     button(_('Удалить'), () => confirmRemoval(user), 'cbi-button-remove')])
                 ]));
             }
@@ -421,7 +491,9 @@ return baseclass.extend({
                 E('div', {class: 'kedrtm-vpn-card-header'}, E('h3', {}, _('Пользователи'))), form,
                 data.system_proxy_supported ? systemExceptions.hint() :
                     data.system_proxy_supported === false ? E('small', {class: 'kedrtm-vpn-hint'},
-                        _('Обновите модуль XRay-Server, чтобы назначать системные исключения.')) : '', list
+                        _('Обновите модуль XRay-Server, чтобы назначать системные исключения.')) : '',
+                data.limits_supported === false ? E('small', {class:'kedrtm-vpn-hint'},
+                    _('Обновите модуль XRay-Server для поддержки сроков и лимитов трафика.')) : '', list
             ])] : []));
             updateControls();
         }

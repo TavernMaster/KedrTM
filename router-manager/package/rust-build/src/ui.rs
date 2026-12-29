@@ -26,7 +26,7 @@ const UI_MODULES: &[(&str, &[u32])] = &[
     ("shell/activation.js", &[12]),
     ("shell/jobs.js", &[16]),
     ("shell/operation.js", &[4]),
-    ("shell/vpn.js", &[21]),
+    ("shell/vpn.js", &[22]),
 ];
 
 // Keep the order used by the installed stylesheet's cascade.
@@ -73,7 +73,7 @@ pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
         stylesheet.push_str(&normalized_text(&luci.join("styles").join(source))?);
     }
     payload.add(
-        &format!("{RESOURCE}routermanager/kedrtm_v101.css"),
+        &format!("{RESOURCE}routermanager/kedrtm_v102.css"),
         stylesheet.into_bytes(),
         0o644,
     )?;

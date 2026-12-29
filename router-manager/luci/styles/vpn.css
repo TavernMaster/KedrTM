@@ -39,7 +39,14 @@
 .kedrtm-vpn-user-info{display:grid;gap:4px;min-width:0}
 .kedrtm-vpn-user-routing{display:flex;align-items:center;gap:6px;color:var(--k-text);font-size:13px}
 .kedrtm-page .modal:has(>.kedrtm-vpn-share)>h4{min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
-.kedrtm-vpn-share{display:grid;gap:14px;min-width:0}
+.kedrtm-vpn-share,.kedrtm-vpn-limits{display:grid;gap:14px;min-width:0}
+.kedrtm-vpn-summary[data-blocked=true]{color:var(--k-danger)}
+.kedrtm-vpn-limits{margin:0;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.kedrtm-vpn-limits>label{display:flex;align-items:center;gap:8px;margin:0;font-size:13px}
+.kedrtm-vpn-limits>label input{flex:none;margin:0}
+.kedrtm-vpn-limits .kedrtm-vpn-field input{box-sizing:border-box}
+.kedrtm-vpn-balance{display:grid;gap:6px;min-width:0;padding:12px;border-radius:10px;background:var(--k-soft)}
+.kedrtm-page .modal .kedrtm-vpn-balance progress{width:100%;margin:0}
 .kedrtm-vpn-share-row{display:grid;grid-template-columns:minmax(0,1fr) 7.5rem;grid-template-rows:auto minmax(38px,auto);align-items:stretch;gap:5px 8px;min-width:0}
 .kedrtm-vpn-share-row label{grid-column:1/-1;margin:0;color:var(--k-ink);font-size:13px;font-weight:630}
 .kedrtm-page .modal .kedrtm-vpn-share-row input{width:100%;min-width:0;margin:0;box-sizing:border-box}

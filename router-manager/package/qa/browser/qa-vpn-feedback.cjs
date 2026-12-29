@@ -1,7 +1,7 @@
 module.exports = async function checkVpnFeedback({evaluate, until, setFixture}) {
   const pending = [];
   const user = {id:'qa_vpn', name:'QA user', use_kedrtm:false};
-  const initial = {installed:true, configured:true, system_proxy_supported:true,
+  const initial = {installed:true, configured:true, system_proxy_supported:true, limits_supported:true,
     proxies:[{id:'relay',label:'QA relay',enabled:true}], network:{subscription_host:'vpn.example.org'}, users:[user]};
   setFixture((method, params) => method === 'vpn_action'
     ? new Promise(resolve => pending.push({params, resolve})) : undefined);
@@ -73,6 +73,24 @@ module.exports = async function checkVpnFeedback({evaluate, until, setFixture}) 
     await respond(6, 'user_proxy', payload(null), updated);
     await until(`!${proxy}.disabled && !${proxy}.value && ${ignore}.disabled && ${checkbox}.checked`,
       'Removing the exception restores ordinary routing');
+    const limits = {expires_at:1800000000, limit_bytes:100e9, used_bytes:100e9, exhausted:true};
+    const limited = {...updated,users:[{...updated.users[0],limits}]};
+    setFixture((method, params) => method === 'vpn_read' ? limited :
+      new Promise(resolve => pending.push({params, resolve})));
+    await evaluate(`${row}.querySelectorAll('.kedrtm-vpn-user-actions button')[1].click()`);
+    const panel = "document.querySelector('.modal .kedrtm-vpn-limits')";
+    await until(`${panel}?.querySelector('[name=reset_usage]') && ${panel}.querySelector('[data-blocked=true]')`, 'VPN quota exhausted');
+    await evaluate(`(() => {
+      const form = ${panel};
+      form.elements.extend_days.value = '30';
+      form.elements.limit_gb.value = '150';
+      form.elements.reset_usage.checked = true;
+      form.querySelector('button[type=submit]').click();
+    })()`);
+    await respond(7, 'user_limits', JSON.stringify({id:user.id, extend_days:30, clear_expiry:false,
+      limit_bytes:150e9, reset_usage:true}), {...updated, users:[{...updated.users[0],
+      limits:{expires_at:1802592000, limit_bytes:150e9, used_bytes:0}}]});
+    await until(`!${panel} && ${row}.querySelector('.kedrtm-vpn-summary')?.textContent.includes('150')`, 'VPN quota renewed');
     const link = 'vless://test@vpn.example.org:18443';
     const subscription = 'https://vpn.example.org:18444/sub/' + 'a'.repeat(64);
     const jsonSubscription = subscription + '.json';

@@ -119,6 +119,21 @@ exception restores the user's previous routing setting.
 Before downgrading to a version without this feature, clear all device and
 user exceptions for each proxy and apply the changes.
 
+### VPN user expiry and traffic limits
+
+Update KedrTM and **XRay-Server**. Go to **XRay-Server → Пользователи** and
+select **Лимиты** for a user. Enter `30` days and `100` GB to grant access
+for 30 days with a monthly quota of 100 GB. Both limits are optional.
+
+Renewal adds days to the current expiry or starts now if access has expired.
+Traffic includes upload and download across all devices on the account.
+One GB is one billion bytes. Usage resets on the first of every month at
+00:00 UTC. Increase the total allowance to keep existing usage, select
+**Сбросить расход за месяц** to reset it early, or clear the quota field to
+remove the limit and reset usage. Expired or exhausted accounts lose active
+connections, new connections and subscription downloads until both limits
+permit access again. Existing links remain valid after renewal.
+
 ### XRay-Server subscription
 
 Update KedrTM and **XRay-Server**. Once HTTPS subscriptions are configured,

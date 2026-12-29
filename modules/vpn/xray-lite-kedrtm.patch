@@ -871,10 +871,10 @@ index 42dc246..77fc94f 100644
                      reality_settings: None,
 diff --git a/src/datagram.rs b/src/datagram.rs
 new file mode 100644
-index 0000000..45e5fef
+index 0000000..6dcadc3
 --- /dev/null
 +++ b/src/datagram.rs
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,359 @@
 +use crate::protocol::vless::{Address, UserAccess};
 +use anyhow::{anyhow, bail, Result};
 +use std::{
@@ -1190,6 +1190,7 @@ index 0000000..45e5fef
 +                use_kedrtm: true,
 +                allow_lan,
 +                system_proxy: None,
++                limits: Default::default(),
 +            };
 +            let mut peers = vec![router, mapped, router6, internet];
 +            assert_eq!(select_egress(&mut peers, &access, &wan), Egress::Direct);
@@ -1371,10 +1372,10 @@ index 0000000..3228a4c
 +    }
 +}
 diff --git a/src/handler.rs b/src/handler.rs
-index eeaacac..1229c66 100644
+index eeaacac..db84bbe 100644
 --- a/src/handler.rs
 +++ b/src/handler.rs
-@@ -1,270 +1,148 @@
+@@ -1,270 +1,151 @@
 -use anyhow::Result;
 -use tracing::{info, error, debug};
 -use crate::server::AsyncStream;
@@ -1475,6 +1476,7 @@ index eeaacac..1229c66 100644
 -            return Err(e);
 +    let (request, access) =
 +        timeout(Duration::from_secs(30), codec.read_request(&mut stream)).await??;
++    let grant = access.borrow().limits.grant(&request.uuid.to_string())?;
 +    let routing = || {
 +        if public_only {
 +            let mut user = access.borrow().clone();
@@ -1522,6 +1524,7 @@ index eeaacac..1229c66 100644
 +            .write_all(&codec.encode_response(&VlessResponse::new())?)
 +            .await?;
 +        stream.flush().await?;
++        let mut stream = grant.meter(stream);
 +        match request.command {
 +            Command::Tcp => {
 +                if matches!(&request.address, Address::Domain(host, 80) if host == PROBE_HOST) {
@@ -1747,6 +1750,7 @@ index eeaacac..1229c66 100644
 +    tokio::select! {
 +        biased;
 +        _ = async { while revoked.changed().await.is_ok() {} } => bail!("VLESS account access revoked"),
++        _ = grant.blocked() => bail!("VPN subscription limit reached"),
 +        result = relay => result,
      }
 -
@@ -2079,10 +2083,10 @@ index 0000000..8ca7bdd
 +    }
 +}
 diff --git a/src/lib.rs b/src/lib.rs
-index 52e47f4..225a8ad 100644
+index 52e47f4..8853514 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -8,3 +8,8 @@ pub mod utils;
+@@ -8,3 +8,9 @@ pub mod utils;
  
  pub use config::Config;
  pub use server::Server;
@@ -2091,11 +2095,12 @@ index 52e47f4..225a8ad 100644
 +mod dns;
 +mod kedrtm_egress;
 +mod mux;
++mod quota;
 diff --git a/src/main.rs b/src/main.rs
-index 53bbecd..c11a3fc 100644
+index 53bbecd..d974e23 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -10,6 +10,11 @@ mod server;
+@@ -10,6 +10,12 @@ mod server;
  mod transport;
  mod utils;
  mod handler;
@@ -2103,11 +2108,12 @@ index 53bbecd..c11a3fc 100644
 +mod dns;
 +mod kedrtm_egress;
 +mod mux;
++mod quota;
 +mod subscription;
- 
+
  use crate::config::Config;
  use crate::server::Server;
-@@ -28,6 +33,32 @@ struct Args {
+@@ -28,6 +34,32 @@ struct Args {
      /// 日志级别
      #[arg(short, long, default_value = "info")]
      log_level: String,
@@ -2138,11 +2144,11 @@ index 53bbecd..c11a3fc 100644
 +    #[arg(long)]
 +    keypair: bool,
  }
- 
+
  #[tokio::main]
-@@ -49,6 +80,16 @@ async fn main() -> Result<()> {
+@@ -49,6 +81,16 @@ async fn main() -> Result<()> {
      }
- 
+
      let args = Args::parse();
 +    if args.keypair {
 +        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -2154,12 +2160,12 @@ index 53bbecd..c11a3fc 100644
 +        }));
 +        return Ok(());
 +    }
- 
+
      // 初始化日志
      let log_level_str = std::env::var("RUST_LOG")
-@@ -73,15 +114,31 @@ async fn main() -> Result<()> {
+@@ -73,15 +115,49 @@ async fn main() -> Result<()> {
      info!("📄 Loading config from: {}", args.config);
- 
+
      // 1. Load config
 -    let config = Config::load(&args.config)?;
 +    let mut config = Config::load(&args.config)?;
@@ -2168,12 +2174,13 @@ index 53bbecd..c11a3fc 100644
 +        config.inbounds[0].port = port;
 +    }
      info!("✅ Configuration loaded successfully");
- 
+
      // 2. Initialize and run server
 -    let server = Server::new(config)?;
 +    let subscriptions = args.subscription_port.map(|port| {
 +        subscription::Service::new(port, args.users_file.clone().expect("required argument"))
 +    }).transpose()?;
++    let managed = args.users_file.is_some();
 +    let server = Server::new(config)?.with_access(args.users_file, args.public_only)
 +        .with_lan_fallback(args.lan_fallback);
 +    if args.check {
@@ -2181,16 +2188,35 @@ index 53bbecd..c11a3fc 100644
 +        return Ok(());
 +    }
      info!("🌐 Server initialized");
- 
+
      // 运行服务器
 -    server.run().await?;
-+    if let Some(subscriptions) = subscriptions {
-+        tokio::try_join!(server.run(), subscriptions.run())?;
-+    } else {
-+        server.run().await?;
+-
+-    Ok(())
++    let run = async {
++        if let Some(subscriptions) = subscriptions {
++            tokio::try_join!(server.run(), subscriptions.run())?;
++        } else {
++            server.run().await?;
++        }
++        Ok(())
++    };
++    if !managed {
++        return run.await;
 +    }
- 
-     Ok(())
++    let mut store = quota::Store::open()?;
++    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
++    let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
++    tokio::pin!(run);
++    let result = loop {
++        tokio::select! {
++            result = &mut run => break result,
++            _ = term.recv() => break Ok(()),
++            _ = tick.tick() => store.flush(false)?,
++        }
++    };
++    store.flush(true)?;
++    result
  }
 diff --git a/src/mux.rs b/src/mux.rs
 new file mode 100644
@@ -2747,10 +2773,10 @@ index 0000000..3890274
 +    }
 +}
 diff --git a/src/protocol/vless/codec.rs b/src/protocol/vless/codec.rs
-index ea88373..05917f4 100644
+index ea88373..38b92df 100644
 --- a/src/protocol/vless/codec.rs
 +++ b/src/protocol/vless/codec.rs
-@@ -1,83 +1,395 @@
+@@ -1,83 +1,404 @@
 -use anyhow::Result;
 +use super::{Address, Command, VlessRequest, VlessResponse};
 +use anyhow::{anyhow, bail, Result};
@@ -2791,6 +2817,8 @@ index ea88373..05917f4 100644
 +    pub(crate) allow_lan: bool,
 +    #[serde(default)]
 +    pub(crate) system_proxy: Option<SystemProxy>,
++    #[serde(default)]
++    pub(crate) limits: crate::quota::Limits,
 +}
 +
 +#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -2813,21 +2841,18 @@ index ea88373..05917f4 100644
 -    /// 创建新的编解码器
      pub fn new(allowed_uuids: Vec<Uuid>) -> Self {
 -        Self { allowed_uuids }
-+        Self::from_users(
-+            allowed_uuids
-+                .into_iter()
-+                .map(|id| User {
-+                    id,
-+                    access: UserAccess::default(),
-+                })
-+                .collect(),
-+        )
++        let this = Self::empty();
++        this.replace(allowed_uuids);
++        this
++    }
++
++    fn empty() -> Self {
++        Self { users: Arc::new(RwLock::new(HashMap::new())) }
 +    }
 +
 +    pub(crate) fn from_users(users: Vec<User>) -> Self {
-+        let this = Self {
-+            users: Arc::new(RwLock::new(HashMap::new())),
-+        };
++        let this = Self::empty();
++        Self::configure_limits(&users);
 +        this.replace_users(users);
 +        this
 +    }
@@ -2844,6 +2869,10 @@ index ea88373..05917f4 100644
 +        );
 +    }
 +
++    fn configure_limits(users: &[User]) {
++        crate::quota::configure(users.iter().map(|user| (user.id.to_string(), user.access.limits)));
++    }
++
 +    fn replace_users(&self, users: Vec<User>) {
 +        let mut current = self.users.write().unwrap();
 +        let mut replacement = HashMap::with_capacity(users.len());
@@ -2851,7 +2880,10 @@ index ea88373..05917f4 100644
 +            let access = current
 +                .remove(&id)
 +                // Close this account's existing flows when LAN access is revoked.
-+                .filter(|access| !access.borrow().allow_lan || next.allow_lan)
++                .filter(|access| {
++                    let old = access.borrow();
++                    (!old.allow_lan || next.allow_lan) && old.limits == next.limits
++                })
 +                .unwrap_or_else(|| watch::channel(next.clone()).0);
 +            if *access.borrow() != next {
 +                access.send_replace(next);
@@ -2895,6 +2927,7 @@ index ea88373..05917f4 100644
 +            interval.tick().await;
 +            match Self::open(&path).await {
 +                Ok(users) if users != previous => {
++                    Self::configure_limits(&users);
 +                    self.replace_users(users.clone());
 +                    previous = users;
 +                }
@@ -3068,6 +3101,7 @@ index ea88373..05917f4 100644
 +                    use_kedrtm: true,
 +                    allow_lan: false,
 +                    system_proxy: None,
++                    limits: Default::default(),
 +                },
 +            },
 +            User {
@@ -3174,6 +3208,7 @@ index ea88373..05917f4 100644
 +                    use_kedrtm: true,
 +                    allow_lan: false,
 +                    system_proxy: None,
++                    limits: Default::default(),
 +                },
 +            }]);
 +            client.write_all(b"ok").await.unwrap();
@@ -3365,10 +3400,10 @@ index 5b90d5e..4f89b28 100644
  
 diff --git a/src/subscription.rs b/src/subscription.rs
 new file mode 100644
-index 0000000..75121bf
+index 0000000..5ad7795
 --- /dev/null
 +++ b/src/subscription.rs
-@@ -0,0 +1,958 @@
+@@ -0,0 +1,966 @@
 +use anyhow::{anyhow, Result};
 +use base64::{
 +    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -3548,6 +3583,8 @@ index 0000000..75121bf
 +
 +#[derive(Deserialize)]
 +struct Account {
++    #[serde(default)]
++    limits: crate::quota::Limits,
 +    #[serde(default)]
 +    handle: String,
 +    token: Option<String>,
@@ -3833,6 +3870,7 @@ index 0000000..75121bf
 +            })
 +        });
 +        let user = matched.next()?;
++        user.limits.grant(&user.id).ok()?;
 +        if matched.next().is_some() {
 +            return None;
 +        }
@@ -4170,6 +4208,11 @@ index 0000000..75121bf
 +                outbounds[3]["tag"]
 +            );
 +        }
++        accounts.users[1].limits = serde_json::from_value(json!({
++            "expires_at":1,"limit_bytes":0,"generation":0
++        })).unwrap();
++        assert!(accounts.content(&token, Format::Legacy, Path::new("state.json")).await.is_none());
++        accounts.users[1].limits = Default::default();
 +        accounts.users[1].token = None;
 +        for format in [Format::Legacy, Format::Xray] {
 +            assert!(accounts
@@ -5605,3 +5648,376 @@ index c11572e..19ab46d 100644
 +        .unwrap();
      }
  }
+diff --git a/src/quota.rs b/src/quota.rs
+new file mode 100644
+index 0000000..bcb7dc6
+--- /dev/null
++++ b/src/quota.rs
+@@ -0,0 +1,367 @@
++use crate::server::AsyncStream;
++use serde::{Deserialize, Serialize};
++use std::{
++    collections::BTreeMap,
++    fs::{self, File},
++    io::{self, Read, Write},
++    path::Path,
++    pin::Pin,
++    sync::{Arc, Mutex},
++    task::{Context, Poll},
++    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
++};
++use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
++
++#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
++pub(crate) struct Limits {
++    expires_at: u64,
++    limit_bytes: u64,
++    generation: u64,
++}
++
++#[derive(Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
++struct Counter {
++    month: u32,
++    generation: u64,
++    used: u64,
++    #[serde(skip)]
++    limit: u64,
++}
++
++type Totals = BTreeMap<String, Counter>;
++type Shared = Arc<Mutex<Counter>>;
++static ACCOUNTS: Mutex<BTreeMap<String, Shared>> = Mutex::new(BTreeMap::new());
++
++fn now() -> u64 {
++    SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .unwrap_or_default()
++        .as_secs()
++}
++
++fn month(seconds: u64) -> u32 {
++    let time = seconds as libc::time_t;
++    let mut tm = std::mem::MaybeUninit::uninit();
++    // gmtime_r writes to the caller's storage and has no shared calendar buffer.
++    unsafe {
++        if libc::gmtime_r(&time, tm.as_mut_ptr()).is_null() {
++            return 0;
++        }
++        let tm = tm.assume_init();
++        (tm.tm_year + 1900) as u32 * 100 + (tm.tm_mon + 1) as u32
++    }
++}
++
++impl Counter {
++    fn remaining(&mut self, current: u32) -> u64 {
++        // A clock correction backwards must not grant an additional allowance.
++        if current > self.month {
++            self.month = current;
++            self.used = 0;
++        }
++        self.limit.saturating_sub(self.used)
++    }
++}
++
++// One shared balance per authenticated user, across TCP, UDP and Mux.
++pub(crate) fn configure(users: impl Iterator<Item = (String, Limits)>) {
++    let mut accounts = ACCOUNTS.lock().unwrap();
++    let mut next = BTreeMap::new();
++    for (id, limits) in users.filter(|(_, limits)| limits.limit_bytes > 0) {
++        let shared = accounts.remove(&id).unwrap_or_default();
++        let mut counter = shared.lock().unwrap();
++        if counter.generation != limits.generation {
++            // A stream still draining the previous generation cannot spend the new balance.
++            drop(counter);
++            next.insert(
++                id,
++                Arc::new(Mutex::new(Counter {
++                    generation: limits.generation,
++                    limit: limits.limit_bytes,
++                    ..Default::default()
++                })),
++            );
++        } else {
++            counter.limit = limits.limit_bytes;
++            drop(counter);
++            next.insert(id, shared);
++        }
++    }
++    *accounts = next;
++}
++
++#[derive(Clone)]
++pub(crate) struct Grant {
++    expires_at: u64,
++    balance: Option<Shared>,
++}
++
++fn denied() -> io::Error {
++    io::Error::new(
++        io::ErrorKind::PermissionDenied,
++        "VPN subscription limit reached",
++    )
++}
++
++impl Limits {
++    pub(crate) fn grant(self, id: &str) -> io::Result<Grant> {
++        let balance = if self.limit_bytes == 0 {
++            None
++        } else {
++            let shared = ACCOUNTS
++                .lock()
++                .unwrap()
++                .get(id)
++                .cloned()
++                .ok_or_else(denied)?;
++            let counter = shared.lock().unwrap();
++            if counter.generation != self.generation || counter.limit != self.limit_bytes {
++                return Err(denied());
++            }
++            drop(counter);
++            Some(shared)
++        };
++        let grant = Grant {
++            expires_at: self.expires_at,
++            balance,
++        };
++        grant.check()?;
++        Ok(grant)
++    }
++}
++
++impl Grant {
++    fn check(&self) -> io::Result<()> {
++        if self.expires_at != 0 && now() >= self.expires_at {
++            return Err(denied());
++        }
++        if let Some(balance) = &self.balance {
++            if balance.lock().unwrap().remaining(month(now())) == 0 {
++                return Err(denied());
++            }
++        }
++        Ok(())
++    }
++
++    pub(crate) async fn blocked(&self) {
++        if self.expires_at == 0 && self.balance.is_none() {
++            return std::future::pending().await;
++        }
++        while self.check().is_ok() {
++            tokio::time::sleep(Duration::from_secs(1)).await;
++        }
++    }
++
++    pub(crate) fn meter(&self, stream: Box<dyn AsyncStream>) -> Box<dyn AsyncStream> {
++        match &self.balance {
++            Some(balance) => Box::new(Meter {
++                stream,
++                balance: balance.clone(),
++            }),
++            None => stream,
++        }
++    }
++}
++
++struct Meter {
++    stream: Box<dyn AsyncStream>,
++    balance: Shared,
++}
++
++// Hold the per-user lock for one nonblocking poll only. Charge only actual bytes.
++impl AsyncRead for Meter {
++    fn poll_read(
++        self: Pin<&mut Self>,
++        cx: &mut Context<'_>,
++        buf: &mut ReadBuf<'_>,
++    ) -> Poll<io::Result<()>> {
++        let this = self.get_mut();
++        let mut counter = this.balance.lock().unwrap();
++        let left = counter.remaining(month(now()));
++        if left == 0 {
++            return Poll::Ready(Err(denied()));
++        }
++        let size = left.min(buf.remaining() as u64) as usize;
++        let mut part = ReadBuf::new(buf.initialize_unfilled_to(size));
++        std::task::ready!(Pin::new(&mut this.stream).poll_read(cx, &mut part))?;
++        let n = part.filled().len();
++        buf.advance(n);
++        counter.used += n as u64;
++        Poll::Ready(Ok(()))
++    }
++}
++
++impl AsyncWrite for Meter {
++    fn poll_write(
++        self: Pin<&mut Self>,
++        cx: &mut Context<'_>,
++        buf: &[u8],
++    ) -> Poll<io::Result<usize>> {
++        let this = self.get_mut();
++        let mut counter = this.balance.lock().unwrap();
++        let left = counter.remaining(month(now()));
++        if left == 0 {
++            return Poll::Ready(Err(denied()));
++        }
++        let size = left.min(buf.len() as u64) as usize;
++        let n = std::task::ready!(Pin::new(&mut this.stream).poll_write(cx, &buf[..size]))?;
++        counter.used += n as u64;
++        Poll::Ready(Ok(n))
++    }
++    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
++        Pin::new(&mut self.stream).poll_flush(cx)
++    }
++    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
++        Pin::new(&mut self.stream).poll_shutdown(cx)
++    }
++}
++
++fn read(directory: &Path) -> io::Result<Totals> {
++    let mut bytes = Vec::new();
++    File::open(directory.join("totals.json"))?
++        .take(65537)
++        .read_to_end(&mut bytes)?;
++    Ok(serde_json::from_slice(&bytes)?)
++}
++
++fn publish(directory: &Path, totals: &Totals, durable: bool) -> io::Result<()> {
++    let temp = directory.join("totals.tmp");
++    let mut file = File::create(&temp)?;
++    file.write_all(&serde_json::to_vec(totals)?)?;
++    if durable {
++        file.sync_all()?;
++    }
++    fs::rename(temp, directory.join("totals.json"))?;
++    if durable {
++        File::open(directory)?.sync_all()?;
++    }
++    Ok(())
++}
++
++pub(crate) struct Store {
++    live: &'static Path,
++    disk: &'static Path,
++    previous: Totals,
++    saved: Totals,
++    last: Instant,
++}
++
++impl Store {
++    pub(crate) fn open() -> io::Result<Self> {
++        let live = Path::new("/var/run/kedrtm-vpn/usage");
++        let disk = Path::new("/etc/kedrtm-vpn/usage");
++        let load = |path| match read(path) {
++            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
++            other => other.map(Some),
++        };
++        let saved = load(disk)?.unwrap_or_default();
++        let previous = load(live)?.unwrap_or_else(|| saved.clone());
++        let mut accounts = ACCOUNTS.lock().unwrap();
++        for (id, counter) in &previous {
++            accounts.insert(id.clone(), Arc::new(Mutex::new(*counter)));
++        }
++        Ok(Self {
++            live,
++            disk,
++            previous,
++            saved,
++            last: Instant::now(),
++        })
++    }
++
++    pub(crate) fn flush(&mut self, stop: bool) -> io::Result<()> {
++        let totals: Totals = ACCOUNTS
++            .lock()
++            .unwrap()
++            .iter()
++            .map(|(id, shared)| (id.clone(), *shared.lock().unwrap()))
++            .collect();
++        if totals != self.previous {
++            publish(self.live, &totals, false)?;
++            self.previous = totals.clone();
++        }
++        let exhausted = totals.iter().any(|(id, c)| {
++            c.limit > 0
++                && c.used >= c.limit
++                && self.saved.get(id).is_none_or(|old| {
++                    old.used != c.used || old.generation != c.generation || old.month != c.month
++                })
++        });
++        if totals != self.saved
++            && (stop || exhausted || self.last.elapsed() >= Duration::from_secs(300))
++        {
++            publish(self.disk, &totals, true)?;
++            self.saved = totals;
++            self.last = Instant::now();
++        }
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
++
++    #[tokio::test]
++    async fn allowance_spans_concurrent_streams_and_both_directions() {
++        let mut limits = Limits {
++            limit_bytes: 10,
++            ..Limits::default()
++        };
++        let update =
++            |limits| configure([("one".into(), limits), ("two".into(), limits)].into_iter());
++        update(limits);
++        let (mut client, stream) = duplex(32);
++        let (mut other, stream2) = duplex(32);
++        let grant = limits.grant("one").unwrap();
++        let mut up = grant.meter(Box::new(stream));
++        let mut down = limits.grant("one").unwrap().meter(Box::new(stream2));
++        client.write_all(b"upload").await.unwrap();
++        let mut buf = [0; 16];
++        assert_eq!(up.read(&mut buf).await.unwrap(), 6);
++        assert_eq!(down.write(b"download").await.unwrap(), 4);
++        other.read_exact(&mut buf[..4]).await.unwrap();
++        assert_eq!(&buf[..4], b"down");
++        assert!(grant.check().is_err());
++        assert!(limits.grant("one").is_err());
++        assert!(limits.grant("two").is_ok());
++        assert!(down.write(b"x").await.is_err());
++        limits.limit_bytes = 12;
++        update(limits);
++        assert_eq!(down.write(b"more").await.unwrap(), 2);
++        limits.generation += 1;
++        update(limits);
++        assert!(limits.grant("one").is_ok());
++        assert!(down.write(b"x").await.is_err());
++        limits.expires_at = now();
++        assert!(limits.grant("one").is_err());
++    }
++
++    #[test]
++    fn month_rollover_and_durable_snapshot() {
++        assert_eq!(month(1704067199), 202312);
++        assert_eq!(month(1704067200), 202401);
++        let mut counter = Counter {
++            month: 202312,
++            used: 10,
++            limit: 10,
++            generation: 1,
++        };
++        assert_eq!(counter.remaining(202311), 0);
++        let dir = std::env::temp_dir().join(format!("quota-{}", std::process::id()));
++        fs::create_dir(&dir).unwrap();
++        publish(
++            &dir,
++            &[("a".to_string(), counter)].into_iter().collect(),
++            true,
++        )
++        .unwrap();
++        let restored = read(&dir).unwrap();
++        assert_eq!(restored["a"].used, 10);
++        assert_eq!(restored["a"].generation, 1);
++        assert_eq!(counter.remaining(202401), 10);
++        fs::remove_file(dir.join("totals.json")).unwrap();
++        fs::remove_dir(dir).unwrap();
++    }
++}

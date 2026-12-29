@@ -1,4 +1,5 @@
 mod certificate;
+mod limits;
 mod scanner;
 pub(crate) use scanner::worker as sni_worker;
 
@@ -67,6 +68,8 @@ struct User {
     system_proxy: Option<policy::SystemProxy>,
     #[serde(default)]
     allow_lan: bool,
+    #[serde(default, skip_serializing_if = "limits::Limits::empty")]
+    limits: limits::Limits,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -217,6 +220,10 @@ fn view(settings: &Settings, root: &Path, state: Option<&State>, running: bool) 
         None => json!({"installed":true,"configured":false,"running":false,
             "certificate_installed":certificate_installed,"network":Network::default(),"users":[]}),
     };
+    result["limits_supported"] = json!(supports("user_limits"));
+    if let Some(state) = state {
+        limits::describe(root, state, &mut result);
+    }
     result["scanner"] = scanner::status();
     result["system_proxy_supported"] = json!(supports_system_proxy());
     result["proxies"] = json!(proxy_choices(settings).unwrap_or_default());
@@ -690,8 +697,16 @@ pub(super) fn rpc(
                 use_kedrtm: false,
                 system_proxy: None,
                 allow_lan: false,
+                limits: Default::default(),
             });
             state.refresh_links();
+            save(&root, state, gid)?;
+        }
+        "user_limits" => {
+            if !supports("user_limits") {
+                return Err(invalid("Update the VPN module first"));
+            }
+            limits::edit(state, argument(arguments, "value")?)?;
             save(&root, state, gid)?;
         }
         "user_proxy" => {
