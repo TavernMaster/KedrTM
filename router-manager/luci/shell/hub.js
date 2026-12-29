@@ -255,8 +255,8 @@ return view.extend({
     },
     render: function(data) {
         document.body.classList.add('kedrtm-page');
-        const href = typeof L.resource === 'function' ? L.resource('routermanager/kedrtm_v100.css')
-            : '/luci-static/resources/routermanager/kedrtm_v100.css';
+        const href = typeof L.resource === 'function' ? L.resource('routermanager/kedrtm_v101.css')
+            : '/luci-static/resources/routermanager/kedrtm_v101.css';
         const style=document.querySelector('link[data-kedrtm-style]');
         if (!style) {
             document.head.appendChild(E('link', { rel: 'stylesheet', href: href, 'data-kedrtm-style': 'true' }));

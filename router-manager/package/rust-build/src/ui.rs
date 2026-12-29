@@ -73,7 +73,7 @@ pub fn add(payload: &mut Payload, manager: &Path, modular: bool) -> Result<()> {
         stylesheet.push_str(&normalized_text(&luci.join("styles").join(source))?);
     }
     payload.add(
-        &format!("{RESOURCE}routermanager/kedrtm_v100.css"),
+        &format!("{RESOURCE}routermanager/kedrtm_v101.css"),
         stylesheet.into_bytes(),
         0o644,
     )?;
