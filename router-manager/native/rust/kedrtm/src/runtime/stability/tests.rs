@@ -2,6 +2,7 @@ use super::*;
 use crate::runtime::{RuntimePlan, dial, socks, transfer_tcp};
 use serde_json::json;
 use std::io;
+use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -95,6 +96,14 @@ fn table_has_one_capacity_limit_across_rules() {
 }
 
 fn runtime(ports: [u16; 2], mode: Option<&str>) -> io::Result<RuntimePlan> {
+    runtime_with(ports, mode, |_| {})
+}
+
+fn runtime_with(
+    ports: [u16; 2],
+    mode: Option<&str>,
+    configure: impl FnOnce(&mut serde_json::Value),
+) -> io::Result<RuntimePlan> {
     let root = tempfile::tempdir()?;
     let rules = root.path().join("rules.json");
     let policy = root.path().join("policy.json");
@@ -108,7 +117,7 @@ fn runtime(ports: [u16; 2], mode: Option<&str>) -> io::Result<RuntimePlan> {
         &rules,
         json!({"version":3,"rules":[{"domain_suffix":["example.test"]}]}).to_string(),
     )?;
-    std::fs::write(&policy, json!({
+    let mut document = json!({
         "version":1,"network":{"wan":"lo","lan_ipv4":["192.0.2.0/24"]},
         "methods":[
             {"id":"a","kind":"socks","managed":true,"credential_ref":format!("c_{}", "1".repeat(32))},
@@ -116,7 +125,9 @@ fn runtime(ports: [u16; 2], mode: Option<&str>) -> io::Result<RuntimePlan> {
         ],
         "catalogs":[{"id":"sites","path":rules,"format":"source"}],
         "assignments":[assignment]
-    }).to_string())?;
+    });
+    configure(&mut document);
+    std::fs::write(&policy, document.to_string())?;
     std::fs::write(
         &listeners,
         json!({"listeners":{"a":ports[0],"b":ports[1]}}).to_string(),
@@ -125,6 +136,102 @@ fn runtime(ports: [u16; 2], mode: Option<&str>) -> io::Result<RuntimePlan> {
         "generation":"1".repeat(32),"policy":policy,"slots":{"sites":rules},
         "control":"127.0.0.1:0","listeners":listeners
     }))?)
+}
+
+#[tokio::test]
+async fn system_proxy_replaces_direct_and_failed_chain_fallbacks() -> io::Result<()> {
+    let first = TcpListener::bind("127.0.0.1:0").await?;
+    let second = TcpListener::bind("127.0.0.1:0").await?;
+    let ports = [first.local_addr()?.port(), second.local_addr()?.port()];
+    let state = runtime_with(ports, None, |document| {
+        document["assignments"][0]["failover"] = json!(["a"]);
+        document["assignments"][0]["kill_switch"] = json!(false);
+        document["system_exceptions"] = json!({"192.0.2.3":{"method":"b","ignore_rules":false}});
+    })?;
+    let serve = async |listener: &TcpListener, reply: u8| {
+        let (mut socket, _) = listener.accept().await?;
+        assert!(matches!(
+            socks::accept(&mut socket).await?,
+            socks::Incoming::Connect(_)
+        ));
+        socks::respond(&mut socket, reply).await
+    };
+    let lan = "192.0.2.3:1234".parse().unwrap();
+    let known = Target::Domain("one.example.test".into(), 443);
+    let unknown = Target::Domain("other.test".into(), 443);
+    let ((_, opened), _) = tokio::try_join!(dial(&state, lan, unknown), serve(&second, 0))?;
+    assert_eq!(opened.3.method, "b");
+    let ((_, opened), _) = tokio::try_join!(dial(&state, lan, known.clone()), serve(&first, 0))?;
+    assert_eq!(opened.3.method, "a");
+    let proxy = crate::policy::SystemProxy {
+        method: "b".into(),
+        ignore_rules: true,
+    };
+    let vpn = "127.0.0.2:0".parse().unwrap();
+    let ((_, opened), _) = tokio::try_join!(
+        crate::runtime::dial_with_proxy(&state, vpn, known.clone(), Some(proxy)),
+        serve(&second, 0)
+    )?;
+    assert_eq!(opened.3.method, "b");
+    let ((_, opened), _, _) = tokio::try_join!(
+        dial(&state, lan, known),
+        serve(&first, 5),
+        serve(&second, 0)
+    )?;
+    assert_eq!(opened.3.method, "b");
+    Ok(())
+}
+
+#[tokio::test]
+async fn vpn_udp_association_keeps_its_own_system_proxy() -> io::Result<()> {
+    use tokio::net::{UdpSocket, UnixStream};
+    let first = TcpListener::bind("127.0.0.1:0").await?;
+    let second = TcpListener::bind("127.0.0.1:0").await?;
+    let state = Arc::new(runtime_with(
+        [first.local_addr()?.port(), second.local_addr()?.port()],
+        None,
+        |document| document["assignments"][0] = json!({"catalog":"sites","method":"a"}),
+    )?);
+    for (ignore_rules, listener) in [(true, &second), (false, &first)] {
+        let proxy = crate::policy::SystemProxy {
+            method: "b".into(),
+            ignore_rules,
+        };
+        let (mut client, server) = UnixStream::pair()?;
+        let relay = crate::runtime::udp::serve_vpn(
+            server,
+            Some(proxy),
+            state.clone(),
+            tokio::runtime::Handle::current(),
+        );
+        let exchange = async {
+            assert_eq!(client.read_u8().await?, 0);
+            let request = b"\x01\x0b\x16\x21\x2c\x01\xbb\x10one.example.testping";
+            client.write_u32(request.len() as u32).await?;
+            client.write_all(request).await?;
+            let (mut control, _) = listener.accept().await?;
+            assert!(matches!(
+                socks::accept(&mut control).await?,
+                socks::Incoming::Associate(_)
+            ));
+            let socket = UdpSocket::bind("127.0.0.1:0").await?;
+            socks::relay(&mut control, socket.local_addr()?).await?;
+            let mut buffer = [0; 512];
+            let (size, peer) = socket.recv_from(&mut buffer).await?;
+            let (target, data) = socks::decode_udp(&buffer[..size]).await?;
+            assert_eq!(target.authority(), "11.22.33.44:443");
+            assert_eq!(data, b"ping");
+            socket.send_to(&buffer[..size], peer).await?;
+            let reply = crate::runtime::vpn_egress::read_frame(&mut client).await?;
+            assert_eq!(reply, b"\x01\x0b\x16\x21\x2c\x01\xbbping");
+            Ok::<_, io::Error>(())
+        };
+        tokio::select! {
+            result = relay => panic!("VPN relay stopped early: {result:?}"),
+            result = tokio::time::timeout(Duration::from_secs(5), exchange) => result??,
+        }
+    }
+    Ok(())
 }
 
 #[tokio::test]

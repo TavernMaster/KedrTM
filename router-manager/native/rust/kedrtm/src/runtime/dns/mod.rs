@@ -443,6 +443,7 @@ impl Dns {
             source: Some(peer.ip()),
             destination_port: None,
             source_port: Some(peer.port()),
+            vpn_proxy: None,
             query_type: Some(u16::from(question.query_type())),
             protocol: "dns".into(),
         };

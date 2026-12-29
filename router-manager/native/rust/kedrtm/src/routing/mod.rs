@@ -41,6 +41,8 @@ pub(super) struct Flow {
     #[serde(default)]
     pub resolved_destinations: Vec<IpAddr>,
     pub source: Option<IpAddr>,
+    #[serde(skip)]
+    pub vpn_proxy: Option<policy::SystemProxy>,
     pub destination_port: Option<u16>,
     pub source_port: Option<u16>,
     pub query_type: Option<u16>,
@@ -61,12 +63,31 @@ pub(super) struct Decision<'a> {
     #[serde(skip)]
     pub auto_quic: bool,
     #[serde(skip)]
+    direct_override: Option<&'a Action>,
+    #[serde(skip)]
     zapret_marks: Option<&'a ZapretMarks>,
 }
 
 pub(super) type ZapretMarks = BTreeMap<String, u32>;
 
 impl Decision<'_> {
+    // A chain can choose DIRECT later, after probing or a failed dial.
+    pub fn direct_method(&self) -> Option<&str> {
+        match self.direct_override {
+            Some(Action::Proxy { method }) => Some(method),
+            Some(_) => None,
+            None => Some("direct"),
+        }
+    }
+
+    pub fn resolve_method<'a>(&'a self, method: &'a str) -> Option<&'a str> {
+        if method == "direct" {
+            self.direct_method()
+        } else {
+            Some(method)
+        }
+    }
+
     pub fn zapret_mark(&self, method: &str) -> Option<u32> {
         self.zapret_marks?.get(method).copied()
     }
@@ -92,6 +113,8 @@ pub(super) enum Action {
 }
 
 pub(super) struct Plan {
+    devices: HashMap<IpAddr, policy::SystemProxy>,
+    system_proxies: HashMap<String, [Action; 2]>,
     global_quic_block: bool,
     geoip: bool,
     geoip_blocks: bool,
@@ -545,7 +568,40 @@ impl Plan {
                 (row["id"].as_str().unwrap(), row)
             })
             .collect::<HashMap<_, _>>();
+        let devices = document["system_exceptions"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(ip, entry)| {
+                (
+                    ip.parse().unwrap(),
+                    serde_json::from_value(entry.clone()).unwrap(),
+                )
+            })
+            .collect();
+        let system_proxies = methods
+            .iter()
+            .filter(|(_, method)| policy::system_proxy_kind(method.kind))
+            .map(|(&id, method)| {
+                let actions = [Network::Tcp, Network::Udp].map(|network| {
+                    if method.kind == subscription::KIND {
+                        // One stable server per subscription, never the direct path.
+                        return subscriptions
+                            .get(id)
+                            .and_then(|servers| servers.first())
+                            .filter(|_| method.enabled)
+                            .map_or(Action::Reject, |server| Action::Proxy {
+                                method: server.clone(),
+                            });
+                    }
+                    select(id, Some(network), &methods)
+                });
+                (id.to_owned(), actions)
+            })
+            .collect();
         let mut plan = Self {
+            devices,
+            system_proxies,
             global_quic_block: document["network"]["block_quic"] == true,
             geoip: false,
             geoip_blocks: false,
@@ -744,7 +800,9 @@ impl Plan {
         network: Network,
         same_probe: impl Fn(&str) -> bool,
     ) -> bool {
-        if self.journal != other.journal
+        if self.devices != other.devices
+            || self.system_proxies != other.system_proxies
+            || self.journal != other.journal
             || network == Network::Udp && self.global_quic_block != other.global_quic_block
         {
             return false;
@@ -771,9 +829,49 @@ impl Plan {
         let Some(network) = Network::from_name(&flow.network) else {
             return default_decision(&Action::Direct);
         };
+        self.with_system_proxy(flow, network, || self.match_rules(flow, network))
+    }
+
+    fn with_system_proxy<'a>(
+        &'a self,
+        flow: &Flow,
+        network: Network,
+        rules: impl FnOnce() -> Decision<'a>,
+    ) -> Decision<'a> {
         if let Some(action) = self.special_action(flow, network) {
             return default_decision(action);
         }
+        let Some(proxy) = flow
+            .vpn_proxy
+            .as_ref()
+            .or_else(|| self.devices.get(&flow.source?))
+        else {
+            return rules();
+        };
+        let action = self
+            .system_proxies
+            .get(&proxy.method)
+            .map_or(&Action::Reject, |pair| {
+                &pair[usize::from(network == Network::Udp)]
+            });
+        if proxy.ignore_rules {
+            return default_decision(action);
+        }
+        let mut decision = rules();
+        match decision.action {
+            Action::Direct => decision.action = action,
+            Action::Chain {
+                candidates,
+                kill_switch,
+                ..
+            } if candidates.is_empty() && !kill_switch => decision.action = action,
+            Action::Chain { .. } => decision.direct_override = Some(action),
+            _ => {}
+        }
+        decision
+    }
+
+    fn match_rules(&self, flow: &Flow, network: Network) -> Decision<'_> {
         let domain = flow.domain.to_lowercase();
         if let Some(owner) = self.journal.owner(flow, &domain)
             && let Some(rule) = self.rules.iter().find(|rule| {
@@ -930,18 +1028,18 @@ impl Plan {
         flow: &Flow,
         matching: impl FnOnce() -> Option<usize>,
     ) -> Decision<'_> {
-        if let Some(action) = self.special_action(flow, Network::Udp) {
-            return default_decision(action);
-        }
-        rule_decision(
-            matching().map(|position| self.udp_rule(position)),
-            Network::Udp,
-        )
+        self.with_system_proxy(flow, Network::Udp, || {
+            rule_decision(
+                matching().map(|position| self.udp_rule(position)),
+                Network::Udp,
+            )
+        })
     }
 }
 
 fn default_decision(action: &Action) -> Decision<'_> {
     Decision {
+        direct_override: None,
         catalog: None,
         action,
         resolver: None,
@@ -955,6 +1053,7 @@ fn rule_decision(rule: Option<&RouteRule>, network: Network) -> Decision<'_> {
     rule.map_or_else(
         || default_decision(&Action::Direct),
         |rule| Decision {
+            direct_override: None,
             catalog: Some(&rule.catalog),
             action: &rule.action,
             resolver: rule.resolver.as_ref(),
@@ -1050,6 +1149,84 @@ pub fn serve(input: impl Read, mut output: impl Write) -> io::Result<()> {
 #[cfg(test)]
 mod journal_tests {
     use super::*;
+
+    #[test]
+    fn system_proxy_priority_is_the_same_for_lan_vpn_and_cached_udp() {
+        let sources = HashMap::from([(
+            "sites".into(),
+            json!({"version":3,"rules":[{"domain":["matched.test"]}]}),
+        )]);
+        let mut policy = json!({
+            "version":1,"network":{"wan":"wan0","lan_ipv4":["192.168.47.0/24"]},
+            "methods":[{"id":"a","kind":"warp","interface":"warp0"},{"id":"b","kind":"warp","interface":"warp1"}],
+            "catalogs":[{"id":"sites","path":"/tmp/sites.srs"}],
+            "assignments":[{"catalog":"sites","method":"a","exclude_devices":["192.168.47.4"]}],
+            "system_exceptions":{
+                "192.168.47.2":{"method":"b","ignore_rules":true},
+                "192.168.47.3":{"method":"b","ignore_rules":false},
+                "192.168.47.4":{"method":"b","ignore_rules":false}
+            }
+        });
+        let plan = Plan::compile(&policy, &sources).unwrap();
+        for network in ["tcp", "udp"] {
+            for (host, matched, unmatched) in [
+                (2, "b", "b"),
+                (3, "a", "b"),
+                (4, "b", "b"),
+                (5, "a", "direct"),
+            ] {
+                let mut flow: Flow = serde_json::from_value(json!({
+                    "network":network,"source":format!("192.168.47.{host}")
+                }))
+                .unwrap();
+                for (domain, expected) in [("matched.test", matched), ("other.test", unmatched)] {
+                    flow.domain = domain.into();
+                    let decision = plan.decide(&flow);
+                    let actual = match decision.action {
+                        Action::Direct => "direct",
+                        Action::Proxy { method } => method,
+                        _ => panic!("unexpected route"),
+                    };
+                    assert_eq!(actual, expected);
+                    if network == "udp" {
+                        assert!(decision == plan.decide_udp(&flow, || plan.udp_match(&flow)));
+                    }
+                }
+            }
+            let mut flow: Flow = serde_json::from_value(json!({
+                "network":network,"source":"127.0.0.2","domain":"matched.test"
+            }))
+            .unwrap();
+            for (ignore_rules, expected) in [(false, "a"), (true, "b")] {
+                flow.vpn_proxy = Some(policy::SystemProxy {
+                    method: "b".into(),
+                    ignore_rules,
+                });
+                assert!(
+                    matches!(plan.decide(&flow).action, Action::Proxy{method} if method==expected)
+                );
+                assert!(
+                    matches!(plan.decide_udp(&flow, || plan.udp_match(&flow)).action, Action::Proxy{method} if method==expected)
+                );
+            }
+        }
+        let flow: Flow = serde_json::from_value(json!({
+            "network":"udp","source":"192.168.47.3","domain":"matched.test"
+        }))
+        .unwrap();
+        policy["assignments"][0]["failover"] = json!(["a"]);
+        policy["assignments"][0]["kill_switch"] = json!(false);
+        let chain = Plan::compile(&policy, &sources).unwrap();
+        assert_eq!(chain.decide(&flow).direct_method(), Some("b"));
+        policy["methods"][1]["enabled"] = json!(false);
+        let disabled = Plan::compile(&policy, &sources).unwrap();
+        assert_eq!(disabled.decide(&flow).direct_method(), None);
+        assert!(matches!(
+            disabled.decide_udp(&flow, || None).action,
+            Action::Reject
+        ));
+        assert!(!disabled.same_routes(&chain, Network::Udp, |_| true));
+    }
 
     #[test]
     fn pins_override_lists_but_keep_geoip_guards_and_restore_normal_matching() {

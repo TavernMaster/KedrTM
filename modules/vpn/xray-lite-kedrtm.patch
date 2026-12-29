@@ -871,10 +871,10 @@ index 42dc246..77fc94f 100644
                      reality_settings: None,
 diff --git a/src/datagram.rs b/src/datagram.rs
 new file mode 100644
-index 0000000..da269a7
+index 0000000..45e5fef
 --- /dev/null
 +++ b/src/datagram.rs
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,358 @@
 +use crate::protocol::vless::{Address, UserAccess};
 +use anyhow::{anyhow, bail, Result};
 +use std::{
@@ -898,7 +898,7 @@ index 0000000..da269a7
 +    Kedrtm,
 +}
 +
-+fn select_egress(addresses: &mut Vec<SocketAddr>, access: UserAccess, wan: &[IpAddr]) -> Egress {
++fn select_egress(addresses: &mut Vec<SocketAddr>, access: &UserAccess, wan: &[IpAddr]) -> Egress {
 +    let route = |addr: &SocketAddr| {
 +        let ip = addr.ip().to_canonical();
 +        if access.allow_lan && lan(ip) {
@@ -918,7 +918,7 @@ index 0000000..da269a7
 +pub(crate) async fn resolve(
 +    address: &Address,
 +    public_only: bool,
-+    access: UserAccess,
++    access: &UserAccess,
 +) -> Result<(Vec<SocketAddr>, Egress)> {
 +    let addresses: Vec<_> = match address {
 +        Address::Ipv4(ip, port) => vec![SocketAddr::from((*ip, *port))],
@@ -1189,17 +1189,18 @@ index 0000000..da269a7
 +            let access = UserAccess {
 +                use_kedrtm: true,
 +                allow_lan,
++                system_proxy: None,
 +            };
 +            let mut peers = vec![router, mapped, router6, internet];
-+            assert_eq!(select_egress(&mut peers, access, &wan), Egress::Direct);
++            assert_eq!(select_egress(&mut peers, &access, &wan), Egress::Direct);
 +            assert_eq!(peers, [router, mapped, router6]);
-+            assert_eq!(select_egress(&mut peers, access, &[]), Egress::Kedrtm);
++            assert_eq!(select_egress(&mut peers, &access, &[]), Egress::Kedrtm);
 +            let mut peers = vec![internet, router];
-+            assert_eq!(select_egress(&mut peers, access, &wan), Egress::Kedrtm);
++            assert_eq!(select_egress(&mut peers, &access, &wan), Egress::Kedrtm);
 +            assert_eq!(peers, [internet]);
 +            if allow_lan {
 +                let mut peers = vec![private, router];
-+                assert_eq!(select_egress(&mut peers, access, &wan), Egress::Lan);
++                assert_eq!(select_egress(&mut peers, &access, &wan), Egress::Lan);
 +                assert_eq!(peers, [private]);
 +            }
 +        }
@@ -1210,13 +1211,13 @@ index 0000000..da269a7
 +        let denied = UserAccess::default();
 +        let granted = UserAccess {
 +            allow_lan: true,
-+            ..denied
++            ..denied.clone()
 +        };
 +        for ip in ["192.168.1.1", "::ffff:192.168.1.1", "fd00::1"] {
 +            let address = Address::Domain(ip.to_owned(), 80);
-+            assert!(resolve(&address, true, denied).await.is_err());
++            assert!(resolve(&address, true, &denied).await.is_err());
 +            assert_eq!(
-+                resolve(&address, true, granted).await.unwrap().0[0].ip(),
++                resolve(&address, true, &granted).await.unwrap().0[0].ip(),
 +                ip.parse::<IpAddr>().unwrap()
 +            );
 +        }
@@ -1228,7 +1229,7 @@ index 0000000..da269a7
 +            "fe80::1",
 +        ] {
 +            let address = Address::Domain(ip.to_owned(), 80);
-+            assert!(resolve(&address, true, granted).await.is_err());
++            assert!(resolve(&address, true, &granted).await.is_err());
 +        }
 +    }
 +}
@@ -1370,10 +1371,10 @@ index 0000000..3228a4c
 +    }
 +}
 diff --git a/src/handler.rs b/src/handler.rs
-index eeaacac..6ddde8d 100644
+index eeaacac..1229c66 100644
 --- a/src/handler.rs
 +++ b/src/handler.rs
-@@ -1,270 +1,145 @@
+@@ -1,270 +1,148 @@
 -use anyhow::Result;
 -use tracing::{info, error, debug};
 -use crate::server::AsyncStream;
@@ -1476,7 +1477,9 @@ index eeaacac..6ddde8d 100644
 +        timeout(Duration::from_secs(30), codec.read_request(&mut stream)).await??;
 +    let routing = || {
 +        if public_only {
-+            *access.borrow()
++            let mut user = access.borrow().clone();
++            user.use_kedrtm |= user.system_proxy.is_some();
++            user
 +        } else {
 +            UserAccess::default()
          }
@@ -1548,10 +1551,10 @@ index eeaacac..6ddde8d 100644
 -                        // 实际应根据配置判断
 -                         target_address = format!("{}:443", sni);
 -                    }
-+                let (destinations, route) = datagram::resolve(&address, public_only, user).await?;
++                let (destinations, route) = datagram::resolve(&address, public_only, &user).await?;
 +                if route == Egress::Kedrtm {
 +                    let mut remote =
-+                        kedrtm_egress::connect_tcp(&address, destinations, &mut stream).await?;
++                        kedrtm_egress::connect_tcp(&address, destinations, &mut stream, &user).await?;
 +                    return tokio::io::copy_bidirectional(&mut stream, &mut remote)
 +                        .await
 +                        .map(|_| ())
@@ -1589,12 +1592,13 @@ index eeaacac..6ddde8d 100644
 -                    error!("Remote: 设置 TCP_NODELAY 失败: {}", e);
 +            Command::Udp => {
 +                let _permit = datagram::ASSOCIATIONS.try_acquire()?;
-+                let (peers, route) = datagram::resolve(&request.address, public_only, user).await?;
++                let (peers, route) = datagram::resolve(&request.address, public_only, &user).await?;
 +                let peer = peers[0];
 +                if route == Egress::Kedrtm {
 +                    kedrtm_egress::serve_udp(
 +                        stream,
 +                        kedrtm_egress::Target::new(peer, &request.address, None),
++                        &user,
 +                    )
 +                    .await
 +                } else {
@@ -1770,13 +1774,13 @@ index eeaacac..6ddde8d 100644
 +}
 diff --git a/src/kedrtm_egress.rs b/src/kedrtm_egress.rs
 new file mode 100644
-index 0000000..85ee3ea
+index 0000000..8ca7bdd
 --- /dev/null
 +++ b/src/kedrtm_egress.rs
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,300 @@
 +use crate::{
 +    datagram,
-+    protocol::vless::Address,
++    protocol::vless::{Address, UserAccess},
 +    transport::reality::{hello_parser::parse_client_hello, server_rustls::read_client_hello},
 +};
 +use anyhow::{bail, Result};
@@ -1869,6 +1873,7 @@ index 0000000..85ee3ea
 +    address: &Address,
 +    peers: Vec<SocketAddr>,
 +    input: &mut (impl AsyncRead + Unpin),
++    user: &UserAccess,
 +) -> Result<UnixStream> {
 +    let mut prefix = Vec::new();
 +    let hint = routing_hint(address, input, &mut prefix).await?;
@@ -1876,7 +1881,7 @@ index 0000000..85ee3ea
 +        let mut last = anyhow::anyhow!("No KedrTM egress destination");
 +        for peer in peers {
 +            let target = Target::new(peer, address, hint.as_deref());
-+            match open(1, Some(&target)).await {
++            match open(1, Some(&target), user).await {
 +                Ok(mut stream) => {
 +                    stream.write_all(&prefix).await?;
 +                    return Ok(stream);
@@ -1889,9 +1894,17 @@ index 0000000..85ee3ea
 +    .await?
 +}
 +
-+async fn open(command: u8, target: Option<&Target>) -> Result<UnixStream> {
++async fn open(command: u8, target: Option<&Target>, user: &UserAccess) -> Result<UnixStream> {
 +    let mut stream = UnixStream::connect(PATH).await?;
-+    stream.write_u8(command).await?;
++    // Commands 1/2 retain the legacy wire format. An older core rejects 3/4.
++    if let Some(proxy) = &user.system_proxy {
++        let header = serde_json::to_vec(proxy)?;
++        stream.write_u8(command + 2).await?;
++        stream.write_u16(u16::try_from(header.len())?).await?;
++        stream.write_all(&header).await?;
++    } else {
++        stream.write_u8(command).await?;
++    }
 +    if let Some(target) = target {
 +        stream.write_u32(target.header.len() as u32).await?;
 +        stream.write_all(&target.header).await?;
@@ -1911,8 +1924,8 @@ index 0000000..85ee3ea
 +pub(crate) struct Sender(FramedWrite<OwnedWriteHalf, LengthDelimitedCodec>);
 +pub(crate) struct Receiver(FramedRead<OwnedReadHalf, LengthDelimitedCodec>);
 +
-+pub(crate) async fn datagrams() -> Result<(Sender, Receiver)> {
-+    let stream = timeout(CONNECT, open(2, None)).await??;
++pub(crate) async fn datagrams(user: &UserAccess) -> Result<(Sender, Receiver)> {
++    let stream = timeout(CONNECT, open(2, None, user)).await??;
 +    let (reader, writer) = stream.into_split();
 +    Ok((
 +        Sender(FramedWrite::new(writer, codec())),
@@ -1964,8 +1977,9 @@ index 0000000..85ee3ea
 +pub(crate) async fn serve_udp(
 +    stream: impl AsyncRead + AsyncWrite + Unpin,
 +    target: Target,
++    user: &UserAccess,
 +) -> Result<()> {
-+    let (mut sender, mut receiver) = datagrams().await?;
++    let (mut sender, mut receiver) = datagrams(user).await?;
 +    let (mut reader, mut writer) = tokio::io::split(stream);
 +    let upload = async {
 +        let mut data = Vec::new();
@@ -2180,7 +2194,7 @@ index 53bbecd..c11a3fc 100644
  }
 diff --git a/src/mux.rs b/src/mux.rs
 new file mode 100644
-index 0000000..4d98b0e
+index 0000000..3890274
 --- /dev/null
 +++ b/src/mux.rs
 @@ -0,0 +1,548 @@
@@ -2480,9 +2494,9 @@ index 0000000..4d98b0e
 +    access: UserAccess,
 +) -> Result<()> {
 +    let mut input = tcp_input(incoming);
-+    let (destinations, route) = datagram::resolve(&peer, public_only, access).await?;
++    let (destinations, route) = datagram::resolve(&peer, public_only, &access).await?;
 +    let socket: Box<dyn AsyncStream> = if route == Egress::Kedrtm {
-+        Box::new(kedrtm_egress::connect_tcp(&peer, destinations, &mut input).await?)
++        Box::new(kedrtm_egress::connect_tcp(&peer, destinations, &mut input, &access).await?)
 +    } else {
 +        let priority = datagram::direct_priority(access.use_kedrtm, route == Egress::Lan);
 +        Box::new(datagram::connect_tcp(&destinations, priority, tcp_no_delay).await?)
@@ -2565,7 +2579,7 @@ index 0000000..4d98b0e
 +    public_only: bool,
 +    access: UserAccess,
 +) -> Result<()> {
-+    let (mut peers, mut route) = datagram::resolve(&peer, public_only, access).await?;
++    let (mut peers, mut route) = datagram::resolve(&peer, public_only, &access).await?;
 +    let mut routed = None;
 +    let mut v4 = None;
 +    let mut v6 = None;
@@ -2600,7 +2614,7 @@ index 0000000..4d98b0e
 +        let Some(frame) = frame else { return Ok(()) };
 +        if let Some(Destination::Udp(next)) = frame.peer {
 +            if next != peer || !access.use_kedrtm {
-+                (peers, route) = datagram::resolve(&next, public_only, access).await?;
++                (peers, route) = datagram::resolve(&next, public_only, &access).await?;
 +                peer = next;
 +            }
 +        }
@@ -2608,7 +2622,7 @@ index 0000000..4d98b0e
 +            let target = peers[0];
 +            if route == Egress::Kedrtm {
 +                if routed.is_none() {
-+                    routed = Some(kedrtm_egress::datagrams().await?);
++                    routed = Some(kedrtm_egress::datagrams(&access).await?);
 +                }
 +                let (sender, _) = routed.as_mut().unwrap();
 +                let target = kedrtm_egress::Target::new(target, &peer, None);
@@ -2733,10 +2747,10 @@ index 0000000..4d98b0e
 +    }
 +}
 diff --git a/src/protocol/vless/codec.rs b/src/protocol/vless/codec.rs
-index ea88373..1d4e33f 100644
+index ea88373..05917f4 100644
 --- a/src/protocol/vless/codec.rs
 +++ b/src/protocol/vless/codec.rs
-@@ -1,83 +1,368 @@
+@@ -1,83 +1,395 @@
 -use anyhow::Result;
 +use super::{Address, Command, VlessRequest, VlessResponse};
 +use anyhow::{anyhow, bail, Result};
@@ -2750,7 +2764,7 @@ index ea88373..1d4e33f 100644
 +use tokio::io::{AsyncRead, AsyncReadExt};
 +use tokio::sync::watch;
  use uuid::Uuid;
- 
+
 -use super::{VlessRequest, VlessResponse};
 +const MAX_USERS: usize = 256;
 +const MAX_FILE: u64 = 128 << 10;
@@ -2762,23 +2776,31 @@ index ea88373..1d4e33f 100644
 +    State { users: Vec<User> },
 +}
 +
-+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
++#[derive(Clone, PartialEq, Eq, serde::Deserialize)]
 +pub(crate) struct User {
 +    id: Uuid,
 +    #[serde(flatten)]
 +    access: UserAccess,
 +}
 +
-+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
++#[derive(Clone, Default, PartialEq, Eq, serde::Deserialize)]
 +pub struct UserAccess {
 +    #[serde(default)]
 +    pub(crate) use_kedrtm: bool,
 +    #[serde(default)]
 +    pub(crate) allow_lan: bool,
++    #[serde(default)]
++    pub(crate) system_proxy: Option<SystemProxy>,
++}
++
++#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
++pub(crate) struct SystemProxy {
++    method: String,
++    ignore_rules: bool,
 +}
 +
 +type Access = watch::Sender<UserAccess>;
- 
+
 -/// VLESS 协议编解码器
  #[derive(Clone)]
  pub struct VlessCodec {
@@ -2786,7 +2808,7 @@ index ea88373..1d4e33f 100644
 -    allowed_uuids: Vec<Uuid>,
 +    users: Arc<RwLock<HashMap<Uuid, Access>>>,
  }
- 
+
  impl VlessCodec {
 -    /// 创建新的编解码器
      pub fn new(allowed_uuids: Vec<Uuid>) -> Self {
@@ -2830,7 +2852,7 @@ index ea88373..1d4e33f 100644
 +                .remove(&id)
 +                // Close this account's existing flows when LAN access is revoked.
 +                .filter(|access| !access.borrow().allow_lan || next.allow_lan)
-+                .unwrap_or_else(|| watch::channel(next).0);
++                .unwrap_or_else(|| watch::channel(next.clone()).0);
 +            if *access.borrow() != next {
 +                access.send_replace(next);
 +            }
@@ -2927,25 +2949,25 @@ index ea88373..1d4e33f 100644
 +            access,
 +        ))
      }
- 
+
 -    /// 解码 VLESS 请求
      pub fn decode_request(&self, buf: &mut BytesMut) -> Result<VlessRequest> {
 -        VlessRequest::decode(buf, &self.allowed_uuids)
 +        let users: Vec<_> = self.users.read().unwrap().keys().copied().collect();
 +        VlessRequest::decode(buf, &users)
      }
- 
+
 -    /// 编码 VLESS 响应
      pub fn encode_response(&self, response: &VlessResponse) -> Result<BytesMut> {
          response.encode()
      }
- 
+
 -    /// 验证 UUID 是否在允许列表中
      pub fn validate_uuid(&self, uuid: &Uuid) -> bool {
 -        self.allowed_uuids.contains(uuid)
 +        self.users.read().unwrap().contains_key(uuid)
      }
- 
+
 -    /// 添加允许的 UUID
      pub fn add_uuid(&mut self, uuid: Uuid) {
 -        if !self.allowed_uuids.contains(&uuid) {
@@ -2957,7 +2979,7 @@ index ea88373..1d4e33f 100644
 +            .entry(uuid)
 +            .or_insert_with(|| watch::channel(UserAccess::default()).0);
      }
- 
+
 -    /// 移除允许的 UUID
      pub fn remove_uuid(&mut self, uuid: &Uuid) -> bool {
 -        if let Some(pos) = self.allowed_uuids.iter().position(|u| u == uuid) {
@@ -2969,7 +2991,7 @@ index ea88373..1d4e33f 100644
 +        self.users.write().unwrap().remove(uuid).is_some()
      }
  }
- 
+
 +async fn read_address(stream: &mut (impl AsyncRead + Unpin)) -> Result<Address> {
 +    let mut header = [0; 4];
 +    stream.read_exact(&mut header[..3]).await?;
@@ -2995,7 +3017,7 @@ index ea88373..1d4e33f 100644
  mod tests {
      use super::*;
 +    use tokio::io::{duplex, AsyncWriteExt};
- 
+
 -    #[test]
 -    fn test_uuid_validation() {
 -        let uuid1 = Uuid::parse_str("b831381d-6324-4d53-ad4f-8cda48b30811").unwrap();
@@ -3028,13 +3050,11 @@ index ea88373..1d4e33f 100644
 +        assert!(live.changed().await.is_err());
 +        assert!(!keep.has_changed().unwrap());
      }
- 
+
      #[test]
 -    fn test_add_remove_uuid() {
 -        let uuid1 = Uuid::parse_str("b831381d-6324-4d53-ad4f-8cda48b30811").unwrap();
 -        let uuid2 = Uuid::parse_str("a831381d-6324-4d53-ad4f-8cda48b30812").unwrap();
--
--        let mut codec = VlessCodec::new(vec![uuid1]);
 +    fn changing_egress_preserves_authorization_until_revocation() {
 +        let first = Uuid::from_u128(1);
 +        let second = Uuid::from_u128(2);
@@ -3047,6 +3067,7 @@ index ea88373..1d4e33f 100644
 +                access: UserAccess {
 +                    use_kedrtm: true,
 +                    allow_lan: false,
++                    system_proxy: None,
 +                },
 +            },
 +            User {
@@ -3064,6 +3085,24 @@ index ea88373..1d4e33f 100644
 +        codec.replace(vec![second]);
 +        assert!(old.has_changed().is_err());
 +        assert!(!other.has_changed().unwrap());
++    }
+
+-        let mut codec = VlessCodec::new(vec![uuid1]);
++    #[test]
++    fn system_proxy_is_scoped_to_the_authenticated_user() {
++        let first = Uuid::from_u128(1);
++        let second = Uuid::from_u128(2);
++        let codec = VlessCodec::new(vec![first, second]);
++        let session = codec.users.read().unwrap()[&first].subscribe();
++        let other = codec.users.read().unwrap()[&second].subscribe();
++        let proxy = serde_json::json!({"method":"relay", "ignore_rules":true});
++        codec.replace_users(serde_json::from_value(serde_json::json!([
++            {"id":first, "system_proxy":proxy}, {"id":second}
++        ])).unwrap());
++        assert_eq!(serde_json::to_value(&session.borrow().system_proxy).unwrap(), proxy);
++        assert!(other.borrow().system_proxy.is_none());
++        codec.replace(vec![first, second]);
++        assert!(session.borrow().system_proxy.is_none());
 +    }
 
 -        // 添加新 UUID
@@ -3088,7 +3127,7 @@ index ea88373..1d4e33f 100644
 +        codec.replace_users(users);
 +        assert!(first_session.has_changed().is_err());
 +        assert!(!second_session.has_changed().unwrap());
-+        let current = *codec.users.read().unwrap()[&first].borrow();
++        let current = codec.users.read().unwrap()[&first].borrow().clone();
 +        assert!(current.use_kedrtm);
 +        assert!(!current.allow_lan);
 +    }
@@ -3134,6 +3173,7 @@ index ea88373..1d4e33f 100644
 +                access: UserAccess {
 +                    use_kedrtm: true,
 +                    allow_lan: false,
++                    system_proxy: None,
 +                },
 +            }]);
 +            client.write_all(b"ok").await.unwrap();

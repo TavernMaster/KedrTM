@@ -175,6 +175,7 @@ impl Collections {
             destination_port: Some(row.tuple.destination_port),
             source_port: Some(row.tuple.source_port),
             resolved_destinations: Vec::new(),
+            vpn_proxy: None,
             query_type: None,
             protocol: String::new(),
         };

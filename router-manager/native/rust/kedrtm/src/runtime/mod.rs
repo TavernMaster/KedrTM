@@ -408,6 +408,7 @@ fn flow(state: &RuntimePlan, peer: SocketAddr, target: &Target, network: &str) -
         source: Some(peer.ip()),
         destination_port: Some(target.port()),
         source_port: Some(peer.port()),
+        vpn_proxy: None,
         query_type: None,
         protocol: String::new(),
     }
@@ -454,7 +455,7 @@ fn selected_route(
                     Some(method)
                         if tcp
                             && (candidates.iter().any(|candidate| candidate == method)
-                                || !kill_switch && method == "direct") =>
+                                || !kill_switch && decision.direct_method() == Some(method)) =>
                     {
                         Some(method)
                     }
@@ -470,6 +471,7 @@ fn selected_route(
             }?
         }
     };
+    let method = decision.resolve_method(method)?;
     Some(Route {
         method: method.to_owned(),
         resolver: decision.resolver.cloned(),
@@ -486,12 +488,22 @@ async fn dial(
     peer: SocketAddr,
     target: Target,
 ) -> io::Result<(TcpDial, ConnectedTcp<'_>)> {
+    dial_with_proxy(state, peer, target, None).await
+}
+
+async fn dial_with_proxy(
+    state: &RuntimePlan,
+    peer: SocketAddr,
+    target: Target,
+    proxy: Option<crate::policy::SystemProxy>,
+) -> io::Result<(TcpDial, ConnectedTcp<'_>)> {
     let begin = Instant::now();
     let deadline = tokio::time::Instant::from_std(begin + HANDSHAKE);
     let original = target.ip();
     let target =
         tokio::time::timeout_at(deadline, route_target(state, peer, target, "tcp")).await??;
-    let flow = flow(state, peer, &target, "tcp");
+    let mut flow = flow(state, peer, &target, "tcp");
+    flow.vpn_proxy = proxy;
     let request = TcpDial {
         peer,
         target,
@@ -667,8 +679,9 @@ impl TcpDial {
                     .count()
                     + usize::from(
                         !kill_switch
-                            && method != "direct"
-                            && !candidates.iter().any(|id| id == "direct"),
+                            && decision.direct_method().is_some_and(|id| {
+                                id != method && !candidates.iter().any(|c| c == id)
+                            }),
                     )
             }
             _ => 0,
@@ -815,8 +828,13 @@ impl TcpDial {
                 }
                 let mut alternatives = paths
                     .into_iter()
-                    .map(|(_, id)| id.as_str())
-                    .chain((!*kill_switch && method != "direct").then_some("direct"))
+                    .filter_map(|(_, id)| decision.resolve_method(id))
+                    .chain(
+                        decision
+                            .direct_method()
+                            .filter(|id| !kill_switch && !candidates.iter().any(|c| c == id)),
+                    )
+                    .filter(|id| *id != method)
                     .collect::<VecDeque<_>>();
                 let learned = order.as_ref().and_then(|_| alternatives.front().copied());
                 let preferred = learned
@@ -937,12 +955,15 @@ async fn dial_tcp_reserve<'route>(
     reserves: &Mutex<TcpReserves<'route>>,
 ) -> Option<(TcpStream, Route, Instant)> {
     let group = group?;
-    let direct = state.listeners.contains_key(primary) && only_direct_reserve(decision, primary);
+    let direct = state.listeners.contains_key(primary)
+        && only_direct_reserve(decision, primary)
+        && decision.direct_method() == Some("direct");
     let reserve = |attempted: &HashSet<&str>| {
         if direct {
             return (!attempted.contains("direct")).then_some(("direct", DIRECT_RESERVE_WAIT));
         }
-        let eligible = |id: &str| !attempted.contains(id);
+        let eligible =
+            |id: &str| !attempted.contains(id) && decision.resolve_method(id) == Some(id);
         if let Some(next) = group.preferred(&state.stability, target, |id| {
             id != primary && id != "direct" && eligible(id)
         }) {
@@ -976,7 +997,10 @@ async fn dial_tcp_reserve<'route>(
         } else {
             matches!(decision.action, Action::Chain { candidates, .. } if candidates.iter().any(|id| id == method))
         };
-        if !Arc::ptr_eq(selected_group, group) || !allowed {
+        if !Arc::ptr_eq(selected_group, group)
+            || !allowed
+            || decision.resolve_method(method) != Some(method)
+        {
             return None;
         }
         let zapret_mark = decision.zapret_mark(method);

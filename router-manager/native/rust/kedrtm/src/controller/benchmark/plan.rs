@@ -185,6 +185,7 @@ impl Target {
                 .or_else(|| self.host.parse().ok())
                 .map(Into::into),
             destination_port: Some(self.port),
+            vpn_proxy: None,
             query_type: None,
             resolved_destinations: Vec::new(),
         }

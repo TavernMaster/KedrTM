@@ -86,6 +86,31 @@ browser fingerprint emulation. DNS lookup of ECH configurations is unsupported.
 Invalid or incompatible entries count as skipped. If no enabled servers
 remain, the previous subscription stays in use.
 
+### System exceptions
+
+Open **Proxies → System exceptions** above the routing rules. Select a proxy
+and check the LAN devices or VPN users that should use it. Each client can
+have one system proxy. To move a client, select another proxy and check the client.
+
+- By default the proxy replaces DIRECT, including a direct fallback. Ordinary
+  proxy routes and blocks still apply.
+- **Ignore rules** takes precedence over routing rules, including GeoIP blocks
+  and per-rule KillSwitch settings.
+
+This applies to internet TCP and UDP connections handled by the core. DNS
+capture, global QUIC blocking and LAN permissions stay in effect. If the
+system proxy is unavailable or cannot carry UDP, affected traffic stays off
+DIRECT. VLESS subscriptions use the first enabled server in the core listener list.
+
+Save or apply LAN changes with the routing rules. Reserve each device's IPv4
+address in DHCP. For VPN, update KedrTM and **XRay-Server**. You can edit
+the same exception in the VPN user row. VPN changes are saved immediately
+for new connections and require the core to be running. Removing the
+exception restores the user's previous routing setting.
+
+Before downgrading to a version without this feature, clear all device and
+user exceptions for each proxy and apply the changes.
+
 ### XRay-Server subscription
 
 Update KedrTM and **XRay-Server**. Once HTTPS subscriptions are configured,

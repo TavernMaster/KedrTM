@@ -158,10 +158,26 @@ pub(crate) fn order_catalogs(value: &mut Value, order: &Value) -> io::Result<()>
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SystemProxy {
+    pub method: String,
+    pub ignore_rules: bool,
+}
+
+pub(crate) fn system_proxy_kind(kind: &str) -> bool {
+    !matches!(kind, "direct" | "telegram_ws" | "zapret")
+}
+
 pub fn validate(value: &Value) -> Validation {
     let policy = value
         .as_object()
-        .filter(|row| row.len() == 5 && fields(row, "version network methods catalogs assignments"))
+        .filter(|row| {
+            fields(
+                row,
+                "version network methods catalogs assignments system_exceptions",
+            )
+        })
         .filter(|row| row.get("version").and_then(Value::as_i64) == Some(1))
         .ok_or("Invalid KedrTM policy")?;
     let network = policy
@@ -180,6 +196,20 @@ pub fn validate(value: &Value) -> Validation {
         return Err("Invalid policy collections");
     };
     let methods = methods::validate(methods, &mut reserved_ports)?;
+    if let Some(exceptions) = policy.get("system_exceptions") {
+        let entries = exceptions.as_object().ok_or("Invalid system exceptions")?;
+        network::validate_excluded(&json!(entries.keys().collect::<Vec<_>>()), &subnets)?;
+        for entry in entries.values() {
+            let proxy: SystemProxy =
+                serde_json::from_value(entry.clone()).map_err(|_| "Invalid system exception")?;
+            if !methods
+                .get(proxy.method.as_str())
+                .is_some_and(|kind| system_proxy_kind(kind))
+            {
+                return Err("Invalid system proxy");
+            }
+        }
+    }
     let catalogs = catalogs::validate(catalogs)?;
     validate_assignments(assignments, &methods, &catalogs, &subnets)
 }

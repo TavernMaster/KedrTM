@@ -254,6 +254,13 @@ pub(in crate::controller) fn remove(
 fn removal_plan(settings: &Settings, document: &Value, method: &Value) -> io::Result<Value> {
     let id = method["id"].as_str().unwrap();
     let mut blockers = Vec::new();
+    if document["system_exceptions"]
+        .as_object()
+        .is_some_and(|entries| entries.values().any(|entry| entry["method"] == id))
+        || super::vpn::uses_proxy(settings, id)?
+    {
+        blockers.push("system_exception");
+    }
     for (field, label) in [
         ("fallback", "fallback"),
         ("bootstrap_method", "bootstrap"),

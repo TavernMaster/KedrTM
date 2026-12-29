@@ -384,6 +384,7 @@ fn routing_snapshot(
     reply["revision"] = json!(revision);
     reply["core"] = core;
     reply["devices"] = json!(routing::devices(settings, document));
+    reply["vpn_users"] = vpn::routing_users(settings).unwrap_or_default();
     reply
 }
 
@@ -533,7 +534,7 @@ fn uninitialized(settings: &Settings, config: &Path, method: &str) -> io::Result
         ),
         "routing_read" => Ok(
             json!({"backend_mode":"own","core":core_snapshot(settings,config,None)?.status,
-            "revision":"","methods":[],"categories":[],"default_method":"direct","devices":[],
+            "revision":"","methods":[],"categories":[],"default_method":"direct","devices":[],"system_exceptions":{},"vpn_users":[],
             "geoip_countries":crate::catalog::geoip::countries().collect::<Vec<_>>(),"geoip_rules":[]}),
         ),
         "methods_read" => Ok(json!({

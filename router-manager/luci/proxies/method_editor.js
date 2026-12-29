@@ -409,6 +409,7 @@ return baseclass.extend({
     },
     remove: function(options) {
         const labels = { fallback: _('Другой метод использует его как запасной маршрут.'),
+            system_exception: _('Сначала отключите системное исключение для этого прокси.'),
             catalog_download: _('Через него загружается правило.'),
             interface_exists: _('Сетевой интерфейс ещё настроен или подключён.'),
             listener_exists: _('Порты метода ещё заняты работающим процессом.'),

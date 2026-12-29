@@ -56,6 +56,7 @@ impl ProbeTarget {
             source: None,
             destination_port: Some(self.port),
             source_port: None,
+            vpn_proxy: None,
             query_type: None,
             protocol: String::new(),
         }

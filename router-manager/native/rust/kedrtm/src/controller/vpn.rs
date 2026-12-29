@@ -63,6 +63,8 @@ struct User {
     link: String,
     #[serde(default)]
     use_kedrtm: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    system_proxy: Option<policy::SystemProxy>,
     #[serde(default)]
     allow_lan: bool,
 }
@@ -149,7 +151,7 @@ impl State {
             "certificate_installed":certificate_installed,
             "users":self.users.iter().map(|user| json!({
                 "id":user.handle,"name":user.name,"subscription":user.token.is_some(),
-                "use_kedrtm":user.use_kedrtm,"allow_lan":user.allow_lan,
+                "use_kedrtm":user.use_kedrtm,"allow_lan":user.allow_lan,"system_proxy":user.system_proxy,
             })).collect::<Vec<_>>()
         })
     }
@@ -159,7 +161,56 @@ impl State {
     }
 }
 
-fn view(root: &Path, state: Option<&State>, running: bool) -> Value {
+fn supports_system_proxy() -> bool {
+    supports("system_proxy")
+}
+
+fn supports(feature: &str) -> bool {
+    let pin = Path::new("/usr/share/kedrtm/sources/vpn-upstream.lock.json");
+    storage::read::<Value>(pin).is_ok_and(|module| module[feature] == true)
+}
+
+pub(super) fn uses_proxy(settings: &Settings, id: &str) -> io::Result<bool> {
+    Ok(settings.openwrt.is_some()
+        && open(&base())?.is_some_and(|state| {
+            state.users.iter().any(|user| {
+                user.system_proxy
+                    .as_ref()
+                    .is_some_and(|proxy| proxy.method == id)
+            })
+        }))
+}
+
+pub(super) fn routing_users(settings: &Settings) -> io::Result<Value> {
+    if settings.openwrt.is_none()
+        || !supports_system_proxy()
+        || super::modules::disabled(settings, "vpn")?
+    {
+        return Ok(json!([]));
+    }
+    let users = open(&base())?
+        .filter(State::configured)
+        .map(|state| state.users)
+        .unwrap_or_default();
+    Ok(Value::Array(
+        users
+            .iter()
+            .map(|user| json!({"id":user.handle,"name":user.name,"system_proxy":user.system_proxy}))
+            .collect(),
+    ))
+}
+
+fn proxy_choices(settings: &Settings) -> io::Result<Vec<Value>> {
+    let (_, document) = policy::load_file(&settings.policy)?;
+    let blocked = super::modules::disabled_methods(settings, &document)?;
+    Ok(document["methods"].as_array().unwrap().iter()
+        .filter(|method| policy::system_proxy_kind(method["kind"].as_str().unwrap()))
+        .map(|method| json!({"id":method["id"], "label":method["label"],
+            "enabled":method["enabled"] != false && !blocked.contains(method["id"].as_str().unwrap())}))
+        .collect())
+}
+
+fn view(settings: &Settings, root: &Path, state: Option<&State>, running: bool) -> Value {
     let certificate_installed = certificate::installed(root);
     let mut result = match state {
         Some(state) => state.view(running, certificate_installed),
@@ -167,6 +218,8 @@ fn view(root: &Path, state: Option<&State>, running: bool) -> Value {
             "certificate_installed":certificate_installed,"network":Network::default(),"users":[]}),
     };
     result["scanner"] = scanner::status();
+    result["system_proxy_supported"] = json!(supports_system_proxy());
+    result["proxies"] = json!(proxy_choices(settings).unwrap_or_default());
     result
 }
 
@@ -461,7 +514,7 @@ pub(super) fn rpc(
     if method == "vpn_read" {
         let state = open(&root)?;
         let running = state.is_some() && running().unwrap_or(false);
-        let mut result = view(&root, state.as_ref(), running);
+        let mut result = view(settings, &root, state.as_ref(), running);
         result["module_disabled"] = json!(disabled);
         return Ok(result);
     }
@@ -527,7 +580,7 @@ pub(super) fn rpc(
         let upload = certificate::prepare(&root, gid, input, &domain)?;
         if !address_changed {
             certificate::publish(&root, upload)?;
-            return Ok(view(&root, state.as_ref(), running));
+            return Ok(view(settings, &root, state.as_ref(), running));
         }
         let mut candidate = match &state {
             Some(state) => state.clone(),
@@ -545,7 +598,7 @@ pub(super) fn rpc(
             }
             return Err(error);
         }
-        return Ok(view(&root, Some(&candidate), running));
+        return Ok(view(settings, &root, Some(&candidate), running));
     }
     if action == "settings" {
         let payload = argument(arguments, "value")?;
@@ -597,7 +650,7 @@ pub(super) fn rpc(
             }
             return Err(error);
         }
-        return Ok(view(&root, Some(&candidate), running()?));
+        return Ok(view(settings, &root, Some(&candidate), running()?));
     }
     let state = state
         .as_mut()
@@ -635,10 +688,44 @@ pub(super) fn rpc(
                 token: Some(random::<32>()?),
                 link: String::new(),
                 use_kedrtm: false,
+                system_proxy: None,
                 allow_lan: false,
             });
             state.refresh_links();
             save(&root, state, gid)?;
+        }
+        "user_proxy" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct ProxyEdit {
+                id: String,
+                system_proxy: Value,
+            }
+            let input: ProxyEdit = serde_json::from_str(argument(arguments, "value")?)
+                .map_err(|_| invalid("Invalid VPN system exception"))?;
+            let proxy: Option<policy::SystemProxy> = serde_json::from_value(input.system_proxy)
+                .map_err(|_| invalid("Invalid VPN system proxy"))?;
+            let _lock = policy::wait_for_lock(&settings.policy_lock)?;
+            if let Some(proxy) = &proxy {
+                if !supports_system_proxy() {
+                    return Err(invalid("Update the VPN module first"));
+                }
+                if !proxy_choices(settings)?
+                    .iter()
+                    .any(|choice| choice["id"] == proxy.method && choice["enabled"] == true)
+                {
+                    return Err(invalid("Enable the selected proxy first"));
+                }
+            }
+            let user = state
+                .users
+                .iter_mut()
+                .find(|user| user.handle == input.id)
+                .ok_or_else(|| invalid("Unknown VPN user"))?;
+            if user.system_proxy != proxy {
+                user.system_proxy = proxy;
+                save(&root, state, gid)?;
+            }
         }
         "user_egress" => {
             #[derive(Deserialize)]
@@ -691,7 +778,7 @@ pub(super) fn rpc(
         }
         _ => return Err(invalid("Unknown VPN action")),
     }
-    Ok(view(&root, Some(state), running()?))
+    Ok(view(settings, &root, Some(state), running()?))
 }
 
 #[cfg(test)]

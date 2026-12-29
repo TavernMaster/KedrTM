@@ -43,7 +43,7 @@ pub(crate) fn apply_routing_edits(policy: &mut Value, edits: &[Value]) -> io::Re
 pub(crate) fn is_routing_edit(edit: &Value) -> bool {
     matches!(
         edit["operation"].as_str(),
-        Some("assign" | "unassign_rule" | "set_catalog_fakeip")
+        Some("assign" | "unassign_rule" | "set_catalog_fakeip" | "system_exceptions")
     )
 }
 
@@ -90,6 +90,13 @@ fn edit_policy(policy: &mut Value, edit: &Value) -> io::Result<()> {
         .ok_or_else(|| invalid("Invalid policy operation"))?;
     match operation.get("operation").and_then(Value::as_str) {
         Some("assign") => assign(policy, operation)?,
+        Some("system_exceptions") if operation.len() == 2 && operation.contains_key("devices") => {
+            if operation["devices"] == json!({}) {
+                policy.as_object_mut().unwrap().remove("system_exceptions");
+            } else {
+                policy["system_exceptions"] = operation["devices"].clone();
+            }
+        }
         Some("set_catalog_fakeip") => set_catalog_fakeip(policy, operation)?,
         Some("upsert_method" | "enable_method" | "remove_method" | "telegram_fallback") => {
             edit_method(policy, operation)?;
@@ -450,5 +457,9 @@ pub(crate) fn public(policy: &Value) -> Value {
             Value::Object(safe)
         })
         .collect::<Vec<_>>();
-    json!({"methods":public_methods(policy),"catalogs":catalogs,"assignments":policy["assignments"]})
+    let mut result = json!({"methods":public_methods(policy),"catalogs":catalogs,"assignments":policy["assignments"]});
+    if let Some(devices) = policy.get("system_exceptions") {
+        result["system_exceptions"] = devices.clone();
+    }
+    result
 }

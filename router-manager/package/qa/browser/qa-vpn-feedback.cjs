@@ -1,7 +1,8 @@
 module.exports = async function checkVpnFeedback({evaluate, until, setFixture}) {
   const pending = [];
   const user = {id:'qa_vpn', name:'QA user', use_kedrtm:false};
-  const initial = {installed:true, configured:true, network:{subscription_host:'vpn.example.org'}, users:[user]};
+  const initial = {installed:true, configured:true, system_proxy_supported:true,
+    proxies:[{id:'relay',label:'QA relay',enabled:true}], network:{subscription_host:'vpn.example.org'}, users:[user]};
   setFixture((method, params) => method === 'vpn_action'
     ? new Promise(resolve => pending.push({params, resolve})) : undefined);
   const host = "document.querySelector('[data-qa-vpn-feedback]')";
@@ -47,6 +48,31 @@ module.exports = async function checkVpnFeedback({evaluate, until, setFixture}) 
     await until(`!(${visibleProgress(form)}) && !${form}.querySelector('button').disabled &&
       ${form}.querySelector('[role=status]')?.textContent === _('Пользователь добавлен') &&
       ${host}.querySelector('.kedrtm-vpn-users').textContent.includes('QA new user')`, 'VPN user added');
+    const proxy = `${row}.querySelector('[name=system_proxy]')`;
+    const ignore = `${row}.querySelector('.kedrtm-system-ignore input')`;
+    const route = {method:'relay', ignore_rules:false};
+    const choose = `(() => {
+      ${proxy}.value = 'relay';
+      ${proxy}.dispatchEvent(new Event('change'));
+    })()`;
+    const payload = system_proxy => JSON.stringify({id:user.id, system_proxy});
+    await evaluate(choose);
+    await respond(3, 'user_proxy', payload(route), {error:'qa save failed'});
+    await until(`!${proxy}.disabled && !${proxy}.value && ${ignore}.disabled`, 'VPN proxy failure recovery');
+    await evaluate(choose);
+    await respond(4, 'user_proxy', payload(route), {...updated,users:[{...updated.users[0],system_proxy:route}]});
+    await until(`${proxy}.value === 'relay' && !${ignore}.disabled && !${ignore}.checked`, 'VPN proxy saved');
+    await evaluate(`${ignore}.click()`);
+    const forced = {...route, ignore_rules:true};
+    await respond(5, 'user_proxy', payload(forced), {...updated,users:[{...updated.users[0],system_proxy:forced}]});
+    await until(`!${ignore}.disabled && ${ignore}.checked`, 'VPN forced proxy saved');
+    await evaluate(`(() => {
+      ${proxy}.value = '';
+      ${proxy}.dispatchEvent(new Event('change'));
+    })()`);
+    await respond(6, 'user_proxy', payload(null), updated);
+    await until(`!${proxy}.disabled && !${proxy}.value && ${ignore}.disabled && ${checkbox}.checked`,
+      'Removing the exception restores ordinary routing');
     const link = 'vless://test@vpn.example.org:18443';
     const subscription = 'https://vpn.example.org:18444/sub/' + 'a'.repeat(64);
     const jsonSubscription = subscription + '.json';

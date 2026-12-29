@@ -47,6 +47,35 @@ fn write_controller(root: &Path, policy_file: &Path) -> PathBuf {
 }
 
 #[test]
+fn system_exceptions_roundtrip_without_rewriting_catalog_routes() {
+    let original = sample();
+    let edit = |policy: &Value, devices: Value| {
+        let request = json!({"policy":policy,"operation":{
+            "operation":"system_exceptions","devices":devices
+        }});
+        framed_json(&mut command("policy-edit"), &request, &[])
+    };
+    let proxy = json!({"method":"second","ignore_rules":true});
+    let devices =
+        json!({"192.168.47.2":proxy,"192.168.47.5":{"method":"first","ignore_rules":false}});
+    let saved = edit(&original, devices.clone());
+    assert_eq!(saved["policy"]["system_exceptions"], devices);
+    assert_eq!(saved["policy"]["assignments"], original["assignments"]);
+    assert_eq!(edit(&saved["policy"], json!({}))["policy"], original);
+    for invalid in [
+        json!({"192.168.48.2":proxy}),
+        json!({"192.168.47.255":proxy}),
+        json!({"192.168.47.2":{"method":"missing","ignore_rules":true}}),
+        json!({"192.168.47.2":{"method":"direct","ignore_rules":true}}),
+        json!({"192.168.47.2":{"method":"third","ignore_rules":true}}),
+        json!({"192.168.47.2":{"method":"first","ignore_rules":"true"}}),
+        json!({"192.168.47.2":{"method":"first","ignore_rules":true,"extra":false}}),
+    ] {
+        assert!(edit(&original, invalid).get("error").is_some());
+    }
+}
+
+#[test]
 fn quic_modes_roundtrip_without_changing_the_other_transport() {
     let original = sample();
     let edit = |policy: &Value, mode: Value| {

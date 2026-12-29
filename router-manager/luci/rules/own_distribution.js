@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require rpc';
+'require routermanager.system_exceptions_v1 as systemExceptions';
 'require ui';
 'require routermanager.dns_editor_v1 as dnsEditor';
 'require routermanager.jobs_v16 as jobs';
@@ -11,6 +12,7 @@
 'require routermanager.benchmark_v21 as benchmark';
 
 const read = rpc.declare({nobatch: true, object: 'luci.kedrtm', method: 'routing_read'});
+const readVpn = rpc.declare({object: 'luci.kedrtm', method: 'vpn_read'});
 const probeStatus = rpc.declare({nobatch: true, object: 'luci.kedrtm', method: 'route_probe_status'});
 const byName = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
 
@@ -133,8 +135,13 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
         }
     });
 
-    function busy() { return activationBusy || observer.busy(); }
-    function dirty() { return drafts.size > 0 || fakeipDrafts.size > 0 || removedRules.size > 0 || orderChanged(); }
+    let savingVpn = false;
+    const exceptions = data.system_exceptions !== undefined ? systemExceptions.create(data, updateControls, value => {
+        savingVpn = value;
+        updateBusy();
+    }) : null;
+    function busy() { return savingVpn || activationBusy || observer.busy(); }
+    function dirty() { return exceptions?.dirty() || drafts.size > 0 || fakeipDrafts.size > 0 || removedRules.size > 0 || orderChanged(); }
     function updateControls() {
         const blocked = busy();
         controls.hidden = blocked || (!dirty() && !savedPending);
@@ -158,6 +165,7 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
         const locked = busy();
         addRule.disabled = locked;
         catalogs.inert = locked;
+        if (exceptions) exceptions.node.inert = locked;
     }
 
     function current(item, protocol) { return drafts.get(item.id + ':' + protocol) || item[protocol]; }
@@ -1260,14 +1268,15 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
     function saveRoutes() {
         if (busy() || (!dirty() && !savedPending)) return;
         const changes = operations();
+        if (exceptions?.dirty()) changes.push({operation: 'system_exceptions', devices: exceptions.devices()});
         const reordered = orderChanged();
         if (!changes.length && !reordered) return observer.start('apply', {}, data.revision, true);
-        const rules = [...new Set(changes.map(edit => edit.catalog))];
+        const rules = [...new Set(changes.map(edit => edit.catalog).filter(Boolean))];
         const args = {operations: changes};
         if (reordered) {
             const byId = new Map(groups.map(group => [group.id, group.sources.map(item => item.id)]));
             args.rule_order = ruleOrder.flatMap(id => byId.get(id));
-        } else if (rules.every(id => catalogRevisions.get(id)))
+        } else if (!exceptions?.dirty() && rules.every(id => catalogRevisions.get(id)))
             args.expected = Object.fromEntries(rules.map(id => [id, catalogRevisions.get(id)]));
         return observer.start('assign', args, data.revision, active);
     }
@@ -1289,6 +1298,7 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
             changed.add(id);
             rebuild.add(id);
         }
+        exceptions?.reset();
         drafts.clear();
         fakeipDrafts.clear();
         removedRules.clear();
@@ -1308,7 +1318,13 @@ function create(data, {redraw, reload, lock, openJournal, openNewRule, onMeasure
     const actions = E('div', {class: 'kedrtm-routing-actions'}, [controls, progressNode]);
     const firstStart = data.backend_mode === 'own' ?
         activation.render({lock(value) { activationBusy = value; updateBusy(); }, done: () => reload()}) : E('div');
-    return {actions, firstStart, forMethod, bindDrop, bindProxyDrag, bindProxyGrid, catalogs, drawCatalogs,
+    return {actions, firstStart, exceptions: exceptions?.node, forMethod, bindDrop, bindProxyDrag, bindProxyGrid, catalogs, drawCatalogs,
+        async refreshVpn() {
+            if (!exceptions || busy() || !dirty()) return;
+            const reply = jobs.checked(await readVpn());
+            if (!busy() && reply.system_proxy_supported && !reply.module_disabled)
+                exceptions.syncUsers(reply.users || []);
+        },
         refreshSubscription(id, revision) {
             if (!busy() && !dirty()) return observer.start('subscription_refresh', {id}, revision, false);
         },

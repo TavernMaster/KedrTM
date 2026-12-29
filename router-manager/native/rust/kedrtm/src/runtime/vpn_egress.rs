@@ -1,4 +1,4 @@
-use super::{HANDSHAKE, RuntimePlan, dial, socks::Target, transfer_tcp, udp};
+use super::{HANDSHAKE, RuntimePlan, dial_with_proxy, socks::Target, transfer_tcp, udp};
 use std::fs;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -61,7 +61,8 @@ pub(super) async fn serve(
     if uid != 0 && vpn_uid() != Some(uid) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    match tokio::time::timeout(HANDSHAKE, stream.read_u8()).await?? {
+    let (command, proxy) = tokio::time::timeout(HANDSHAKE, read_command(&mut stream)).await??;
+    match command {
         1 => {
             let frame = tokio::time::timeout(HANDSHAKE, read_frame(&mut stream)).await??;
             let (target, payload) = parse_target(&frame)?;
@@ -71,7 +72,7 @@ pub(super) async fn serve(
             }
             let peer = SocketAddr::from(([127, 0, 0, 2], 0));
             let changes = state.policy_changes();
-            match dial(&state, peer, target).await {
+            match dial_with_proxy(&state, peer, target, proxy).await {
                 Ok((request, connected)) => {
                     stream.write_u8(0).await?;
                     transfer_tcp(&mut stream, connected, &state, changes, &request).await
@@ -82,9 +83,32 @@ pub(super) async fn serve(
                 }
             }
         }
-        2 => udp::serve_vpn(stream, state, reactor).await,
+        2 => udp::serve_vpn(stream, proxy, state, reactor).await,
         _ => Err(io::ErrorKind::InvalidData.into()),
     }
+}
+
+async fn read_command(
+    reader: &mut (impl AsyncRead + Unpin),
+) -> io::Result<(u8, Option<crate::policy::SystemProxy>)> {
+    let command = reader.read_u8().await?;
+    if matches!(command, 1 | 2) {
+        return Ok((command, None));
+    }
+    if !matches!(command, 3 | 4) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let size = reader.read_u16().await? as usize;
+    if size > 256 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut bytes = vec![0; size];
+    reader.read_exact(&mut bytes).await?;
+    let proxy: crate::policy::SystemProxy = serde_json::from_slice(&bytes)?;
+    if !crate::policy::valid_id(&proxy.method) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok((command - 2, Some(proxy)))
 }
 
 pub(super) async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> io::Result<Vec<u8>> {
@@ -251,6 +275,28 @@ pub(super) fn allowed_interface_target(ip: IpAddr, wan: &str) -> io::Result<bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn legacy_commands_and_bounded_system_proxy_header() {
+        for command in [1, 2] {
+            let bytes = [command];
+            assert_eq!(
+                read_command(&mut bytes.as_slice()).await.unwrap(),
+                (command, None)
+            );
+            let header = br#"{"method":"proxy1","ignore_rules":true}"#;
+            let mut bytes = vec![command + 2, 0, header.len() as u8];
+            bytes.extend(header);
+            let (kind, proxy) = read_command(&mut bytes.as_slice()).await.unwrap();
+            assert_eq!(kind, command);
+            let proxy = proxy.unwrap();
+            assert!(proxy.ignore_rules);
+            assert_eq!(proxy.method, "proxy1");
+        }
+        for bytes in [&[3, 1, 1][..], &[4, 0, 2, b'{', b'}'], &[5]] {
+            assert!(read_command(&mut &bytes[..]).await.is_err());
+        }
+    }
 
     #[test]
     fn destination_retains_the_routing_name_and_pins_the_ip() {

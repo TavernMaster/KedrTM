@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require rpc';
+'require routermanager.system_exceptions_v1 as systemExceptions';
 'require ui';
 'require routermanager.operation_v4 as operation';
 
@@ -405,17 +406,22 @@ return baseclass.extend({
                 }
                 list.append(E('div', {class: 'kedrtm-vpn-user'}, [
                     E('div', {class: 'kedrtm-vpn-user-info'}, [E('strong', {}, user.name),
-                        option('user_egress', 'use_kedrtm', _('По правилам KedrTM'),
+                        user.system_proxy ? '' : option('user_egress', 'use_kedrtm', _('По правилам KedrTM'),
                             _('Применяет правила маршрутизации к новым соединениям пользователя. Требует включённого ядра KedrTM.')),
                         option('user_lan', 'allow_lan', _('Доступ к LAN'),
                             _('Разрешает доступ к роутеру и устройствам локальной сети, например 192.168.1.1.')),
+                        data.system_proxy_supported ? systemExceptions.userEditor(user, data.proxies, userControls,
+                            value => apply('user_proxy', value, {feedback, progress})) : '',
                         progress, feedback]), E('div', {class: 'kedrtm-vpn-user-actions'}, [
                     button(_('Ссылки'), () => showLinks(user, Boolean(data.network.subscription_host))),
                     button(_('Удалить'), () => confirmRemoval(user), 'cbi-button-remove')])
                 ]));
             }
             content.replaceChildren(settings, ...(data.configured ? [E('section', {class: 'cbi-section kedrtm-vpn-card'}, [
-                E('div', {class: 'kedrtm-vpn-card-header'}, E('h3', {}, _('Пользователи'))), form, list
+                E('div', {class: 'kedrtm-vpn-card-header'}, E('h3', {}, _('Пользователи'))), form,
+                data.system_proxy_supported ? systemExceptions.hint() :
+                    data.system_proxy_supported === false ? E('small', {class: 'kedrtm-vpn-hint'},
+                        _('Обновите модуль XRay-Server, чтобы назначать системные исключения.')) : '', list
             ])] : []));
             updateControls();
         }

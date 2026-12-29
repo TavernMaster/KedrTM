@@ -3,8 +3,8 @@
 'require rpc';
 'require ui';
 'require routermanager.operation_v4 as progressDialog';
-'require routermanager.method_editor_v34 as editor';
-'require routermanager.own_distribution_v118 as routingPage';
+'require routermanager.method_editor_v35 as editor';
+'require routermanager.own_distribution_v119 as routingPage';
 'require routermanager.proxy_card_v24 as proxyCard';
 'require routermanager.rule_icons_v13 as icons';
 'require routermanager.core_proxy_fields_v3 as coreProxy';
@@ -119,7 +119,7 @@ return baseclass.extend({
         root.refresh = async () => {
             if (!routingLocked && !submitting && !pending.size) return reload();
             try {
-                const fresh = await read();
+                const [fresh] = await Promise.all([read(), routing.refreshVpn()]);
                 if (!root.isConnected || fresh.error) return;
                 policy.modules = fresh.modules;
                 const blocked = new Set(fresh.methods.filter(method => method.module_disabled).map(method => method.id));
@@ -476,7 +476,7 @@ return baseclass.extend({
             updateProxyControls();
             if (redrawRules || changedCards) updateProxyMeasurements();
         }
-        listing.append(proxySection, routing.catalogs);
+        listing.append(proxySection, ...(routing.exceptions ? [routing.exceptions] : []), routing.catalogs);
         root.append(message, routing.firstStart, listing); draw(); routing.resume();
         setTimeout(pollPing, 0);
         return root;

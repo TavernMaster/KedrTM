@@ -127,7 +127,8 @@ async fn verify(
     if address(state, target, udp, &mut None).as_ref() != Some(key) {
         return None;
     }
-    let tcp = flow(state, peer, target, "tcp");
+    let mut tcp = flow(state, peer, target, "tcp");
+    tcp.vpn_proxy = udp.vpn_proxy.clone();
     let snapshot = state.committed();
     let decision = snapshot.plan.decide(&tcp);
     if decision.catalog != snapshot.plan.decide(udp).catalog {

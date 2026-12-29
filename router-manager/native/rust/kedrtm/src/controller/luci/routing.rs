@@ -160,6 +160,7 @@ pub(super) fn project_with_icons(settings: &Settings, document: &Value, icons: &
         })
         .collect::<Vec<_>>();
     json!({"default_method":"direct","methods":methods,"categories":categories,
+        "system_exceptions":document.get("system_exceptions").cloned().unwrap_or_else(|| json!({})),
         "rule_order":routing::catalog_order(document).into_iter()
             .filter(|id| catalog::geoip::country(id).is_none()).collect::<Vec<_>>(),
         "geoip_countries":catalog::geoip::countries().collect::<Vec<_>>(),

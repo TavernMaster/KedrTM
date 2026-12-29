@@ -319,17 +319,22 @@ impl Packet {
 enum Reply {
     Captured(SocketAddrV4),
     Socks(Arc<UdpSocket>),
-    Vpn(mpsc::Sender<(SocketAddr, Packet)>),
+    Vpn(
+        mpsc::Sender<(SocketAddr, Packet)>,
+        Option<Arc<crate::policy::SystemProxy>>,
+    ),
 }
 
 pub(super) async fn serve_vpn(
     control: tokio::net::UnixStream,
+    proxy: Option<crate::policy::SystemProxy>,
     state: Arc<RuntimePlan>,
     reactor: Handle,
 ) -> io::Result<()> {
     let association = reserve_association(&state.udp_limits.vpn)
         .await
         .ok_or_else(|| io::Error::other("No UDP association slots"))?;
+    let proxy = proxy.map(Arc::new);
     let control = control.into_std()?;
     let mut relay = reactor.spawn(async move {
         use super::vpn_egress;
@@ -364,7 +369,12 @@ pub(super) async fn serve_vpn(
                             state.policy()["network"]["wan"].as_str().unwrap(),
                         )?)
                 {
-                    sessions.deliver(&state, key, Reply::Vpn(replies.clone()), data);
+                    sessions.deliver(
+                        &state,
+                        key,
+                        Reply::Vpn(replies.clone(), proxy.clone()),
+                        data,
+                    );
                 }
             }
         };
@@ -689,7 +699,10 @@ async fn transfer(
         route_target(state, key.source, key.destination.clone(), "udp"),
     )
     .await??;
-    let flow = flow(state, key.source, &target, "udp");
+    let mut flow = flow(state, key.source, &target, "udp");
+    if let Reply::Vpn(_, proxy) = &reply {
+        flow.vpn_proxy = proxy.as_deref().cloned();
+    }
     struct Opening<F> {
         requested: Route,
         started: Instant,
@@ -1697,8 +1710,10 @@ fn fallback_permitted(decision: &crate::routing::Decision<'_>, route: &Route) ->
         } => {
             decision.resolver == route.resolver.as_ref()
                 && decision.zapret_mark(&route.method) == route.zapret_mark
-                && (candidates.contains(&route.method)
-                    || (!kill_switch && route.method == "direct"))
+                && (candidates
+                    .iter()
+                    .any(|id| decision.resolve_method(id) == Some(route.method.as_str()))
+                    || (!kill_switch && decision.direct_method() == Some(route.method.as_str())))
         }
         _ => false,
     }
@@ -1732,7 +1747,7 @@ impl<'a> ReplySender<'a> {
                 ReplyLink::Socket(Arc::new(capture::udp_reply_socket(address)?), true)
             }
             Reply::Socks(socket) => ReplyLink::Socket(socket, false),
-            Reply::Vpn(sender) => ReplyLink::Vpn(sender),
+            Reply::Vpn(sender, _) => ReplyLink::Vpn(sender),
         };
         Ok(Self {
             link,
@@ -1997,7 +2012,7 @@ fn first_attempt_deadline(
         .and_then(|id| published.snapshot.probes.get(id));
     if !candidates.iter().any(|method| {
         method != &route.method && group.is_none_or(|group| group.udp_reserve_available(method))
-    }) && (*kill_switch || route.method == "direct")
+    }) && (*kill_switch || decision.direct_method().is_none_or(|id| route.method == id))
     {
         return deadline;
     }
@@ -2065,8 +2080,9 @@ async fn recover_session(
             if let Some(group) = &group {
                 group.request_active_check(state, &failed.method);
             }
-            let direct =
-                (!kill_switch && !candidates.iter().any(|id| id == "direct")).then_some("direct");
+            let direct = decision
+                .direct_method()
+                .filter(|id| !kill_switch && !candidates.iter().any(|c| c == id));
             let mut paths = candidates.iter().enumerate().collect::<Vec<_>>();
             if let Some(order) = group
                 .as_ref()
@@ -2076,7 +2092,7 @@ async fn recover_session(
             }
             let paths = paths
                 .into_iter()
-                .map(|(_, id)| id.as_str())
+                .filter_map(|(_, id)| decision.resolve_method(id))
                 .chain(direct)
                 .filter(|&method| method != failed.method)
                 .chain(fallback_permitted(&decision, failed).then_some(failed.method.as_str()))
