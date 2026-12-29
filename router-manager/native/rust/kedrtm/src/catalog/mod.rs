@@ -471,6 +471,75 @@ mod address_list_tests {
     use super::*;
 
     #[test]
+    fn domain_patterns_route_the_host_after_binary_roundtrip() {
+        let rules = new_local_source(
+            "mixed",
+            "*SpeedTest*\nkeyword:speedtest\n*.cdn-*.test\napi**.example",
+        )
+        .unwrap();
+        assert_eq!(rules["rules"][0], json!({"domain_keyword":["speedtest"]}));
+        let source = srs::decode(&srs::encode(&rules).unwrap()).unwrap();
+        let policy = json!({
+            "version":1,"network":{"wan":"wan0","lan_ipv4":["192.168.47.0/24"]},
+            "methods":[{"id":"a","kind":"warp","interface":"warp0"}],
+            "catalogs":[{"id":"sites","path":"/tmp/sites.srs"}],
+            "assignments":[{"catalog":"sites","method":"a"}]
+        });
+        let plan = crate::routing::Plan::compile(
+            &policy,
+            &std::collections::HashMap::from([("sites".into(), source)]),
+        )
+        .unwrap();
+        for (domain, expected) in [
+            ("speedtestnet.relaix.net.prod.hosts.ooklaserver.net", true),
+            ("foo.speedtest.org", true),
+            ("a.b.cdn-2.test", true),
+            ("api.example", true),
+            ("api01.example", true),
+            ("hosts.ooklaserver.net", false),
+            ("cdn-2.test", false),
+            ("a.cdn-2.test.org", false),
+            ("notapi01.example", false),
+            ("api01xexample", false),
+            ("", false),
+        ] {
+            let flow = serde_json::from_value(json!({
+                "network":"tcp","domain":domain,"destination_port":8080,"source":"192.168.47.2"
+            }))
+            .unwrap();
+            assert_eq!(
+                plan.decide(&flow).catalog,
+                expected.then_some("sites"),
+                "{domain}"
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_addresses_reject_invalid_masks_and_keep_explicit_patterns() {
+        for mask in [
+            "*",
+            "**.**",
+            "*speed test*",
+            "a..*.org",
+            "*.test:8080",
+            "https://*.test/download",
+            "=*.test",
+            "a[0-9]*",
+        ] {
+            let err = editor::addresses(&format!("example.org\n{mask}")).unwrap_err();
+            assert!(err.to_string().starts_with("Line 2:"), "{mask}");
+        }
+        assert_eq!(
+            editor::addresses("keyword:a*b\nregex:^a.*b$").unwrap(),
+            vec![
+                json!({"domain_keyword":["a*b"]}),
+                json!({"domain_regex":["^a.*b$"]})
+            ]
+        );
+    }
+
+    #[test]
     fn journal_rows_keep_manual_matches_and_track_exact_and_suffix_separately() {
         let manual = editor::addresses("keep.test\n192.0.2.1\n192.0.2.0/24").unwrap();
         let mut pins = vec![

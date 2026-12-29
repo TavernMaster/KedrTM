@@ -294,6 +294,52 @@ pub(super) fn normalize(field: &str, value: &Value) -> io::Result<String> {
     )
 }
 
+fn domain_pattern(line: &str) -> io::Result<(&'static str, String)> {
+    let pattern = line.trim_end_matches('.');
+    if pattern.len() > 253
+        || !pattern.bytes().any(|b| b.is_ascii_alphanumeric())
+        || !pattern.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'*'))
+        })
+    {
+        return Err(invalid("Invalid domain pattern"));
+    }
+    let mut glob = pattern.to_ascii_lowercase();
+    while glob.contains("**") {
+        glob = glob.replace("**", "*");
+    }
+    if let Some(word) = glob.strip_prefix('*').and_then(|s| s.strip_suffix('*'))
+        && word.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return Ok(("domain_keyword", word.to_owned()));
+    }
+    // Only the dots need escaping in the validated alphabet. Match the entire host.
+    let body = glob.replace('.', r"\.").replace('*', ".*");
+    Ok(("domain_regex", format!(r"\A{body}\z")))
+}
+
+fn mixed_address(line: &str) -> io::Result<(&'static str, String)> {
+    let (field, text) = if let Some(text) = line.strip_prefix('=') {
+        ("domain", text)
+    } else if let Some(text) = line.strip_prefix("keyword:") {
+        ("domain_keyword", text)
+    } else if let Some(text) = line.strip_prefix("regex:") {
+        ("domain_regex", text)
+    } else if line.contains('*') {
+        return domain_pattern(line);
+    } else if parse_prefix(line).is_some() || line.contains(['/', ':']) {
+        ("ip_cidr", line)
+    } else {
+        ("domain_suffix", line)
+    };
+    Ok((field, normalize_text(field, text)?))
+}
+
 pub(super) fn addresses(input: &str) -> io::Result<Vec<Value>> {
     if input.len() > 4 << 20 || input.lines().count() > 150_000 {
         return Err(invalid("Too many addresses"));
@@ -304,18 +350,7 @@ pub(super) fn addresses(input: &str) -> io::Result<Vec<Value>> {
         if line.is_empty() {
             continue;
         }
-        let (field, text) = if let Some(text) = line.strip_prefix('=') {
-            ("domain", text)
-        } else if let Some(text) = line.strip_prefix("keyword:") {
-            ("domain_keyword", text)
-        } else if let Some(text) = line.strip_prefix("regex:") {
-            ("domain_regex", text)
-        } else if parse_prefix(line).is_some() || line.contains(['/', ':']) {
-            ("ip_cidr", line)
-        } else {
-            ("domain_suffix", line)
-        };
-        let address = normalize_text(field, text).map_err(|error| {
+        let (field, address) = mixed_address(line).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("Line {}: {error}", index + 1),

@@ -31,6 +31,14 @@ The URL saves the active tab and the open rule. For example, a link with
 VALORANT, VALORANT Voice, and Riot Games can be combined in one rule while
 keeping their match conditions and the Riot Games source updates.
 
+In **My addresses**, enter one domain or pattern per line. An asterisk
+(`*`) matches zero or more characters, including dots. For example,
+`*speedtest*` matches `speedtestnet.relaix.net.prod.hosts.ooklaserver.net`,
+and `*.example.com` matches subdomains only, excluding `example.com` itself.
+Use ASCII letters, digits, hyphens and dots in patterns. Matching is
+case-insensitive and requires a hostname known to the router.
+Omit the URL scheme, port and path.
+
 Click the icon on a proxy card or in a rule heading to change it. Choose an
 SVG, WebP or PNG file, or paste an image or website URL and click **Load**.
 The router follows `<link rel="icon">`

@@ -15,9 +15,19 @@ const saveDetails=rpc.declare({nobatch:true,object:'luci.kedrtm',method:'rule_de
     params:['id','revision','label','collection','icon']});
 const syncStatus=rpc.declare({nobatch:true,object:'luci.kedrtm',method:'rule_sync_status'});
 const preview=rpc.declare({ nobatch: true,object:'luci.kedrtm',method:'rule_preview',params:['id','revision','operation','field','value','rule_index']});
-const addressExample = _('domain.com, =domain.com или 192.168.1.0/24');
+const addressExample = _('domain.com, =domain.com, *speedtest* или 192.168.1.0/24');
 const geoipId = '@geoip';
 const geoipFilter = '\x1fgeoip';
+// Restore the simple syntax emitted by catalog/editor.rs without interpreting arbitrary regexes.
+function addressPattern(field, value) {
+    if (field === 'domain_keyword' && /^[a-z0-9]{1,251}$/.test(value)) return '*' + value + '*';
+    if (field !== 'domain_regex' || !/^\\A(?:[a-z0-9-]|\\\.|\.\*)+\\z$/.test(value)) return;
+    const mask = value.slice(2, -2).replaceAll('\\.', '.').replaceAll('.*', '*');
+    if (mask.length <= 253 && mask.includes('*') && /[a-z0-9]/.test(mask) &&
+        mask.split('.').every(label => label && !label.startsWith('-') && !label.endsWith('-')))
+        return mask;
+}
+
 function addresses(rules, journal = []) {
     const lines = new Set();
     const prefixes = {domain:'=', domain_suffix:'', ip_cidr:'', domain_keyword:'keyword:', domain_regex:'regex:'};
@@ -25,8 +35,10 @@ function addresses(rules, journal = []) {
         for (const rule of list || []) {
             for (const [field, prefix] of Object.entries(prefixes)) {
                 if (rule[field] == null) continue;
-                for (const value of [rule[field]].flat())
-                    lines.add(field === 'ip_cidr' ? display.ipText(value) : prefix + value);
+                for (const value of [rule[field]].flat()) {
+                    if (field === 'ip_cidr') lines.add(display.ipText(value));
+                    else lines.add(addressPattern(field, value) ?? prefix + value);
+                }
             }
             visit(rule.rules);
         }

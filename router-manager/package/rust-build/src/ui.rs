@@ -20,7 +20,7 @@ const UI_MODULES: &[(&str, &[u32])] = &[
     ("proxies/proxy_card.js", &[24]),
     ("rules/catalog_display.js", &[1, 6, 7]),
     ("rules/geoip.js", &[2]),
-    ("rules/own_catalog.js", &[55]),
+    ("rules/own_catalog.js", &[56]),
     ("rules/own_distribution.js", &[119]),
     ("rules/system_exceptions.js", &[1]),
     ("shell/activation.js", &[12]),
